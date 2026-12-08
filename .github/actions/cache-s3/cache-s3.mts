@@ -1,11 +1,12 @@
-// The code of the actions cache-restore and cache-save of the pack ci-cache-s3, which
-// keep CI's caches in an S3 store of any provider: the tools of ~/.tools, cargo's
-// downloads, the caches that .config/ci-cache-s3/caches.project.json lists, and, through
-// sccache's S3 backend, the Rust build. The runner's own Node.js runs it, because the
-// restore runs before mise installs Node.js. `restore` runs before mise installs the
-// tools and, with the phase `build`, after it; `save` runs after the job's task. Each
-// archive is a tar of the platform's own tar, compressed by zstd through a pipe. A run
-// without the store's settings uses no store, and an error of the store only warns.
+// The code of the actions cache-restore and cache-save of the pack ci-cache-s3, which keep
+// CI's caches in an S3 store of any provider. The caches are the tools of ~/.tools, cargo's
+// downloads, the caches listed in .config/ci-cache-s3/caches.project.json, and, through
+// sccache's S3 backend, the Rust build. The runner's Node.js runs this code, because the
+// restore runs before mise installs Node.js. cache-restore runs `restore` before mise
+// installs the tools, and, with the phase `build`, runs `turnOnBuild` after mise installs
+// them. cache-save runs `save` after the job's task. The platform's tar writes each
+// archive, and zstd compresses it through a pipe. A run without the store's settings uses
+// no store, and an error of the store only logs a warning.
 
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -37,10 +38,10 @@ import {
 
 export { plainEnv } from "./archive.mts";
 
-// The project's own caches, from the root of the repository.
+// The path of the project's list of caches, relative to the root of the repository.
 export const listPath = ".config/ci-cache-s3/caches.project.json";
 
-// The names that the pack's own caches take, which the project's list can't take.
+// The names of the pack's built-in caches, which the project's list can't use.
 const reservedNames = /^(?:tools(?:-.*)?|cargo|sccache)$/u;
 
 export type Env = Record<string, string | undefined>;
@@ -55,34 +56,35 @@ export interface Settings {
 
 export interface Cache {
   name: string;
-  // Each path starts with `~/`, from the home folder, or none does, from the root of the
-  // repository.
+  // Either every path starts with `~/` and is relative to the home folder, or none does and
+  // each is relative to the root of the repository.
   paths: string[];
   // The members under the paths whose changes don't count, such as cargo's record of its
   // uses of the downloads, which each build writes.
   unwatched?: string[];
 }
 
-// A cache that the restore left, which the save writes where it changed.
+// The state of a cache as the restore left it. The save writes the cache's archive if the
+// cache changed.
 export interface Restored {
   name: string;
   key: string;
   paths: string[];
   unwatched: string[];
-  // The file of the manifest of the paths that the restore left.
+  // The file of the manifest of the paths as the restore left them.
   manifest: string;
-  // True where the store holds the key but the restore couldn't use it, so that the save
-  // replaces it whether or not the paths changed.
+  // True if the store has the key but the restore couldn't use its archive, so that the
+  // save replaces the archive whether or not the paths changed.
   replace: boolean;
-  // The size of the archive that the save after a cold start made, which the restored
-  // archive carries, or absent where the restore found no archive to build on.
+  // The baseline stored with the restored archive: the size of the archive made by the save
+  // after a cold start. It is absent if the restore found no archive to build on.
   baseline?: number;
-  // True where the restore couldn't read the store, so that the save writes nothing over
-  // an archive that holds what other branches installed.
+  // True if the restore couldn't read the store, so that the save writes nothing over an
+  // archive that can contain what other branches installed.
   unreadable: boolean;
-  // Whether the store held the key at the restore, and its ETag and time of writing, which
-  // the restore read before its download, so that the save tells another job's archive
-  // from the one that it restored.
+  // Whether the store had the key at the restore, and the key's ETag and time of writing,
+  // read by the restore before its download. The save uses them to tell another job's
+  // archive from the one that it restored.
   found: boolean;
   etag?: string;
   modified?: number;
@@ -90,7 +92,7 @@ export interface Restored {
 
 export interface State {
   caches: Restored[];
-  // The path of the sccache that the job's builds run through, or "" where they don't.
+  // The path of the sccache that the job's builds run through, or "" if they don't.
   sccache: string;
 }
 
@@ -104,7 +106,7 @@ export type Run = (
   command: string,
   args: string[],
   // `detached` runs a program that leaves a process behind, such as sccache's server,
-  // with no pipes, which the process would otherwise hold open, so that the call returns.
+  // without pipes, so that the call returns. The process would otherwise keep the pipes open.
   options: { cwd?: string; env?: Env; detached?: boolean },
 ) => Result;
 
@@ -113,16 +115,16 @@ export interface Context {
   home: string;
   workspace: string;
   temp: string;
-  // The platform of the runner, as process.platform names it, which picks its tar.
+  // The platform of the runner, as process.platform gives it, which decides which tar runs.
   platform: string;
   run: Run;
   pipe: Pipe;
   log: (line: string) => void;
-  // Waits before another try of an upload, for the given milliseconds.
+  // Waits for the given number of milliseconds before the next try of an upload.
   wait?: (milliseconds: number) => Promise<void>;
 }
 
-// Runs a program without a shell, which would split its paths at a blank.
+// Runs a program without a shell, because a shell would split its paths at each blank.
 export const runCommand: Run = (command, args, options) => {
   if (options.detached === true) {
     const started = spawnSync(command, args, {
@@ -145,7 +147,7 @@ export const runCommand: Run = (command, args, options) => {
 };
 
 // Returns the store's settings, or the names of the settings that are empty. The region
-// defaults to `auto`, which a provider without regions takes.
+// defaults to `auto`, which a provider without regions accepts.
 export function readSettings(env: Env): { settings: Settings } | { missing: string[] } {
   const names = {
     endpoint: "CI_CACHE_S3_ENDPOINT",
@@ -190,24 +192,24 @@ export function prefixOf(env: Env): string {
   return `${scopeOf(env.GITHUB_REF ?? "")}/${repository}/${platform}/`;
 }
 
-// The format of the archives, in every key of an archive, so that no archive of an earlier
-// format restores: a change to how the save writes an archive, or to what the restore
-// expects of one, takes the next version. v2 restores each tree exactly, links that lead
-// nowhere and Windows' junctions among them, where v1 left out what tar couldn't read, and
-// v3 is the one archive of each cache, which a job restores whatever it holds, where v2
-// keyed each archive by a hash of the files that chose its contents.
+// The format of the archives, which is part of every archive's key, so that no archive of
+// an earlier format restores. A change to how the save writes an archive, or to what the
+// restore expects of one, needs the next version. v1 left out what tar couldn't read. v2
+// restored each tree exactly, including links that lead nowhere and Windows junctions, and
+// keyed each archive by a hash of the files that determined its contents. v3 keeps one
+// archive for each cache, which a job restores whatever the archive contains.
 export const archiveFormat = "v3";
 
-// The key of a cache's archive, a tar that zstd compresses: one for each scope, platform,
-// and name, with no hash of any file, so that a job restores what the last save left and
-// mise and cargo bring it up to date.
+// The key of a cache's archive, a tar compressed by zstd. Each scope, repository, platform,
+// and name has one key, with no hash of any file, so that a job restores what the last save
+// left, and mise and cargo bring it up to date.
 export function archiveKey(prefix: string, name: string): string {
   return `${prefix}${name}/${archiveFormat}/current.tar.zst`;
 }
 
-// The name of the tools cache for the tools that setup-tools installs: `tools` for every
-// tool, and a name of its own for each smaller set, so that the archive of a set never
-// stands in for every tool.
+// The name of the tools cache for the tools installed by setup-tools: `tools` for every
+// tool, and a separate name for each smaller set, so that a job that installs every tool
+// never restores the archive of a smaller set.
 export function toolsName(tools: string): string {
   const words = tools
     .trim()
@@ -227,14 +229,16 @@ export function toolsName(tools: string): string {
   return `tools-${readable}-${exact}`;
 }
 
-// The pack's own caches: the tools, and cargo's downloads in a job that installs every
-// tool, of a project with a Cargo.lock. A job of a smaller set, such as the one that lists
-// the jobs, runs no build, so it would save an empty archive under the key of the downloads.
+// The pack's built-in caches: the tools, and, in a job that installs every tool in a project
+// with a Cargo.lock, cargo's downloads. A job that installs a smaller set, such as the job
+// that lists the jobs, runs no build, so it would save an empty archive under the key of the
+// downloads.
 export function builtinCaches(tools: string, hasCargoLock: boolean): Cache[] {
   const caches: Cache[] = [{ name: toolsName(tools), paths: ["~/.tools"] }];
   if (hasCargoLock && tools.trim() === "") {
-    // Cargo deletes on its own each download that it hasn't used for months, by the record
-    // of its uses in .global-cache, which counts a download that it lacks as used now.
+    // Cargo automatically deletes each download that it hasn't used for months, by the
+    // record of its uses in .global-cache. Cargo counts a download missing from the record
+    // as used now.
     caches.push({
       name: "cargo",
       paths: ["~/.cargo/registry", "~/.cargo/git", "~/.cargo/.global-cache"],
@@ -252,8 +256,8 @@ function isStringList(value: unknown): value is string[] {
   );
 }
 
-// Reads the project's list of caches, and throws an error that names the file where it
-// isn't a list of caches with a name and paths.
+// Parses the project's list of caches. If the text isn't a list of caches, each with a name
+// and paths, the function throws an error that starts with the file's path.
 export function parseCaches(text: string, file = listPath): Cache[] {
   const fail = (why: string): never => {
     throw new Error(`${file}: ${why}`);
@@ -273,8 +277,8 @@ export function parseCaches(text: string, file = listPath): Cache[] {
     if (!isRecord(item)) {
       return fail(`${where} is not an object with name and paths`);
     }
-    // A cache is one archive, which no file keys, so a list that names its key files would
-    // promise what the pack doesn't do.
+    // A cache is one archive, whose key depends on no file, so a list that gives key files
+    // would promise something that the pack doesn't do.
     if ("keyFiles" in item) {
       return fail(
         `${where} has keyFiles, which the pack no longer reads, because each cache is one archive that the save writes again where it changed; remove it`,
@@ -297,8 +301,8 @@ export function parseCaches(text: string, file = listPath): Cache[] {
     for (const path of paths) {
       const relative = path.startsWith("~/") ? path.slice(2) : path;
       const parts = relative.split(/[/\\]/u);
-      // Each part is a name, so that the path names a folder or a file below the base, as
-      // tar stores it, and never the base itself.
+      // Each part must be a name, so that the path, as tar stores it, leads to a folder or a
+      // file below the base, and never to the base itself.
       if (
         /^(?:[/\\]|[A-Za-z]:)/u.test(relative) ||
         parts.some((part) => part === "" || part === "." || part === "..") ||
@@ -316,7 +320,7 @@ export function parseCaches(text: string, file = listPath): Cache[] {
   });
 }
 
-// The folder that a cache's paths start from, and each path from it.
+// The folder that a cache's paths are relative to, and each path relative to that folder.
 function located(
   cache: { paths: string[] },
   context: Context,
@@ -336,7 +340,7 @@ function isState(value: unknown): value is State {
   return isRecord(value) && Array.isArray(value.caches) && typeof value.sccache === "string";
 }
 
-// The state that the restore left for the later phases, or undefined where it left none.
+// The state left by the restore for the later phases, or undefined if it left none.
 function readState(context: Context): State | undefined {
   const file = stateFile(context);
   if (!existsSync(file)) {
@@ -358,29 +362,31 @@ function archiveFile(context: Context, name: string): string {
   return join(context.temp, "ci-cache-s3", `${name}.tar.zst`);
 }
 
-// The archive that the restore extracted, which the save keeps until it has compared the
-// files whose time of change differs with the files of the archive.
+// The file of the archive extracted by the restore, which the save keeps until it has
+// compared each file whose time of change differs with that file's copy in the archive.
 function restoredFile(context: Context, name: string): string {
-  // A suffix that no other file of a cache's name ends with, so that no two caches share a
+  // No other file named after a cache ends with this suffix, so that no two caches share a
   // file, as `foo.restored` and `foo` would share `foo.restored.tar.zst`.
   return join(context.temp, "ci-cache-s3", `${name}.tar.zst.restored`);
 }
 
-// How a restore of one cache went: a hit, a miss, an archive that couldn't be extracted,
-// which the save replaces, or a store that couldn't be read, under which the save writes
-// nothing, with what the store held of the key before the download.
+// How the restore of one cache went: a hit, a miss, an archive that couldn't be extracted,
+// which the save replaces, or a store that couldn't be read, in which case the save writes
+// nothing. `stored` is what the store had for the key before the download.
 type Outcome = { outcome: "hit" | "absent" | "unusable" | "unreadable"; stored: Stored };
 
-// Restores one cache. An error of the store or of tar only warns, and an archive that
-// couldn't be extracted leaves no part of itself in the tree, so that the job starts cold.
+// Restores one cache. An error of the store or of tar only logs a warning. If an archive of
+// the home folder couldn't be extracted, the restore deletes the cache's paths, so that the
+// job starts cold.
 async function restoreOne(
   settings: Settings,
   cache: Cache,
   key: string,
   context: Context,
 ): Promise<Outcome> {
-  // The ETag before the download is that of the archive that the job builds on, or of an
-  // older one, which only makes the save leave a newer archive in place.
+  // The ETag read before the download belongs to the archive that the job builds on, or to
+  // an older one. If it belongs to an older one, the only effect is that the save leaves a
+  // newer archive in place.
   const stored = headObject(settings, key, context);
   if (stored.state === "absent") {
     context.log(`ci-cache-s3: ${cache.name} missed ${key}`);
@@ -391,7 +397,8 @@ async function restoreOne(
     stored.state === "error"
       ? { status: 1, stderr: stored.why }
       : copy(settings, `s3://${settings.bucket}/${key}`, archive, context);
-  // Another job can delete the key between the HEAD and the download, past its bound.
+  // Another job can delete the key between the HEAD and the download, when that job's
+  // archive grows past the bound.
   if (download.status !== 0 && /\(404\)|Not Found|does not exist/iu.test(download.stderr)) {
     context.log(`ci-cache-s3: ${cache.name} missed ${key}`);
     return { outcome: "absent", stored: { state: "absent" } };
@@ -407,9 +414,9 @@ async function restoreOne(
   if (failed !== undefined) {
     rmSync(archive, { force: true });
     context.log(`::warning::ci-cache-s3: ${cache.name} couldn't extract ${key}: ${failed}`);
-    // A cache of the home folder holds only what the archives put there, so the restore
-    // deletes its part of a tree, and the save replaces the archive. One of the repository
-    // can hold files that git checked out, which stay, so its save writes nothing, rather
+    // A cache of the home folder contains only what the archives put there, so the restore
+    // deletes the cache's paths, and the save replaces the archive. A cache of the repository
+    // can contain files checked out by git, which stay, so its save writes nothing rather
     // than an archive of part of a tree.
     if (base !== context.home) {
       return { outcome: "unreadable", stored };
@@ -424,8 +431,7 @@ async function restoreOne(
 }
 
 // The settings of sccache's S3 backend, with incremental builds off, because sccache can't
-// cache them, and a server that never stops, because the server alone holds the store's
-// keys.
+// cache them, and a server that never stops, because only the server has the store's keys.
 export function sccacheSettings(settings: Settings, prefix: string): Record<string, string> {
   return {
     CARGO_INCREMENTAL: "0",
@@ -435,20 +441,21 @@ export function sccacheSettings(settings: Settings, prefix: string): Record<stri
     SCCACHE_S3_KEY_PREFIX: `${prefix}sccache/`,
     SCCACHE_IGNORE_SERVER_IO_ERROR: "1",
     SCCACHE_IDLE_TIMEOUT: "0",
-    // A server that a build starts again, without the keys, then finds none at once,
-    // rather than wait for the metadata of a cloud machine.
+    // If a build starts the server again, without the keys, the server finds no keys
+    // immediately rather than wait for the metadata service of a cloud machine.
     AWS_EC2_METADATA_DISABLED: "true",
   };
 }
 
-// Restores every cache before mise installs the tools, whatever its archive holds, and
-// records the paths as it leaves them for the save.
+// Restores every cache before mise installs the tools, whatever its archive contains, and
+// records for the save the paths as it leaves them.
 export async function restore(tools: string, context: Context): Promise<void> {
   const list = join(context.workspace, listPath);
   const listed = existsSync(list) ? parseCaches(readFileSync(list, "utf8")) : [];
   // A malformed setting fails the job, with or without the store.
   readBound(context.workspace);
-  // Only a job that installs every tool runs the project's tasks, which fill its caches.
+  // Only a job that installs every tool runs the project's tasks, which fill the project's
+  // caches.
   const own = tools.trim() === "" ? listed : [];
   const read = readSettings(context.env);
   if ("missing" in read) {
@@ -459,8 +466,8 @@ export async function restore(tools: string, context: Context): Promise<void> {
     return;
   }
   const prefix = prefixOf(context.env);
-  // A HEAD of a missing object answers 404 whether the key or the bucket is missing, so a
-  // check of the bucket first tells a wrong setting from a miss.
+  // A HEAD of a missing object returns 404 whether the key or the bucket is missing, so the
+  // restore checks the bucket first to tell a wrong setting from a miss.
   const bucket = context.run(
     "aws",
     [
@@ -489,8 +496,8 @@ export async function restore(tools: string, context: Context): Promise<void> {
     let restored: Outcome;
     try {
       restored = await restoreOne(read.settings, cache, key, context);
-      // The paths as the restore left them, or as the job found them on a miss, which the
-      // save compares with the paths at its own time.
+      // The manifest records the paths as the restore left them, or as the job found them on
+      // a miss. The save compares it with the paths at the time of the save.
       const { base, members } = located(cache, context);
       writeFileSync(manifest, treeManifest(base, present(base, members), unwatched));
     } catch (error) {
@@ -519,11 +526,11 @@ export async function restore(tools: string, context: Context): Promise<void> {
   writeState(context, { caches, sccache: "" });
 }
 
-// After mise installs the tools, turns sccache on for a Rust project's job that installed
-// every tool, where mise has a sccache. It starts sccache's server with the store's keys,
-// and writes to $GITHUB_ENV only the settings without them, so that no later step of the
-// job gets the keys. RUSTC_WRAPPER names the program itself, because cargo runs no batch
-// file, such as a shim of mise on Windows can be.
+// After mise installs the tools, turns on sccache for the job of a Rust project that
+// installed every tool, if mise has sccache. It starts sccache's server with the store's
+// keys, and writes to $GITHUB_ENV only the settings without the keys, so that no later step
+// of the job gets them. RUSTC_WRAPPER gives the path of the program itself, because cargo
+// doesn't run a batch file, and a shim of mise on Windows can be one.
 export function turnOnBuild(tools: string, context: Context): void {
   const state = readState(context);
   const read = readSettings(context.env);
@@ -574,8 +581,8 @@ export function turnOnBuild(tools: string, context: Context): void {
 }
 
 // Saves each cache whose paths changed since the restore, or whose archive the restore
-// couldn't use, each on its own, so that an error of one leaves the others to save, and
-// stops sccache in any case.
+// couldn't use. It saves each cache separately, so that an error in one doesn't stop the
+// others. It stops sccache in every case.
 export async function save(context: Context): Promise<void> {
   const state = readState(context);
   const read = readSettings(context.env);
@@ -600,8 +607,9 @@ export async function save(context: Context): Promise<void> {
   }
 }
 
-// Saves one cache where its paths changed since the restore, or where the restore couldn't
-// use its archive, unless another job saved it meanwhile, or its bound says to delete it.
+// Saves one cache if its paths changed since the restore, or if the restore couldn't use its
+// archive, unless another job saved the cache meanwhile, or the archive would grow past its
+// bound.
 async function saveOne(
   settings: Settings,
   bound: Bound,
@@ -640,8 +648,8 @@ async function saveOne(
   }
   const before = existsSync(cache.manifest) ? readFileSync(cache.manifest, "utf8") : "";
   const compared = compareManifests(before, treeManifest(base, paths, cache.unwatched));
-  // A file of the same size whose time of change differs, such as one that a tool wrote
-  // again with the same bytes, changed only where its bytes differ from the archive's.
+  // A file of the same size whose time of change differs, such as one rewritten with the
+  // same bytes by a tool, has changed only if its bytes differ from the archive's.
   const restored = restoredFile(context, cache.name);
   let change = compared.change;
   if (change === undefined && compared.unsure.length > 0) {
@@ -674,22 +682,23 @@ async function saveOne(
     );
     return;
   }
-  // Another job can have saved while this one wrote its archive.
+  // Another job might have saved the cache while this one wrote its archive.
   if (savedSince(settings, cache, context)) {
     rmSync(archive, { force: true });
     return;
   }
-  // A save after a cold start sets the baseline, and a later one keeps it, unless the
-  // archive would grow past its bound, when the save deletes it, so that the next job
-  // builds the cache cold from the config.
+  // A save after a cold start sets the baseline, and a later save keeps it. If the archive
+  // would grow past its bound, the save deletes the stored archive instead, so that the next
+  // job builds the cache cold from the configuration.
   const size = statSync(archive).size;
   const baseline = cache.baseline ?? size;
   const limit = limitOf(bound, baseline);
   if (size > limit) {
     rmSync(archive, { force: true });
     const why = `the archive would be ${String(size)} bytes, past its bound of ${String(limit)} bytes, ${describe(bound, baseline)}`;
-    // A cold archive past a fixed bound isn't written, and a stored one, even a broken one
-    // that the restore couldn't use, is deleted, so that no job restores it again.
+    // If the store had no archive, the save writes none. Otherwise, it deletes the stored
+    // archive, even a broken one that the restore couldn't use, so that no job restores it
+    // again.
     if (!cache.found) {
       context.log(`::notice::ci-cache-s3: ${cache.name} saves no archive, because ${why}`);
       return;
@@ -706,8 +715,8 @@ async function saveOne(
   rmSync(archive, { force: true });
 }
 
-// Deletes a cache's archive and its baseline from the store, so that the next job builds the
-// cache cold, and logs why.
+// Deletes a cache's archive and its baseline from the store, and logs why, so that the next
+// job builds the cache cold.
 function removeKey(settings: Settings, cache: Restored, why: string, context: Context): void {
   const remove = context.run(
     "aws",
@@ -728,7 +737,8 @@ function removeKey(settings: Settings, cache: Restored, why: string, context: Co
   );
 }
 
-// Stops sccache, which prints its statistics, so that each run records its hit rate.
+// Stops sccache and logs the statistics that it prints, so that each run records its hit
+// rate.
 function stopSccache(state: State, context: Context): void {
   if (state.sccache !== "") {
     const stop = context.run(state.sccache, ["--stop-server"], {
@@ -744,7 +754,7 @@ function stopSccache(state: State, context: Context): void {
 }
 
 // The context of a run on a runner of GitHub Actions. The store's keys come from the
-// action's inputs, which reach no other step, or else from the environment.
+// action's inputs, which no other step gets, or else from the environment.
 export function runnerContext(env: Env, home: string): Context {
   const input = (name: string, fallback: string): string | undefined =>
     (env[`INPUT_${name}`] ?? "") === "" ? env[fallback] : env[`INPUT_${name}`];

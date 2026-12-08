@@ -1,37 +1,41 @@
 //! Profiles and parts: what a harness renders from a tool's integration,
-//! one profile per harness and scope. The library embeds no content.
+//! with one profile for each harness and scope. The library embeds no
+//! content in them.
 
 use std::{fmt, sync::Arc};
 
 use crate::{Result, harness::MergeOp};
 
 // sokf:begin external-part
-/// A part the library does not write as a file: the tool reads and writes it
-/// itself, e.g. by running `claude mcp add-json --scope user`.
+/// A part that the library doesn't write as a file. The tool reads and
+/// writes the part itself, such as by running
+/// `claude mcp add-json --scope user`.
 // sokf-implements: KIT-2_AC-4
 pub trait ExternalPart: fmt::Debug + Send + Sync {
-    /// Where the part lives, as the report shows it, e.g. `claude mcp (user)`.
+    /// Where the part is, as the report shows it, such as
+    /// `claude mcp (user)`.
     fn location(&self) -> String;
-    /// The content the tool wants, compared with what [`observe`] returns
-    /// by its text, line endings and a byte order mark aside, and
-    /// fingerprinted into the record.
+    /// The content that the tool wants. The library compares it by its text
+    /// with what [`observe`] returns, ignoring line endings and a byte
+    /// order mark, and stores its fingerprint in the record.
     ///
     /// [`observe`]: ExternalPart::observe
     fn expected(&self) -> String;
-    /// What is there now; `None` when the part is absent.
+    /// The part's content now, or `None` when the part is absent.
     fn observe(&self) -> Result<Option<String>>;
-    /// Make the part hold [`expected`](ExternalPart::expected).
+    /// Writes the part so that it contains
+    /// [`expected`](ExternalPart::expected).
     fn write(&self) -> Result<()>;
-    /// Whether the tool can take the part back out ([`remove`]); without
-    /// it, uninstall keeps the part and warns.
+    /// Whether the tool can remove the part with [`remove`]. When it can't,
+    /// uninstall keeps the part and warns.
     ///
     /// [`remove`]: ExternalPart::remove
     // sokf-implements: KIT-22_AC-5
     fn removable(&self) -> bool {
         false
     }
-    /// Take the part back out; called by uninstall when
-    /// [`removable`](ExternalPart::removable).
+    /// Removes the part. Uninstall calls this method when
+    /// [`removable`](ExternalPart::removable) returns `true`.
     fn remove(&self) -> Result<()> {
         Err(crate::Error::Refused(format!(
             "the tool cannot remove {}",
@@ -44,7 +48,8 @@ pub trait ExternalPart: fmt::Debug + Send + Sync {
 /// A part's kind and the content the tool wants there.
 #[derive(Debug, Clone)]
 pub(crate) enum Kind {
-    /// `file`: the tool owns these files (relative path, text) of `dir`.
+    /// `file`: the tool owns these files of `dir`, as pairs of a relative
+    /// path and a text.
     Files {
         dir: String,
         files: Vec<(String, String)>,
@@ -58,7 +63,7 @@ pub(crate) enum Kind {
 }
 
 /// One part of a profile, built by [`Part::files`], [`Part::region`],
-/// [`Part::merge`] or [`Part::external`].
+/// [`Part::merge`], or [`Part::external`].
 #[derive(Debug, Clone)]
 pub struct Part {
     name: String,
@@ -75,9 +80,10 @@ impl Part {
         }
     }
 
-    /// The part as a REFERENCE: it points its harness at the item's SOURCE
-    /// (e.g. `@AGENTS.md`), so it is always written, never shared or in
-    /// place (KIT-23).
+    /// The part as a reference, which points its harness at the item's
+    /// source, such as with `@AGENTS.md`. The library therefore always
+    /// writes the part, and never shares it or leaves it in place
+    /// (`KIT-23`).
     // sokf-implements: KIT-23_AC-2
     #[must_use]
     pub fn reference(mut self) -> Self {
@@ -85,13 +91,13 @@ impl Part {
         self
     }
 
-    /// Whether the part is a REFERENCE.
+    /// Whether the part is a reference.
     pub fn is_reference(&self) -> bool {
         self.reference
     }
 
-    /// A `file` part: `files` (relative path, text) under the directory
-    /// `dir`, written with LF line endings.
+    /// A `file` part: `files`, as pairs of a relative path and a text,
+    /// under the directory `dir`, written with LF line endings.
     // sokf-implements: KIT-2_AC-1
     pub fn files(
         name: impl Into<String>,
@@ -107,8 +113,8 @@ impl Part {
         )
     }
 
-    /// A `region` part in `file`. A harness picks the file when it renders,
-    /// from the tree under the root.
+    /// A `region` part in `file`. A harness chooses the file when it
+    /// renders, from the files under the root.
     // sokf-implements: KIT-2_AC-2
     pub fn region(
         name: impl Into<String>,
@@ -147,8 +153,8 @@ impl Part {
     }
 
     /// Where the part is written, relative to the root and `/`-separated:
-    /// the directory of a `file` part, the file of a region or merge, an
-    /// external part's location.
+    /// the directory of a `file` part, the file of a region or a merge, or
+    /// the location of an external part.
     pub fn location(&self) -> String {
         match &self.kind {
             Kind::Files { dir, .. } => dir.clone(),
@@ -167,8 +173,8 @@ impl Part {
     }
 
     /// Whether `self` and `other` write the same content to the same
-    /// location (names aside); external parts by location and expected
-    /// content.
+    /// location, whatever their names. External parts compare by their
+    /// location and their expected content.
     pub(crate) fn same_content(&self, other: &Part) -> bool {
         match (&self.kind, &other.kind) {
             (Kind::Files { dir: a, files: x }, Kind::Files { dir: b, files: y }) => {

@@ -1,6 +1,6 @@
-//! The Python extension `agent_harness_adapter._native`: the bindings' glue
-//! with strings across the boundary; `agent_harness_adapter/__init__.py` makes
-//! it Pythonic.
+//! The Python extension `agent_harness_adapter._native`: the bindings' glue,
+//! which passes strings across the boundary.
+//! `agent_harness_adapter/__init__.py` wraps it in an idiomatic Python API.
 
 use agent_harness_adapter_bind::{self as bind, Options, Source};
 use pyo3::{exceptions::PyValueError, prelude::*};
@@ -22,7 +22,8 @@ fn serde_json_value(text: &str) -> PyResult<bind::Value> {
     bind::value(text).map_err(err)
 }
 
-/// Install: `options` is JSON; returns the result as JSON.
+/// Install the manifest's integration, with `options` as JSON, and return
+/// the result as JSON.
 // sokf-implements: BND-1_AC-3
 #[pyfunction]
 #[pyo3(signature = (path, json, options))]
@@ -33,7 +34,8 @@ fn install(path: Option<String>, json: Option<String>, options: &str) -> PyResul
         .map_err(err)
 }
 
-/// Uninstall: `options` is JSON; returns the result as JSON.
+/// Uninstall the manifest's integration, with `options` as JSON, and return
+/// the result as JSON.
 #[pyfunction]
 #[pyo3(signature = (path, json, options))]
 fn uninstall(path: Option<String>, json: Option<String>, options: &str) -> PyResult<String> {
@@ -43,7 +45,7 @@ fn uninstall(path: Option<String>, json: Option<String>, options: &str) -> PyRes
         .map_err(err)
 }
 
-/// Status: `options` is JSON; returns the result as JSON.
+/// Read the status, with `options` as JSON, and return the result as JSON.
 #[pyfunction]
 #[pyo3(signature = (path, json, options))]
 fn status(path: Option<String>, json: Option<String>, options: &str) -> PyResult<String> {
@@ -53,7 +55,8 @@ fn status(path: Option<String>, json: Option<String>, options: &str) -> PyResult
         .map_err(err)
 }
 
-/// Edits: `options` is JSON; returns each edited file's texts as JSON.
+/// Find the edits, with `options` as JSON, and return each edited file's
+/// texts as JSON.
 #[pyfunction]
 #[pyo3(signature = (path, json, options))]
 fn edits(path: Option<String>, json: Option<String>, options: &str) -> PyResult<String> {
@@ -63,8 +66,8 @@ fn edits(path: Option<String>, json: Option<String>, options: &str) -> PyResult<
         .map_err(err)
 }
 
-/// Keep `text` as the project's own beside the tool's block: `options` is
-/// JSON; returns `{report}`, the report of what it kept, as JSON.
+/// Keep `text` as the project's own beside the tool's block, with `options`
+/// as JSON, and return `{report}`, the report of what it kept, as JSON.
 // sokf-implements: BND-1_AC-6
 #[pyfunction]
 #[pyo3(signature = (path, json, text, options))]
@@ -80,8 +83,8 @@ fn keep_instructions(
         .map_err(err)
 }
 
-/// Follow the project (KIT-28): `options` is JSON; returns `{report, exit}`
-/// as JSON.
+/// Follow the project (KIT-28), with `options` as JSON, and return
+/// `{report, exit}` as JSON.
 // sokf-implements: BND-1_AC-7
 #[pyfunction]
 fn follow(tool: &str, options: &str) -> String {

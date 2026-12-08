@@ -1,5 +1,5 @@
-//! Parts several harnesses build the same way, so equal locations get equal
-//! parts.
+//! The parts built the same way by several harnesses, so that every harness
+//! renders an item at the same location to the same part.
 
 use std::time::Duration;
 
@@ -12,7 +12,7 @@ use crate::{
     integration::{Hook, Integration, Item, Skill},
 };
 
-/// The instructions region in `file`.
+/// The instructions region in `file`, with the text `block`.
 pub(crate) fn instructions(file: &str, block: &str) -> Part {
     Part::region(Item::Instructions.as_str(), file, block)
 }
@@ -30,8 +30,8 @@ pub(crate) fn skills(dir: &str, integration: &Integration) -> Part {
     )
 }
 
-/// The MCP servers as members of `key` in `file`, each rendered by
-/// `to_json`.
+/// The MCP servers as members of the object `key` in `file`, each under its
+/// name and rendered by `to_json`.
 pub(crate) fn mcp(
     file: &str,
     key: &str,
@@ -87,7 +87,7 @@ pub(crate) fn commands(
     )
 }
 
-/// The entry match for all of `hooks`.
+/// The entry match that matches the entry of any of `hooks`.
 pub(crate) fn owner(integration: &Integration, hooks: &[&Hook]) -> Result<EntryMatch> {
     Ok(EntryMatch::any_of(
         hooks
@@ -100,23 +100,27 @@ pub(crate) fn owner(integration: &Integration, hooks: &[&Hook]) -> Result<EntryM
 // sokf:begin group-hooks
 /// How a harness lays out its group hooks.
 pub(crate) struct GroupHooks {
-    /// The array of an event's groups, from the event's name.
+    /// The path of the array of an event's groups, from the harness's name
+    /// for the event.
     pub(crate) path: fn(&str) -> Vec<String>,
-    /// The harness's name for an event; `None` when it lacks it.
+    /// The harness's name for an event, or `None` when the harness lacks the
+    /// event.
     pub(crate) event: fn(Event) -> Option<&'static str>,
-    /// The matcher of a tool kind; `None` when the harness cannot match it.
+    /// The harness's matcher for a tool kind, or `None` when the harness
+    /// can't match the kind.
     pub(crate) matcher: fn(ToolKind) -> Option<&'static str>,
-    /// A timeout in the harness's unit.
+    /// A timeout as a value in the harness's unit.
     pub(crate) timeout: fn(Duration) -> Value,
-    /// The harness id, for `{harness}`.
+    /// The harness id, which replaces `{harness}` in a hook's command.
     pub(crate) harness: &'static str,
 }
 // sokf:end group-hooks
 
-/// One group-entries op per event the harness has, the tool's hooks for it
-/// grouped by matcher: `{"matcher"?, "hooks": [{"type": "command",
-/// "command", "timeout"?}]}`. An event without hooks still gets an op, so
-/// the tool's old entries there are removed.
+/// One `MergeOp::group_entries` for each event that the harness has, with
+/// the tool's hooks of the event grouped by matcher as
+/// `{"matcher"?, "hooks": [{"type": "command", "command", "timeout"?}]}`.
+/// An event without hooks also gets one, which removes the tool's old
+/// entries of the event.
 pub(crate) fn group_hooks(layout: &GroupHooks, integration: &Integration) -> Result<Vec<MergeOp>> {
     let hooks: Vec<&Hook> = integration.hooks().iter().collect();
     let owned = owner(integration, &hooks)?;
@@ -127,7 +131,7 @@ pub(crate) fn group_hooks(layout: &GroupHooks, integration: &Integration) -> Res
         };
         let mut groups: Vec<(Option<&str>, Vec<Value>)> = Vec::new();
         for h in hooks.iter().filter(|h| h.event() == event) {
-            let matcher = h.tool_kind().and_then(layout.matcher);
+            let matcher = tool_matcher(event, h.tool_kind(), layout.matcher);
             let mut entry = json!({ "type": "command", "command": h.command(layout.harness) });
             if let Some(t) = h.timeout_value() {
                 entry["timeout"] = (layout.timeout)(t);
@@ -155,7 +159,24 @@ pub(crate) fn group_hooks(layout: &GroupHooks, integration: &Integration) -> Res
     Ok(ops)
 }
 
-/// Seconds, rounded up.
+/// The matcher for a hook limited to the tool kind `kind`, at `event`.
+/// At pre tool and post tool, it is the harness's matcher for the kind, from
+/// `of`. At any other event there is none, because a harness matches the
+/// matcher of another event against something other than a tool's name,
+/// such as a sub-agent's type.
+// sokf-implements: KIT-11_AC-6
+pub(crate) fn tool_matcher(
+    event: Event,
+    kind: Option<ToolKind>,
+    of: fn(ToolKind) -> Option<&'static str>,
+) -> Option<&'static str> {
+    match event {
+        Event::PreTool | Event::PostTool => kind.and_then(of),
+        _ => None,
+    }
+}
+
+/// A timeout in whole seconds, rounded up.
 pub(crate) fn seconds(t: Duration) -> Value {
     json!(t.as_secs() + u64::from(t.subsec_nanos() > 0))
 }

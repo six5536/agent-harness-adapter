@@ -1,4 +1,5 @@
-# A tool written in Python, plugged into agent harnesses by `agent-harness-adapter`.
+# The manifest of mytool, an example tool written in Python, which
+# `agent-harness-adapter` installs into harnesses.
 version = 1
 name = "mytool"
 instructions = { file = "agent/instructions.md" }
@@ -8,7 +9,8 @@ name = "mytool"
 description = "Check a shell command with mytool before running it."
 body = { file = "agent/skill.md" }
 
-# Bridged hooks: `agent-harness-adapter hook` gives mytool.py Claude Code's hook input in every harness.
+# Bridged hooks: in every harness, `agent-harness-adapter hook` gives `mytool.py`
+# Claude Code's hook input.
 [[hooks]]
 event = "session-start"
 run = "python3 mytool.py hook"

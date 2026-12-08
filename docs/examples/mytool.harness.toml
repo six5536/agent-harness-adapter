@@ -1,4 +1,4 @@
-# mytool's integration as a manifest, for the agent-harness-adapter command.
+# mytool's integration as a manifest, for the `agent-harness-adapter` command.
 version = 1
 name = "mytool"
 instructions = "Run `mytool check` before you finish.\n"
@@ -12,4 +12,4 @@ body = "Run `mytool check`; fix what it reports.\n"
 [[hooks]]
 event = "pre-tool"
 tools = "shell"
-run = "mytool hook"   # bridged: mytool answers in Claude Code's protocol
+run = "mytool hook"   # bridged: mytool uses the hook contract in every harness

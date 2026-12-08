@@ -1,15 +1,16 @@
 name: Docs
 
-# The documentation site (docs/) on GitHub Pages, built from one release tag:
-# a successful run of publish.yml for a tag, not a dry run, deploys it, so that
-# the site never shows a release that failed to publish, and a run by hand
-# deploys a tag again.
-# A prerelease leaves the site at the last release. The task site:build writes
-# the Python reference with pdoc and the Node reference with TypeDoc, copies the
-# JSON schemas, and builds the site. The tags of the releases before the move
-# to the house packs have no such task, so a run by hand deploys none of them.
-# Both triggers run on the default branch, which the environment github-pages
-# allows to deploy.
+# Builds the documentation site (docs/) from one release tag, and deploys it to
+# GitHub Pages. A successful run of publish.yml for a tag, other than a dry run,
+# starts a deploy, so that the site never shows a release that failed to
+# publish. A run by hand deploys a tag again.
+# A prerelease starts no deploy, so the site keeps showing the last release. The
+# task site:build writes the Python reference with pdoc and the Node reference
+# with TypeDoc, copies the JSON schemas, and builds the site. The release tags
+# from before the move to the house packs have no such task, so a run by hand
+# can't deploy any of them.
+# Both triggers run the workflow on the default branch, from which the
+# environment github-pages allows deploys.
 
 on:
   workflow_run:
@@ -28,8 +29,8 @@ permissions:
 jobs:
   build:
     name: build
-    # The tag of a run of publish.yml is its head_branch. Only the App's tags
-    # start publish.yml, so its runs come from no fork.
+    # For a run of publish.yml, head_branch contains the tag. Only tags pushed
+    # by the export App start publish.yml, so no run of it comes from a fork.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
@@ -54,9 +55,9 @@ jobs:
     name: deploy
     needs: build
     runs-on: ubuntu-latest
-    # One deploy at a time; a newer one waits for the one deploying. The group
-    # holds only the deploys, so that a run that skips its build never takes
-    # the place of a deploy that waits.
+    # Only one deploy runs at a time, and a newer deploy waits for the running
+    # one. The concurrency group contains only the deploy jobs, so that a run
+    # that skips its build never replaces a waiting deploy.
     concurrency:
       group: pages
       cancel-in-progress: false

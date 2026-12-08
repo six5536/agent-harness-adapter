@@ -1,9 +1,10 @@
-//! `agent-harness-adapter`: one agent setup for every coding agent. Install
-//! a setup kept in `AGENTS.md` and `.agents/` (or a tool's manifest) into
-//! LLM agent harnesses, and run hooks in Claude Code's format in each.
+//! `agent-harness-adapter`: one agent setup for every coding agent. The
+//! command installs a setup kept in `AGENTS.md` and `.agents/`, or in a
+//! tool's manifest, into the harnesses of large language model (LLM) agents,
+//! and runs hooks in Claude Code's format in each harness.
 //!
 //! **This crate is unstable.** It is at a 0.x version, and its commands,
-//! options and file formats can change in any release.
+//! options, and file formats can change in any release.
 
 mod bridge;
 mod diff;
@@ -38,13 +39,14 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Cmd {
-    /// Install the setup (or a manifest's integration) into harnesses; the
+    /// Install the setup (or a manifest's integration) into harnesses. The
     /// first time, write the config and ask which agents you use.
     Install(install::InstallArgs),
-    /// Take it back out of harnesses; your own files stay.
+    /// Remove the setup (or a manifest's integration) from harnesses, and
+    /// keep your own files.
     Uninstall(install::UninstallArgs),
-    /// Report its state in harnesses; exits 1 when an install would change
-    /// something.
+    /// Report the state of the setup (or a manifest's integration) in
+    /// harnesses. Exits 1 when an install would change something.
     Status(install::StatusArgs),
     /// Show how each part edited by hand differs from what install would
     /// write, as a unified diff.
@@ -62,7 +64,10 @@ enum Cmd {
 // sokf:end cli
 
 fn main() -> ExitCode {
-    let args = Cli::parse();
+    let args = match Cli::try_parse() {
+        Ok(args) => args,
+        Err(e) => return usage_error(&e, std::env::args_os().nth(1).as_deref()),
+    };
     cli::finish(match args.command {
         Cmd::Install(a) => install::run_install(&a),
         Cmd::Uninstall(a) => install::run_uninstall(&a),
@@ -71,4 +76,19 @@ fn main() -> ExitCode {
         Cmd::Hook(a) => bridge::run(&a).map_err(error::Error::from),
         Cmd::Schema { contract } => schema::run(contract).map_err(error::Error::from),
     })
+}
+
+/// Prints clap's message for a command line that doesn't parse: a usage
+/// error, the help, or the version. Returns clap's exit code: 0 for the help
+/// or the version, and 2 for a usage error. Returns 1 instead for a usage
+/// error of `hook`, because a harness treats a hook's exit code 2 as a
+/// decision to block.
+/// `first` is the first argument of the command line, such as `hook`.
+// sokf-implements: AHA-4_AC-6
+fn usage_error(e: &clap::Error, first: Option<&std::ffi::OsStr>) -> ExitCode {
+    let _ = e.print();
+    if e.use_stderr() && first == Some("hook".as_ref()) {
+        return ExitCode::from(cli::EXIT_ERRORS);
+    }
+    ExitCode::from(u8::try_from(e.exit_code()).unwrap_or(cli::EXIT_ERRORS))
 }

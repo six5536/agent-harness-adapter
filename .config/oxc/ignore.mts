@@ -1,7 +1,7 @@
-// The project's own patterns of files that oxlint and oxfmt leave out, from
-// .config/oxc/ignore.project.json, which no pack supplies, so a project lists
-// them without editing a pack's file. The file holds a JSON list of glob
-// patterns, relative to the repository root, such as ["archive/**"].
+// The project's patterns of files that oxlint and oxfmt leave out, read from
+// .config/oxc/ignore.project.json. No pack supplies that file, so a project
+// lists its patterns without editing a pack's file. The file contains a JSON
+// list of glob patterns, relative to the repository root, such as ["archive/**"].
 
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";

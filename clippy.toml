@@ -1,5 +1,5 @@
 # Clippy's settings for the crates of agent-harness-adapter.
 
-# Product names that doc comments hold without backticks, beside clippy's own
-# list ("..").
+# Product names that doc comments can contain without backticks, in addition to
+# Clippy's default list, which the entry ".." keeps.
 doc-valid-idents = ["OpenCode", "OpenAI", ".."]

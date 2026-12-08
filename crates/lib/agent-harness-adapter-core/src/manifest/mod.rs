@@ -1,6 +1,6 @@
-//! A tool's integration declared in a file (AHA-1), for tools not written in
-//! Rust: `agent-harness-adapter` and the language bindings load it, and [`ManifestTool`] makes
-//! it a [`Tool`].
+//! A tool's integration declared in a manifest (`AHA-1`), for a tool not
+//! written in Rust. The command `agent-harness-adapter` and the bindings
+//! load the manifest, and [`ManifestTool`] makes it a [`Tool`].
 
 mod build;
 mod config;
@@ -24,12 +24,12 @@ use crate::{
     integration::Integration,
 };
 
-/// The manifest format's version this library reads.
+/// The version of the manifest format read by the library.
 pub const VERSION: u64 = 1;
 
 const SCOPES: [Scope; 3] = [Scope::Project, Scope::User, Scope::Local];
 
-/// One scope's integration and paths.
+/// The integration and the paths of one scope.
 #[derive(Debug, Clone)]
 struct ScopeData {
     integration: Integration,
@@ -38,9 +38,9 @@ struct ScopeData {
 }
 
 // sokf:begin manifest
-/// A loaded manifest: the tool's name, its harnesses, and per scope its
-/// integration and where it keeps its record and declined parts. Every TEXT
-/// file is read when it loads.
+/// A loaded manifest: the tool's name, its harnesses, and, for each scope,
+/// its integration and the paths of its record and of its declined parts.
+/// Loading the manifest reads the file of each of its text values.
 #[derive(Debug, Clone)]
 pub struct Manifest {
     name: String,
@@ -50,14 +50,16 @@ pub struct Manifest {
 // sokf:end manifest
 
 impl Manifest {
-    /// The manifest at `path`: TOML, or JSON when the name ends in `.json`.
+    /// The manifest at `path`: TOML, or JSON when the file's extension is
+    /// `.json`.
     // sokf-implements: AHA-1_AC-1
     pub fn load(path: &Path) -> Result<Manifest> {
         Self::load_in(path, path.parent().unwrap_or(Path::new(".")))
     }
 
-    /// The manifest at `path`, its paths read from `dir` instead of its own
-    /// directory: the CONFIG's paths are the project root's (AHA-1_AC-12).
+    /// The manifest at `path`, with its paths resolved against `dir` instead
+    /// of its own directory, as for the config, whose paths resolve against
+    /// the project's root (`AHA-1_AC-12`).
     // sokf-implements: AHA-1_AC-12
     pub fn load_in(path: &Path, dir: &Path) -> Result<Manifest> {
         let display = path.display().to_string();
@@ -66,8 +68,9 @@ impl Manifest {
         Self::from_text(&text, json, dir, &display)
     }
 
-    /// The manifest in `text` (JSON when `json`, else TOML), its paths read
-    /// from `dir`, named `display` in errors: e.g. a CONFIG not yet written.
+    /// The manifest in `text`, such as a config not yet written: JSON when
+    /// `json` is true, else TOML. Its paths resolve against `dir`, and
+    /// errors give it as `display`.
     pub fn from_text(text: &str, json: bool, dir: &Path, display: &str) -> Result<Manifest> {
         let display = display.to_string();
         let manifest = if json {
@@ -82,8 +85,8 @@ impl Manifest {
         Self::build(manifest, dir, &display)
     }
 
-    /// The manifest in `value` (e.g. from a binding), its TEXT files relative
-    /// to `dir`, named `display` in errors.
+    /// The manifest in `value`, such as one given by a binding. Its paths
+    /// resolve against `dir`, and errors give it as `display`.
     pub fn from_json(value: Value, dir: &Path, display: &str) -> Result<Manifest> {
         let manifest = parse(display, serde_json::from_value(value.clone()), || {
             serde_json::from_value(value)
@@ -172,7 +175,7 @@ impl Manifest {
         &self.name
     }
 
-    /// The tool's harness ids, in preference order.
+    /// The tool's harness ids, in the tool's order of preference.
     pub fn harness_ids(&self) -> &[String] {
         &self.harnesses
     }
@@ -194,11 +197,12 @@ impl Manifest {
     }
 }
 
-/// The record's path, relative to the scope's root, of the manifest named
-/// `name` whose top level gives `record` and whose scope table gives
-/// `scoped` (AHA-1_AC-3, AHA-1_AC-6): the scope's, else the top level's
-/// (not at local scope), else `.<name>/harness.toml`
-/// (`.<name>/harness.local.toml` at local scope).
+/// The path of the record at `scope`, relative to the scope's root, for the
+/// manifest named `name`, whose top level gives `record` and whose table
+/// for `scope` gives `scoped` (`AHA-1_AC-3`, `AHA-1_AC-6`). The path is the
+/// scope table's, else the top level's, except at the local scope, else
+/// `.<name>/harness.toml`, or `.<name>/harness.local.toml` at the local
+/// scope.
 pub(crate) fn record_path(
     name: &str,
     record: Option<&str>,
@@ -215,7 +219,8 @@ pub(crate) fn record_path(
     }
 }
 
-/// The scope table's name in an error, when it has items of its own.
+/// The name of the table for `scope`, for an error message, when the table
+/// sets any item.
 fn table_name(scope: Scope, table: &ScopeFile) -> Option<&'static str> {
     let items = table.items();
     let own = items.instructions.is_some()
@@ -232,8 +237,9 @@ fn table_name(scope: Scope, table: &ScopeFile) -> Option<&'static str> {
     own.then(|| scope.as_str())
 }
 
-/// The manifest file: its version read first (`version`), so a manifest of
-/// another version is refused for that, then the whole (`full`).
+/// The manifest file, from its version alone, `version`, and then from the
+/// whole file, `full`. The version comes first, so that a manifest of
+/// another version is refused for its version.
 // sokf-implements: AHA-1_AC-2
 // sokf-implements: AHA-1_AC-7
 fn parse<E: std::fmt::Display>(
@@ -259,8 +265,8 @@ fn parse<E: std::fmt::Display>(
 }
 
 // sokf:begin manifest-tool
-/// A [`Manifest`] as a [`Tool`]: project and local scope under `project`,
-/// user scope under `home`.
+/// A [`Manifest`] as a [`Tool`], whose project and local scopes are under
+/// `project`, and whose user scope is under `home`.
 // sokf-implements: AHA-1_AC-9
 #[derive(Debug, Clone)]
 pub struct ManifestTool {
@@ -271,8 +277,8 @@ pub struct ManifestTool {
 // sokf:end manifest-tool
 
 impl ManifestTool {
-    /// `manifest` for the project directory `project`, with the home
-    /// directory `home`.
+    /// The tool of `manifest`, for the project directory `project` and the
+    /// home directory `home`.
     pub fn new(manifest: Manifest, project: impl Into<PathBuf>, home: impl Into<PathBuf>) -> Self {
         ManifestTool {
             manifest,

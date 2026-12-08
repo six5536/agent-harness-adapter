@@ -1,6 +1,7 @@
 //! The declined parts: a store behind a trait, and a TOML implementation
-//! that keeps `[harness.<name>] without = [...]` in the tool's config file,
-//! which the user writes and the library only reads.
+//! that reads `[harness.<name>] without = [...]` from the tool's
+//! configuration file. The user writes the file, and the library only
+//! reads it.
 
 use std::path::PathBuf;
 
@@ -9,13 +10,13 @@ use toml_edit::{DocumentMut, Item, TableLike};
 use crate::{Error, Result, fs::read_text, harness::parse_toml};
 
 // sokf:begin declined-store
-/// Where the parts a user declined are kept.
+/// Where the parts declined by a user are kept.
 pub trait DeclinedStore {
-    /// The declined parts of `harness`. A store that cannot be read is a
-    /// refusal; `install` calls this before any write.
+    /// The declined parts of `harness`, or a refusal when the store can't
+    /// be read. `install` calls this method before any write.
     fn declined(&self, harness: &str) -> Result<Vec<String>>;
-    /// Where the user declines parts, e.g. `.tool/config.toml`, named when
-    /// a forced part is declined.
+    /// Where the user declines parts, such as `.tool/config.toml`. The
+    /// refusal of a forced part declined by the user gives this location.
     fn location(&self) -> String {
         "the tool's config".to_string()
     }
@@ -31,7 +32,7 @@ pub struct TomlDeclined {
 }
 
 impl TomlDeclined {
-    /// The store in the file `path` (e.g. `.tool/config.toml`), named
+    /// The store in the file `path`, such as `.tool/config.toml`, shown as
     /// `display` in refusals.
     pub fn new(path: impl Into<PathBuf>, display: impl Into<String>) -> Self {
         TomlDeclined {

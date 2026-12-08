@@ -8,10 +8,10 @@ permissions:
   contents: read
 
 env:
-  # The settings of the S3 store of the pack ci-cache-s3, which setup-tools passes to it,
-  # because a composite action reads no variable or secret itself. The steps of
-  # setup-tools and cache-save get the store's keys as inputs, which only the actions of
-  # the pack read.
+  # The settings of the S3 store of the pack ci-cache-s3. The workflow sets them here,
+  # and setup-tools passes them on to the pack's actions, because a composite action
+  # can't read a variable or a secret of the repository itself. The steps of setup-tools
+  # and cache-save get the store's keys as inputs, which only the pack's actions read.
   CI_CACHE_S3_ENDPOINT: ${{ vars.CI_CACHE_S3_ENDPOINT }}
   CI_CACHE_S3_BUCKET: ${{ vars.CI_CACHE_S3_BUCKET }}
   CI_CACHE_S3_REGION: ${{ vars.CI_CACHE_S3_REGION }}

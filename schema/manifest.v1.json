@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "AHA manifest",
-  "description": "A manifest file (version 1).",
+  "description": "A manifest file of version 1.",
   "type": "object",
   "properties": {
     "version": {
@@ -11,11 +11,11 @@
       "minimum": 0
     },
     "name": {
-      "description": "The tool's name: letters, digits, `-`, `_` and `.`.",
+      "description": "The tool's name, of letters, digits, `-`, `_`, and `.`, but\nnot of dots alone.",
       "type": "string"
     },
     "harnesses": {
-      "description": "`\"all\"` (the default), or harness ids in preference order.",
+      "description": "`\"all\"`, the default, or harness ids in the tool's order of\npreference.",
       "anyOf": [
         {
           "$ref": "#/$defs/Harnesses"
@@ -26,7 +26,7 @@
       ]
     },
     "adapter": {
-      "description": "The command bridged hooks run: `agent-harness-adapter` by default.",
+      "description": "The command run by bridged hooks and dispatch hooks:\n`agent-harness-adapter` by default.",
       "type": [
         "string",
         "null"
@@ -34,7 +34,7 @@
       "default": null
     },
     "record": {
-      "description": "The record file, relative to the scope's root.",
+      "description": "The record file at the project and user scopes, relative to\nthe scope's root.",
       "type": [
         "string",
         "null"
@@ -42,7 +42,7 @@
       "default": null
     },
     "declined": {
-      "description": "The declined parts' file, relative to the scope's root.",
+      "description": "The file of the declined parts, relative to the scope's root.",
       "type": [
         "string",
         "null"
@@ -50,7 +50,7 @@
       "default": null
     },
     "instructions": {
-      "description": "The instructions block, placed between the tool's markers in the\nfile each harness reads.",
+      "description": "The instructions block, placed by the library between the tool's\nmarkers in the file read by each harness.",
       "anyOf": [
         {
           "$ref": "#/$defs/Text"
@@ -72,7 +72,7 @@
       ]
     },
     "block_order": {
-      "description": "Where the tool's blocks stand among other tools' blocks in a file:\n`\"installed\"` (the default), or `\"last\"`, after every other tool's.",
+      "description": "The place of the tool's blocks among the blocks of other tools in a\nfile: `\"installed\"`, the default, or `\"last\"`, after the blocks of\nevery other tool.",
       "anyOf": [
         {
           "$ref": "#/$defs/BlockOrder"
@@ -117,7 +117,7 @@
       ]
     },
     "allow_commands": {
-      "description": "Command prefixes the agent may run without asking.",
+      "description": "The prefixes of the commands that the agent can run without asking.",
       "type": [
         "array",
         "null"
@@ -128,7 +128,7 @@
       "default": null
     },
     "allow_mcp_tools": {
-      "description": "MCP tools the agent may call without asking.",
+      "description": "The MCP tools that the agent can call without asking.",
       "type": [
         "array",
         "null"
@@ -169,7 +169,7 @@
       }
     },
     "scopes": {
-      "description": "Per scope: the items and paths that replace the top level's.",
+      "description": "For each scope, the items and the paths that replace the top\nlevel's.",
       "anyOf": [
         {
           "$ref": "#/$defs/ScopesFile"
@@ -194,7 +194,7 @@
           "type": "string"
         },
         {
-          "description": "These harnesses.",
+          "description": "The listed harnesses.",
           "type": "array",
           "items": {
             "type": "string"
@@ -203,18 +203,18 @@
       ]
     },
     "Text": {
-      "description": "Text inline, or the contents of a file relative to the manifest.",
+      "description": "A text value: the text itself, the contents of a file relative to the\nmanifest's directory, or, for the instructions only, their source.",
       "anyOf": [
         {
           "description": "The text itself.",
           "type": "string"
         },
         {
-          "description": "A file's contents, copied.",
+          "description": "The contents of a file, copied.",
           "$ref": "#/$defs/FileRef"
         },
         {
-          "description": "A SOURCE the item is read from (instructions only).",
+          "description": "The source from which the item is read, for the instructions only.",
           "$ref": "#/$defs/FromRef"
         }
       ]
@@ -234,7 +234,7 @@
       ]
     },
     "FromRef": {
-      "description": "`{ from = \"<path>\" }`: an item's SOURCE, relative to the manifest's\ndirectory (AHA-1_AC-11).",
+      "description": "`{ from = \"<path>\" }`: an item's source, relative to the manifest's\ndirectory.",
       "type": "object",
       "properties": {
         "from": {
@@ -248,7 +248,7 @@
       ]
     },
     "Match": {
-      "description": "Which hook entries are the tool's: `{ prefix = \"..\" }`,\n`{ contains = \"..\" }` or `{ any = [..] }`.",
+      "description": "Which hook entries are the tool's: `{ prefix = \"..\" }`,\n`{ contains = \"..\" }`, or `{ any = [..] }`.",
       "oneOf": [
         {
           "description": "The command starts with the text.",
@@ -277,7 +277,7 @@
           "additionalProperties": false
         },
         {
-          "description": "Any of these matches.",
+          "description": "The command matches one of the listed matches.",
           "type": "object",
           "properties": {
             "any": {
@@ -295,22 +295,22 @@
       ]
     },
     "BlockOrder": {
-      "description": "Where a tool's block stands in a file that holds the blocks of several\ntools (KIT-26).",
+      "description": "The place of a tool's block in a file that contains the blocks of several\ntools.",
       "oneOf": [
         {
-          "description": "Where it was first written: appended, or before a block that asks to\ncome last.",
+          "description": "The block stays where the library first wrote it: appended to the\nfile, or before a block that asks to come last.",
           "type": "string",
           "const": "installed"
         },
         {
-          "description": "After the block of every other tool that does not ask the same; its\nopening marker is `<!-- <tool>:harness last -->`.",
+          "description": "The block comes after the block of every other tool that doesn't\nalso ask to come last. Its opening marker is\n`<!-- <tool>:harness last -->`.",
           "type": "string",
           "const": "last"
         }
       ]
     },
     "Many": {
-      "description": "A list of items, or `{ from = \"<path>\" }`, their SOURCE.",
+      "description": "A list of items, or `{ from = \"<path>\" }`, their source.",
       "anyOf": [
         {
           "description": "The items.",
@@ -320,17 +320,17 @@
           }
         },
         {
-          "description": "Read from a SOURCE.",
+          "description": "The source from which the items are read.",
           "$ref": "#/$defs/FromRef"
         }
       ]
     },
     "SkillFile": {
-      "description": "An agent skill: `dir`, or `name`, `description`, `body` and `files`.",
+      "description": "An agent skill: `dir`, or `name`, `description`, and `body`, with any\n`files`.",
       "type": "object",
       "properties": {
         "dir": {
-          "description": "A skill directory, relative to the manifest's directory: its\n`SKILL.md`, written as it is, and every other file in it but hidden\nones. Not with the other fields.",
+          "description": "A skill directory, relative to the manifest's directory: its\n`SKILL.md`, written as it is, and every other file in it except\nhidden ones. A skill with `dir` has no other field.",
           "type": [
             "string",
             "null"
@@ -338,7 +338,7 @@
           "default": null
         },
         "name": {
-          "description": "The skill's name: lowercase, digits and `-`.",
+          "description": "The skill's name, of lowercase letters, digits, and `-`.",
           "type": [
             "string",
             "null"
@@ -346,7 +346,7 @@
           "default": null
         },
         "description": {
-          "description": "When the agent should use it.",
+          "description": "When the agent should use the skill.",
           "type": [
             "string",
             "null"
@@ -365,7 +365,7 @@
           ]
         },
         "files": {
-          "description": "Extra files beside `SKILL.md`: path → text.",
+          "description": "Extra files beside `SKILL.md`, as a map from path to text.",
           "anyOf": [
             {
               "$ref": "#/$defs/Ordered_Text"
@@ -385,7 +385,7 @@
       }
     },
     "Many2": {
-      "description": "A list of items, or `{ from = \"<path>\" }`, their SOURCE.",
+      "description": "A list of items, or `{ from = \"<path>\" }`, their source.",
       "anyOf": [
         {
           "description": "The items.",
@@ -395,13 +395,13 @@
           }
         },
         {
-          "description": "Read from a SOURCE.",
+          "description": "The source from which the items are read.",
           "$ref": "#/$defs/FromRef"
         }
       ]
     },
     "HookFile": {
-      "description": "A hook: `command` (a template the harness runs) or `run` (a command\n`agent-harness-adapter hook` runs with the hook contract), not both.",
+      "description": "A hook: `command`, a template run by the harness, or `run`, a command run\nby `agent-harness-adapter hook` with the hook contract, but not both.",
       "type": "object",
       "properties": {
         "event": {
@@ -409,7 +409,7 @@
           "$ref": "#/$defs/Event"
         },
         "command": {
-          "description": "A hook command template: `{harness}` and `{event}` are filled in.",
+          "description": "A hook command template, in which the library fills in `{harness}`\nand `{event}`.",
           "type": [
             "string",
             "null"
@@ -417,7 +417,7 @@
           "default": null
         },
         "run": {
-          "description": "A command bridged through `agent-harness-adapter hook`: it reads the hook input on\nstdin and writes an answer on stdout.",
+          "description": "A command bridged through `agent-harness-adapter hook`, which reads\nthe hook input on stdin and writes an answer on stdout.",
           "type": [
             "string",
             "null"
@@ -425,7 +425,7 @@
           "default": null
         },
         "tools": {
-          "description": "Only for tool calls of this kind (pre tool, post tool).",
+          "description": "The kind of tool call to which the hook is limited, at pre tool and\npost tool.",
           "anyOf": [
             {
               "$ref": "#/$defs/ToolKind"
@@ -447,7 +447,7 @@
           "default": null
         },
         "commands": {
-          "description": "Per-harness command templates: harness id → template.",
+          "description": "The command templates for single harnesses, as a map from harness id\nto template.",
           "anyOf": [
             {
               "$ref": "#/$defs/Ordered_string"
@@ -475,10 +475,10 @@
       ]
     },
     "Event": {
-      "description": "A hook event. Each harness installs it under its own name and leaves out\nthe events it lacks.",
+      "description": "A hook event. Each harness installs a hook for the event under the\nharness's own name for it, and installs none for an event that the\nharness lacks.",
       "oneOf": [
         {
-          "description": "A session starts (or resumes).",
+          "description": "A session starts or resumes.",
           "type": "string",
           "const": "session-start"
         },
@@ -498,7 +498,7 @@
           "const": "pre-tool"
         },
         {
-          "description": "After a tool ran.",
+          "description": "After a tool has run.",
           "type": "string",
           "const": "post-tool"
         },
@@ -511,11 +511,21 @@
           "description": "Before the context is compacted.",
           "type": "string",
           "const": "pre-compact"
+        },
+        {
+          "description": "A sub-agent starts or resumes.",
+          "type": "string",
+          "const": "subagent-start"
+        },
+        {
+          "description": "A sub-agent is about to stop.",
+          "type": "string",
+          "const": "subagent-stop"
         }
       ]
     },
     "ToolKind": {
-      "description": "What a tool call does, from the harness's tool name.",
+      "description": "What a tool call does, found from the harness's name for the tool.",
       "oneOf": [
         {
           "description": "Runs a shell command.",
@@ -551,7 +561,7 @@
       }
     },
     "Many3": {
-      "description": "A list of items, or `{ from = \"<path>\" }`, their SOURCE.",
+      "description": "A list of items, or `{ from = \"<path>\" }`, their source.",
       "anyOf": [
         {
           "description": "The items.",
@@ -561,13 +571,13 @@
           }
         },
         {
-          "description": "Read from a SOURCE.",
+          "description": "The source from which the items are read.",
           "$ref": "#/$defs/FromRef"
         }
       ]
     },
     "McpFile": {
-      "description": "An MCP server: `command` (with `args`, `env`) or `url` (with `headers`).",
+      "description": "An MCP server: `command`, with `args` and `env`, or `url`, with\n`headers`.",
       "type": "object",
       "properties": {
         "name": {
@@ -583,7 +593,7 @@
           "default": null
         },
         "args": {
-          "description": "Its arguments.",
+          "description": "The local server's arguments.",
           "type": [
             "array",
             "null"
@@ -594,7 +604,7 @@
           "default": null
         },
         "env": {
-          "description": "Its environment variables.",
+          "description": "The local server's environment variables.",
           "anyOf": [
             {
               "$ref": "#/$defs/Ordered_string"
@@ -613,7 +623,7 @@
           "default": null
         },
         "headers": {
-          "description": "Its HTTP headers.",
+          "description": "The remote server's HTTP headers.",
           "anyOf": [
             {
               "$ref": "#/$defs/Ordered_string"
@@ -630,7 +640,7 @@
       ]
     },
     "McpToolFile": {
-      "description": "A tool of an MCP server the agent may call without asking.",
+      "description": "A tool of an MCP server that the agent can call without asking.",
       "type": "object",
       "properties": {
         "server": {
@@ -649,7 +659,7 @@
       ]
     },
     "Many4": {
-      "description": "A list of items, or `{ from = \"<path>\" }`, their SOURCE.",
+      "description": "A list of items, or `{ from = \"<path>\" }`, their source.",
       "anyOf": [
         {
           "description": "The items.",
@@ -659,7 +669,7 @@
           }
         },
         {
-          "description": "Read from a SOURCE.",
+          "description": "The source from which the items are read.",
           "$ref": "#/$defs/FromRef"
         }
       ]
@@ -669,15 +679,15 @@
       "type": "object",
       "properties": {
         "name": {
-          "description": "Its name.",
+          "description": "The name.",
           "type": "string"
         },
         "description": {
-          "description": "Its description.",
+          "description": "The description.",
           "type": "string"
         },
         "prompt": {
-          "description": "Its prompt (a command's `$ARGUMENTS` stands for what the user typed).",
+          "description": "The prompt, in which a command's `$ARGUMENTS` means the text typed by\nthe user.",
           "$ref": "#/$defs/Text"
         }
       },
@@ -708,7 +718,7 @@
               "type": "string"
             },
             "files": {
-              "description": "Path (relative to `dir`) → text.",
+              "description": "The files, as a map from a path relative to `dir` to a text.",
               "$ref": "#/$defs/Ordered_Text"
             },
             "kind": {
@@ -760,7 +770,7 @@
           ]
         },
         {
-          "description": "Entries in a JSON file, or members in a TOML file (`.toml`).",
+          "description": "Entries in a JSON file, or members in a TOML file, whose name ends in\n`.toml`.",
           "type": "object",
           "properties": {
             "harness": {
@@ -776,7 +786,7 @@
               "type": "string"
             },
             "ops": {
-              "description": "The entries.",
+              "description": "The merge operations.",
               "type": "array",
               "items": {
                 "$ref": "#/$defs/OpFile"
@@ -802,11 +812,11 @@
       "description": "One merge operation on the file's JSON or TOML.",
       "oneOf": [
         {
-          "description": "`value` once in the array at `path`.",
+          "description": "`value`, once, in the array at `path`.",
           "type": "object",
           "properties": {
             "path": {
-              "description": "Keys from the top level.",
+              "description": "The path's keys, from the top level.",
               "type": "array",
               "items": {
                 "type": "string"
@@ -828,11 +838,11 @@
           ]
         },
         {
-          "description": "The member `key` of the object at `path` is `value`.",
+          "description": "The member `key`, with the value `value`, in the object at `path`.",
           "type": "object",
           "properties": {
             "path": {
-              "description": "Keys from the top level.",
+              "description": "The path's keys, from the top level.",
               "type": "array",
               "items": {
                 "type": "string"
@@ -843,7 +853,7 @@
               "type": "string"
             },
             "value": {
-              "description": "Its value."
+              "description": "The member's value."
             },
             "op": {
               "type": "string",
@@ -859,11 +869,11 @@
           ]
         },
         {
-          "description": "The tool's entries (by `field`) in the array at `path`.",
+          "description": "The tool's entries, found by `field`, in the array at `path`.",
           "type": "object",
           "properties": {
             "path": {
-              "description": "Keys from the top level.",
+              "description": "The path's keys, from the top level.",
               "type": "array",
               "items": {
                 "type": "string"
@@ -901,7 +911,7 @@
           "type": "object",
           "properties": {
             "path": {
-              "description": "Keys from the top level.",
+              "description": "The path's keys, from the top level.",
               "type": "array",
               "items": {
                 "type": "string"
@@ -920,7 +930,7 @@
               "$ref": "#/$defs/Match"
             },
             "groups": {
-              "description": "The groups, each holding the tool's entries under `entries`.",
+              "description": "The groups, each with the tool's entries under the key `entries`.",
               "type": "array",
               "items": true
             },
@@ -946,7 +956,7 @@
       "type": "object",
       "properties": {
         "project": {
-          "description": "Project scope.",
+          "description": "The table of the project scope.",
           "anyOf": [
             {
               "$ref": "#/$defs/ScopeFile"
@@ -957,7 +967,7 @@
           ]
         },
         "user": {
-          "description": "User scope.",
+          "description": "The table of the user scope.",
           "anyOf": [
             {
               "$ref": "#/$defs/ScopeFile"
@@ -968,7 +978,7 @@
           ]
         },
         "local": {
-          "description": "Local scope.",
+          "description": "The table of the local scope.",
           "anyOf": [
             {
               "$ref": "#/$defs/ScopeFile"
@@ -982,7 +992,7 @@
       "additionalProperties": false
     },
     "ScopeFile": {
-      "description": "What one scope replaces.",
+      "description": "The items and the paths that one scope replaces.",
       "type": "object",
       "properties": {
         "record": {
@@ -994,7 +1004,7 @@
           "default": null
         },
         "declined": {
-          "description": "The declined parts' file at this scope.",
+          "description": "The file of the declined parts at this scope.",
           "type": [
             "string",
             "null"
@@ -1002,7 +1012,7 @@
           "default": null
         },
         "instructions": {
-          "description": "The instructions block, placed between the tool's markers in the\nfile each harness reads.",
+          "description": "The instructions block, placed by the library between the tool's\nmarkers in the file read by each harness.",
           "anyOf": [
             {
               "$ref": "#/$defs/Text"
@@ -1024,7 +1034,7 @@
           ]
         },
         "block_order": {
-          "description": "Where the tool's blocks stand among other tools' blocks in a file:\n`\"installed\"` (the default), or `\"last\"`, after every other tool's.",
+          "description": "The place of the tool's blocks among the blocks of other tools in a\nfile: `\"installed\"`, the default, or `\"last\"`, after the blocks of\nevery other tool.",
           "anyOf": [
             {
               "$ref": "#/$defs/BlockOrder"
@@ -1069,7 +1079,7 @@
           ]
         },
         "allow_commands": {
-          "description": "Command prefixes the agent may run without asking.",
+          "description": "The prefixes of the commands that the agent can run without asking.",
           "type": [
             "array",
             "null"
@@ -1080,7 +1090,7 @@
           "default": null
         },
         "allow_mcp_tools": {
-          "description": "MCP tools the agent may call without asking.",
+          "description": "The MCP tools that the agent can call without asking.",
           "type": [
             "array",
             "null"

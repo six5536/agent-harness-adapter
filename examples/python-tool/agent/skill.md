@@ -1,4 +1,4 @@
 # mytool
 
-Run `python3 mytool.py check "<command>"` to see whether mytool allows a
-shell command.
+To see whether mytool allows a shell command, run
+`python3 mytool.py check "COMMAND"`, where `COMMAND` is the shell command.

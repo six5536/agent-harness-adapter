@@ -1,9 +1,9 @@
 // Lints the shell scripts of the project with shellcheck. It reads only the scripts
 // that git tracks or would add, as lib/shell-files.mts lists them, and fails when the
 // listing fails. It runs shellcheck only when there is a script, because shellcheck
-// without a file fails, and passes the paths as arguments after `--`, so that a path
-// that starts with `-` is no option, in batches that fit on any platform's command
-// line.
+// without a file fails. It passes the paths in batches that fit on the command line
+// of any platform, as arguments after `--`, so that a path that starts with `-` isn't
+// read as an option.
 //
 // Usage: lint-shell.mts
 

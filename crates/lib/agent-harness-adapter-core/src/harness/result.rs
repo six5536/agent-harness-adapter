@@ -1,4 +1,4 @@
-//! What `install` and `status` report.
+//! What `install`, `uninstall`, and `status` report.
 
 use std::{fmt::Write as _, path::PathBuf};
 
@@ -11,7 +11,7 @@ use crate::{
 
 // sokf:begin result
 // sokf:begin action
-/// What install did to a part.
+/// What install or uninstall did to a part.
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -24,7 +24,7 @@ pub enum Action {
     /// A region or merge part written into the existing file, or an
     /// external part written again.
     Updated,
-    /// Taken out by uninstall.
+    /// Removed by uninstall.
     Removed,
     /// Left by uninstall because other installed harnesses, named in `by`,
     /// still read it.
@@ -56,30 +56,33 @@ pub struct PartResult {
     pub part: String,
     /// The part's state before any write.
     pub state: State,
-    /// What `install` did; `None` when the part was left as found, and
-    /// always for `status`. Left out of the JSON when `None`.
-    // `default` tells schemars the key is optional; serialisation leaves it
-    // out when `None`.
+    /// What `install` or `uninstall` did, or `None` when the part was left
+    /// as found, and always for `status`. The JSON leaves it out when it is
+    /// `None`.
+    // `default` makes the key optional in the schema, and serialisation
+    // leaves the key out when the value is `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schemars", schemars(with = "Action"))]
     pub action: Option<Action>,
-    /// The part's path relative to the root, `/`-separated; an external
-    /// part's location; a shared part's covering location.
+    /// The part's path, relative to the root and `/`-separated, the location
+    /// of an external part, or the location that covers a shared part.
     pub path: String,
-    /// The harness that writes a shared part, or (uninstall, `kept`) the
-    /// harnesses that still use it. Left out of the JSON when `None`.
+    /// The harness that writes a shared part, or, for a part that uninstall
+    /// kept, the harnesses that still use it. The JSON leaves it out when it
+    /// is `None`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     pub by: Option<String>,
-    /// A shared part IN PLACE: its harness loads the item's SOURCE, `path`,
-    /// where it is (KIT-19_AC-8). Left out of the JSON when false.
+    /// Whether the shared part is in place: its harness loads the item's
+    /// source, `path`, where it is. The JSON leaves it out when it is false.
+    // `KIT-19_AC-8` defines when a part is in place.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub in_place: bool,
 }
 // sokf:end part-result
 
 impl PartResult {
-    /// Whether this run wrote the part (created, rewrote or updated it).
+    /// Whether this run wrote the part: created, rewrote, or updated it.
     pub fn wrote(&self) -> bool {
         matches!(
             self.action,
@@ -92,15 +95,17 @@ impl PartResult {
         self.wrote() || self.action == Some(Action::Removed)
     }
 
-    /// The report word: the action, else the state.
+    /// The part's word in the report: its action, or else its state.
     pub fn verb(&self) -> &'static str {
         self.action
             .map_or_else(|| self.state.as_str(), Action::as_str)
     }
 
-    /// One text line: `<verb> <path> (<part>)`, the verb padded to seven
-    /// columns; a shared part names its writer: `(<part>, by <harness>)`,
-    /// a part uninstall kept its users: `(<part>, used by <harnesses>)`.
+    /// One line of text: `<verb> <path> (<part>)`, with the verb padded to
+    /// seven columns. A part in place ends with `(<part>, in place)`, a
+    /// shared part gives its writer with `(<part>, by <harness>)`, and a
+    /// part kept by uninstall gives its users with
+    /// `(<part>, used by <harnesses>)`.
     pub fn to_line(&self) -> String {
         if self.in_place {
             return format!("{:<7} {} ({}, in place)", self.verb(), self.path, self.part);
@@ -121,48 +126,55 @@ impl PartResult {
 }
 
 // sokf:begin results
-/// One harness's part of the outcome.
+/// The outcome for one harness.
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct HarnessResult {
     /// The harness id.
     pub harness: String,
-    /// One entry per part, in profile order.
+    /// One entry for each part, in the order of the profile.
     pub parts: Vec<PartResult>,
-    /// The integration's items the harness does not take at the scope.
+    /// The integration's items that the harness doesn't support at the
+    /// scope.
     pub unsupported: Vec<Item>,
     /// What the user still has to do.
     pub notes: Vec<String>,
+    /// The companion files that an install would still create, such as
+    /// Claude Code's `CLAUDE.md` that imports `AGENTS.md`. The harnesses are
+    /// in sync only when no harness has any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pending: Vec<String>,
 }
 
-/// The outcome of install or status.
+/// The outcome of install, uninstall, or status.
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct InstallResult {
     /// The scope.
     pub scope: Scope,
-    /// The root directory the paths are relative to.
+    /// The root directory, to which the paths are relative.
     pub root: PathBuf,
-    /// One entry per harness named, in the tool's order.
+    /// One entry for each harness named, in the tool's order.
     pub harnesses: Vec<HarnessResult>,
-    /// Content an agent may load twice, and hooks that do not run.
+    /// Warnings for the user, such as about content that an agent might
+    /// load twice, or about hooks that don't run.
     pub warnings: Vec<String>,
-    /// The SOURCES that do not exist (KIT-17_AC-8). Left out of the JSON
-    /// when empty.
+    /// The sources that don't exist. The JSON leaves it out when it is empty.
+    // `KIT-17_AC-8` promises this list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<MissingSource>,
 }
 
-/// A SOURCE that does not exist: its item gets nothing.
+/// A source that doesn't exist, so that its item gets nothing.
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct MissingSource {
     /// The item.
     pub item: Item,
-    /// Its path, relative to the root when under it.
+    /// The source's path, relative to the root when the source is under it.
     pub path: String,
 }
 // sokf:end results
@@ -183,9 +195,10 @@ impl InstallResult {
         self.harnesses.iter().find(|h| h.harness == id)
     }
 
-    /// The text report: per harness, `<id>:`, one line per part,
-    /// `unsupported: <items>` and `note: <text>` lines; then `warning:
-    /// <text>` lines.
+    /// The report as text: for each harness, `<id>:`, one line for each
+    /// part, and the lines `unsupported: <items>` and `note: <text>`; then
+    /// the lines `warning: <text>`; then the lines
+    /// `missing source: <path> (<item>)`.
     // sokf-implements: KIT-4_AC-4
     pub fn to_text(&self) -> String {
         let mut out = String::new();
@@ -211,7 +224,7 @@ impl InstallResult {
         out
     }
 
-    /// Whether a part edited by hand was left as found (KIT-28_AC-6).
+    /// Whether a part edited by hand was left as found (`KIT-28_AC-6`).
     pub(crate) fn edited_left(&self) -> bool {
         self.harnesses
             .iter()
@@ -219,14 +232,16 @@ impl InstallResult {
             .any(|p| p.state == State::Edited && !p.changed())
     }
 
-    /// Whether every part reported is current, shared, in place or skipped:
-    /// nothing for `install` to do (KIT-5_AC-3).
+    /// Whether every part reported is current, shared, in place, or
+    /// skipped, and no harness has a pending companion file, so that
+    /// `install` has nothing to do (`KIT-5_AC-3`, `KIT-5_AC-4`).
     // sokf-implements: KIT-5_AC-3
     pub fn in_sync(&self) -> bool {
         self.harnesses
             .iter()
             .flat_map(|h| &h.parts)
             .all(|p| matches!(p.state, State::Current | State::Shared | State::Skipped))
+            && self.harnesses.iter().all(|h| h.pending.is_empty())
     }
 }
 
@@ -267,6 +282,7 @@ mod tests {
                     ],
                     unsupported: vec![],
                     notes: vec![],
+                    pending: vec![],
                 },
                 HarnessResult {
                     harness: "codex".into(),
@@ -276,6 +292,7 @@ mod tests {
                     }],
                     unsupported: vec![Item::Permissions, Item::Commands],
                     notes: vec!["approve the hooks in /hooks".into()],
+                    pending: vec![],
                 },
             ],
             warnings: vec!["copilot may load the instructions twice: CLAUDE.md, AGENTS.md".into()],

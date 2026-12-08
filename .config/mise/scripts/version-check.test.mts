@@ -1,4 +1,4 @@
-// Tests the comparison of version-check.mts. Every name in it is invented.
+// Tests the comparison of version-check.mts. Every name in the tests is invented.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";

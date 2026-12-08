@@ -1,6 +1,8 @@
-//! The Claude-family hook protocol: `snake_case` input fields, exit 0 with a
-//! JSON answer. Claude Code, Codex and Factory speak it; Gemini CLI reads
-//! the same fields with a few of its own.
+//! The hook protocol of the Claude family: input fields in `snake_case`, and
+//! an answer in JSON with the exit code 0. Claude Code, Codex, Factory
+//! Droid, and Qwen Code use it for both. Gemini CLI, Copilot, and Devin read
+//! the same input fields with it, and a few fields that differ, but give
+//! their answers in other forms.
 
 use serde_json::{Value, json};
 
@@ -9,21 +11,23 @@ use crate::{
     hook::{Answer, Event, HookInput, Output, ToolCall, ToolKind},
 };
 
-/// A string field of `raw`.
+/// The value of the string field `key` of `raw`, if any.
 pub(crate) fn text(raw: &Value, key: &str) -> Option<String> {
     raw.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
-/// `text` as a JSON object; any other JSON is an empty object, so a harness
-/// that sends something else never fails the hook.
+/// `text` parsed as a JSON object. JSON of any other type gives an empty
+/// object, so that a harness that sends another type never fails the hook.
 pub(crate) fn raw_object(text: &str) -> serde_json::Result<Value> {
     let raw: Value = serde_json::from_str(text)?;
     Ok(if raw.is_object() { raw } else { json!({}) })
 }
 
-/// `text` read as Claude-family input: `session_id`, `transcript_path`,
-/// `cwd`, `prompt`, `tool_name` / `tool_input` / `tool_response`, `source`,
-/// `stop_hook_active`, and the last message from `last_message_key`.
+/// `text` read as the input of the Claude family, from the fields
+/// `session_id`, `transcript_path`, `cwd`, `prompt`, `tool_name`,
+/// `tool_input`, `tool_response`, `source`, `stop_hook_active`, `agent_id`,
+/// and `agent_type`, with the last message from the field
+/// `last_message_key`.
 pub(crate) fn parse(
     harness: &str,
     event: Event,
@@ -52,10 +56,12 @@ pub(crate) fn parse(
         .and_then(Value::as_bool)
         .unwrap_or(false);
     input.last_message = self::text(&raw, last_message_key);
+    input.agent_id = self::text(&raw, "agent_id");
+    input.agent_type = self::text(&raw, "agent_type");
     Ok(input)
 }
 
-/// An answer the harness cannot give for an event.
+/// The error for an answer that the harness can't give at an event.
 pub(crate) fn unsupported(harness: &str, event: Event, answer: &Answer) -> Error {
     Error::Unsupported {
         harness: harness.to_string(),
@@ -63,9 +69,21 @@ pub(crate) fn unsupported(harness: &str, event: Event, answer: &Answer) -> Error
     }
 }
 
-/// `answer` in Claude Code's form; `name` is the harness's name for
-/// `event`.
-pub(crate) fn answer(harness: &str, event: Event, name: &str, answer: &Answer) -> Result<Output> {
+/// `answer` in Claude Code's form, in which `name` is the harness's name for
+/// `event`. When the harness lacks the event, so that `name` is `None`, every
+/// answer but an allow is unsupported.
+pub(crate) fn answer(
+    harness: &str,
+    event: Event,
+    name: Option<&str>,
+    answer: &Answer,
+) -> Result<Output> {
+    let Some(name) = name else {
+        return match answer {
+            Answer::Allow { stderr } => Ok(Output::json(json!({})).stderr(stderr.clone())),
+            _ => Err(unsupported(harness, event, answer)),
+        };
+    };
     let context = |text: &str| {
         Output::json(json!({
             "hookSpecificOutput": { "hookEventName": name, "additionalContext": text }
@@ -81,12 +99,13 @@ pub(crate) fn answer(harness: &str, event: Event, name: &str, answer: &Answer) -
             }
         })),
         (Answer::Deny { reason }, Event::PromptSubmit)
-        | (Answer::Continue { reason }, Event::Stop) => {
+        | (Answer::Continue { reason }, Event::Stop | Event::SubagentStop) => {
             Output::json(json!({ "decision": "block", "reason": reason }))
         }
-        (Answer::Context { text }, Event::SessionStart | Event::PromptSubmit | Event::PostTool) => {
-            context(text)
-        }
+        (
+            Answer::Context { text },
+            Event::SessionStart | Event::SubagentStart | Event::PromptSubmit | Event::PostTool,
+        ) => context(text),
         _ => return Err(unsupported(harness, event, answer)),
     })
 }
@@ -135,8 +154,32 @@ mod tests {
         assert_eq!(i.source.as_deref(), Some("clear"));
         assert_eq!(i.prompt.as_deref(), Some("p"));
         assert_eq!(i.tool_output, Some(json!("r")));
+        let i = parse(
+            "claude",
+            Event::SubagentStop,
+            r#"{"agent_id":"a1","agent_type":"Explore","stop_hook_active":true}"#,
+            kind,
+            "last_assistant_message",
+        )
+        .unwrap();
+        assert_eq!(i.agent_id.as_deref(), Some("a1"));
+        assert_eq!(i.agent_type.as_deref(), Some("Explore"));
+        assert!(i.continuing);
         assert!(parse("c", Event::Stop, "nope", kind, "x").is_err());
         let i = parse("c", Event::Stop, "[]", kind, "x").unwrap();
         assert_eq!(i.raw, json!({}));
+    }
+
+    #[test]
+    fn a_harness_without_the_event_only_allows() {
+        let allow = Answer::Allow { stderr: None };
+        assert_eq!(
+            answer("gemini", Event::SubagentStart, None, &allow)
+                .unwrap()
+                .stdout,
+            "{}"
+        );
+        let context = Answer::Context { text: "x".into() };
+        assert!(answer("gemini", Event::SubagentStart, None, &context).is_err());
     }
 }

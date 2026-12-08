@@ -1,7 +1,8 @@
-//! The hooks file (KIT-24): hooks kept once, in Claude Code's settings
-//! format, e.g. `.agents/hooks.json`. Its events become dispatch hooks
-//! (`agent-harness-adapter hook --hooks <path>`), which run its entries at
-//! hook time in every harness.
+//! The hooks file (`KIT-24`), such as `.agents/hooks.json`, which contains
+//! hooks written once, in the format of Claude Code's settings. Each event
+//! of the file with an entry to run becomes a dispatch hook
+//! (`agent-harness-adapter hook --hooks <path>`), which runs the event's
+//! entries at hook time in every harness.
 
 use std::{collections::BTreeMap, path::Path};
 
@@ -18,27 +19,35 @@ use crate::{
 };
 
 // sokf:begin hooks-file
-/// A hooks file: Claude Code's `hooks` object, event name to groups.
+/// A hooks file: Claude Code's `hooks` object, which maps each event name to
+/// its groups.
 // sokf-implements: KIT-24_AC-1
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct HooksFile {
-    /// Claude Code's event names (`PreToolUse`, …) to their groups.
+    /// Each of Claude Code's event names, such as `PreToolUse`, mapped to its
+    /// groups.
     #[serde(default)]
     pub hooks: BTreeMap<String, Vec<Group>>,
 }
 
-/// A group: a matcher on Claude Code's tool name, and its entries.
+/// A group: a matcher on Claude Code's tool name, or on a sub-agent's type,
+/// and its entries.
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Group {
-    /// A regular expression matching the whole tool name; absent, empty or
-    /// `*` matches every call.
+    /// A regular expression that must match the whole tool name, at a
+    /// sub-agent's start and stop the whole type of the sub-agent, and at
+    /// `SessionStart`, `SessionEnd`, and `PreCompact` the whole of the
+    /// input's `source`, `reason`, or `trigger`. At those three events, the
+    /// matcher applies only to Claude Code's values, and the group runs when
+    /// the field is absent or its value isn't one of Claude Code's. An absent
+    /// or empty matcher, or `*`, matches every value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matcher: Option<String>,
-    /// The entries, run in order.
+    /// The entries, which run in order.
     pub hooks: Vec<Entry>,
 }
 
@@ -47,18 +56,20 @@ pub struct Group {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Entry {
-    /// `command`: a shell command line. Claude Code's other types (e.g.
-    /// `prompt`) are kept but not run.
+    /// The entry's type: `command` for a shell command line. The library
+    /// keeps an entry of another of Claude Code's types, such as `prompt`,
+    /// but doesn't run it.
     #[serde(rename = "type", default = "command_type")]
     pub kind: String,
     /// The shell command line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
-    /// Seconds before the command is stopped (60 when absent).
+    /// The number of seconds before the command is stopped, or 60 when it is
+    /// absent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout: Option<u64>,
-    /// The tool that wrote the entry; such entries are installed by that
-    /// tool into every harness itself, so dispatch skips them.
+    /// The tool that wrote the entry. The tool installs its entries into
+    /// each harness itself, so dispatch skips them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<String>,
 }
@@ -68,7 +79,8 @@ fn command_type() -> String {
     "command".into()
 }
 
-/// An entry's timeout when it gives none, in seconds, as Claude Code's.
+/// The timeout, in seconds, of an entry that gives none, the same as Claude
+/// Code's.
 pub const DEFAULT_TIMEOUT: u64 = 60;
 
 impl Entry {
@@ -82,14 +94,16 @@ impl Entry {
         }
     }
 
-    /// Whether dispatch runs it: a command written by no tool.
+    /// Whether dispatch runs the entry: true for a command entry with a
+    /// command, written by no tool.
     pub fn dispatched(&self) -> bool {
         self.kind == "command" && self.command.is_some() && self.tool.is_none()
     }
 }
 
 impl HooksFile {
-    /// `text`, the hooks file `path` (for messages), read and checked.
+    /// `text`, the contents of the hooks file at `path`, parsed and checked.
+    /// Each error message gives `path`.
     // sokf-implements: KIT-24_AC-4
     pub fn parse(text: &str, path: &str) -> Result<Self> {
         let value: Value =
@@ -121,7 +135,8 @@ impl HooksFile {
         }
     }
 
-    /// The events with an entry dispatch runs, in [`Event::ALL`] order.
+    /// The events with an entry run by dispatch, in the order of
+    /// [`Event::ALL`].
     // sokf-implements: KIT-24_AC-2
     pub fn events(&self) -> Vec<Event> {
         Event::ALL
@@ -141,8 +156,8 @@ impl HooksFile {
             .map_or(&[], Vec::as_slice)
     }
 
-    /// The event names it has that are not one of the seven, which nothing
-    /// runs (KIT-24_AC-7).
+    /// The file's event names that aren't hook events. Nothing runs their
+    /// entries (`KIT-24_AC-7`).
     // sokf-implements: KIT-24_AC-7
     pub fn other_events(&self) -> Vec<&str> {
         self.hooks
@@ -152,8 +167,8 @@ impl HooksFile {
             .collect()
     }
 
-    /// The entries of `event` that are not command entries, which nothing
-    /// runs.
+    /// The number of entries, in every event, whose type isn't `command`.
+    /// Nothing runs them.
     pub fn other_types(&self) -> usize {
         self.hooks
             .values()
@@ -164,12 +179,17 @@ impl HooksFile {
     }
 }
 
-/// A tool's declared hooks as its part in the hooks file `location`, for a
-/// harness (id `harness`, for `{harness}`) that loads that file natively:
-/// owned group entries under Claude Code's event names and matchers, each
-/// entry carrying `tool` (KIT-24_AC-5), so dispatch skips them and uninstall
-/// removes only them. A harness from outside the library uses it in its
-/// `render`.
+/// A tool's declared hooks as the tool's part in the hooks file at
+/// `location`, for a harness that loads that file natively. `harness` is the
+/// harness's id, which replaces `{harness}` in each command. The part
+/// contains owned group entries under Claude Code's event names and
+/// matchers, and each entry has `tool` (`KIT-24_AC-5`), so that dispatch
+/// skips the entries and uninstall removes only them. A harness from outside
+/// the library calls this function in its `render`. The part contains the
+/// hooks of every event, a sub-agent's start and stop included, so the
+/// harness's `Harness::hook_events` must list every event that the harness
+/// runs from the file. An install notes each other event with hooks as one
+/// that the harness doesn't run.
 // sokf-implements: KIT-24_AC-5
 pub fn tool_part(
     integration: &Integration,
@@ -183,7 +203,7 @@ pub fn tool_part(
     for event in Event::ALL {
         let mut groups: Vec<(Option<&str>, Vec<Value>)> = Vec::new();
         for h in hooks.iter().filter(|h| h.event() == event) {
-            let matcher = h.tool_kind().and_then(crate::claude::matcher);
+            let matcher = parts::tool_matcher(event, h.tool_kind(), crate::claude::matcher);
             let mut entry = serde_json::json!({ "type": "command", "command": h.command(harness), "tool": tool });
             if let Some(t) = h.timeout_value() {
                 entry["timeout"] = parts::seconds(t);

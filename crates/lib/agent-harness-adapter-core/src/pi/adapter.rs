@@ -1,9 +1,10 @@
-//! Pi (`@earendil-works/pi-coding-agent`).
+//! The adapter for Pi, whose package is `@earendil-works/pi-coding-agent`.
 //!
-//! Follows `packages/coding-agent/docs/` of <https://github.com/earendil-works/pi>
-//! (`extensions.md`, `configuration.md`, `settings.md`, `skills.md`,
-//! `prompt-templates.md`, `mcp.md`, `security.md`, `session-format.md`) and
-//! the package's `dist/core/extensions/types.d.ts`, version 1.0.4 (checked
+//! The adapter follows the pages `extensions.md`, `configuration.md`,
+//! `settings.md`, `skills.md`, `prompt-templates.md`, `mcp.md`,
+//! `security.md`, and `session-format.md` under `packages/coding-agent/docs/`
+//! of <https://github.com/earendil-works/pi>, and the package's
+//! `dist/core/extensions/types.d.ts`, for version 1.0.4 (checked
 //! 2026-10-07).
 
 use crate::{
@@ -21,8 +22,8 @@ pub struct Pi;
 const ID: &str = "pi";
 const TEMPLATE: &str = include_str!("extension.ts");
 
-/// The directory Pi's files are under at `scope`: the project's `.pi`, or
-/// `~/.pi/agent`.
+/// The directory of Pi's files at `scope`: `.pi` in the project, or
+/// `~/.pi/agent` at the user scope.
 fn base(scope: Scope) -> &'static str {
     match scope {
         Scope::User => ".pi/agent",
@@ -30,9 +31,10 @@ fn base(scope: Scope) -> &'static str {
     }
 }
 
-/// The instructions file: the first of `AGENTS.override.md`, `AGENTS.md`,
-/// `CLAUDE.md` that exists in the directory, else `AGENTS.md`. Pi loads only
-/// that one.
+/// Pi's instructions file at `cx`: the first of `AGENTS.override.md`,
+/// `AGENTS.md`, and `CLAUDE.md` that exists in the project's root, or in
+/// `.pi/agent` at the user scope, else `AGENTS.md` in that directory. Pi
+/// loads only that file.
 // sokf-implements: HAR-7_AC-2
 fn instructions_file(cx: &Context) -> String {
     let dir = match cx.scope {
@@ -46,10 +48,10 @@ fn instructions_file(cx: &Context) -> String {
         .unwrap_or_else(|| format!("{dir}AGENTS.md"))
 }
 
-/// The extension that runs the integration's hooks.
+/// The text of the extension, for `tool`, that runs the integration's hooks.
 // sokf-implements: HAR-7_AC-3
 fn extension(tool: &str, integration: &Integration) -> String {
-    extension::fill(TEMPLATE, ID, tool, integration)
+    extension::fill(TEMPLATE, ID, &crate::common::MAIN_EVENTS, tool, integration)
 }
 
 fn tool_kind(name: &str) -> ToolKind {
@@ -70,12 +72,14 @@ fn location(item: Item, cx: &Context) -> Option<String> {
         Item::Hooks => format!("{base}/extensions"),
         Item::Mcp => format!("{base}/mcp.json"),
         Item::Commands => format!("{base}/prompts"),
-        // No subagents; no allow-list of commands.
+        // No agents and no permissions, because Pi has no subagents and no
+        // allow-list of commands.
         _ => return None,
     })
 }
 
-/// Claude Code's name for one of its tools (HAR-15_AC-2).
+/// Claude Code's name for a Pi tool (`HAR-15_AC-2`), or `None` for a tool
+/// with no Claude Code name.
 // sokf-implements: HAR-15_AC-2
 fn claude_name(name: &str) -> Option<&'static str> {
     match name {
@@ -318,7 +322,8 @@ mod tests {
             out(Event::PostTool, Answer::Context { text: "c".into() }).unwrap(),
             r#"{"answer":"context","text":"c"}"#
         );
-        // Kept by the extension and added to the first prompt.
+        // The extension keeps the context of the session start, and adds it
+        // to the first prompt.
         assert_eq!(
             out(Event::SessionStart, Answer::Context { text: "c".into() }).unwrap(),
             r#"{"answer":"context","text":"c"}"#

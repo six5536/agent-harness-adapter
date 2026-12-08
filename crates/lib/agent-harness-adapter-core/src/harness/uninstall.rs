@@ -1,5 +1,5 @@
-//! `uninstall`: a tool's integration taken back out of a set of harnesses
-//! (KIT-22), with install's run, states and plan.
+//! `uninstall`: the removal of a tool's integration from a set of harnesses
+//! (`KIT-22`), with the run, the states, and the plan of install.
 
 use std::collections::BTreeMap;
 
@@ -8,10 +8,11 @@ use crate::{
     harness::{
         Action, InstallResult, PartResult, Scope, State, Tool,
         file::render_files,
-        install::{Covered, Examined, Force, Run, existing_text, installed, run, unusable_warning},
+        install::{Covered, Examined, Force, Run, existing_text, run, unusable_warning},
+        installed,
         merge::render_unmerge,
         part::Kind,
-        record::render_record,
+        record::{Record, render_record},
         write::{Plan, apply_plan},
     },
     integration::Item,
@@ -22,21 +23,23 @@ use crate::{
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct UninstallOptions {
-    /// The harness ids, e.g. `claude`, or `all` for the installed ones.
+    /// The harness ids, such as `claude`, or `all` for the installed
+    /// harnesses.
     pub harnesses: Vec<String>,
-    /// `--scope`.
+    /// The scope (`--scope`).
     pub scope: Scope,
-    /// `--force`: also remove the parts the user edited.
+    /// Whether to also remove the parts that the user edited (`--force`).
     pub force: bool,
-    /// Keep a part for another installed harness only when that harness's
-    /// own part is there, not when it is merely covered by it (`follow`,
-    /// whose next install writes the covered harness where it reads).
+    /// Whether to keep a part for another installed harness only when that
+    /// harness's own part is there, and not when the part only covers that
+    /// harness. `follow` sets it, because its next install writes the
+    /// covered harness's part where the harness reads it.
     pub(crate) own_only: bool,
 }
 // sokf:end uninstall-options
 
 impl UninstallOptions {
-    /// Uninstall `harnesses` at `scope`, without `--force`.
+    /// The options to uninstall `harnesses` at `scope`, without `--force`.
     pub fn new<I: IntoIterator<Item = S>, S: Into<String>>(harnesses: I, scope: Scope) -> Self {
         UninstallOptions {
             harnesses: harnesses.into_iter().map(Into::into).collect(),
@@ -46,7 +49,8 @@ impl UninstallOptions {
         }
     }
 
-    /// `--force`: also remove the parts the user edited.
+    /// Sets whether to also remove the parts that the user edited
+    /// (`--force`).
     #[must_use]
     pub fn force(mut self, force: bool) -> Self {
         self.force = force;
@@ -54,9 +58,10 @@ impl UninstallOptions {
     }
 }
 
-/// The installed, unnamed harnesses that read `e`'s item at its location
-/// and either have their own part for it there or are shared by it, each
-/// with whether its own part is there (it then owns what is kept).
+/// The installed harnesses that aren't named, that read `e`'s item at `e`'s
+/// location, and that either have their own part for the item there or are
+/// covered by `e`'s part. Each harness is paired with whether its own part
+/// is there, in which case it owns the part kept.
 // sokf-implements: KIT-22_AC-4
 fn users(
     run: &Run,
@@ -88,8 +93,8 @@ fn users(
         .collect()
 }
 
-/// Plan the removal of one part; `false` when it cannot be removed (an
-/// external part its tool cannot remove).
+/// Plans the removal of one part. Returns `false` when the part can't be
+/// removed: an external part that its tool can't remove.
 // sokf-implements: KIT-22_AC-1
 // sokf-implements: KIT-22_AC-2
 fn plan_removal(run: &Run, plan: &mut Plan, e: &Examined<'_>) -> Result<bool> {
@@ -133,11 +138,31 @@ fn plan_removal(run: &Run, plan: &mut Plan, e: &Examined<'_>) -> Result<bool> {
     Ok(true)
 }
 
-/// Take the tool's integration out of each named harness: a current or
-/// stale part is removed (an edited one only with `force`), unless an
-/// installed harness that is not named reads it; a declined, shared or
-/// absent part is left. The record loses the named harnesses, and their
-/// declined parts are cleared. Every refusal comes before any write.
+/// Copies the value recorded in `from` for each part of `kept`, whole, to
+/// each harness of `record` that has its own part at the kept part's
+/// location and whose table has no value for the part, so that a later
+/// install finds the part stale, not edited.
+// sokf-implements: KIT-22_AC-4
+fn copy_kept(from: &Record, kept: &[(String, String, Vec<String>)], record: &mut Record) {
+    for (owner, part, users) in kept {
+        let Some(hash) = from.harnesses.get(owner).and_then(|t| t.get(part)) else {
+            continue;
+        };
+        for u in users {
+            if let Some(table) = record.harnesses.get_mut(u) {
+                table.entry(part.clone()).or_insert_with(|| hash.clone());
+            }
+        }
+    }
+}
+
+/// Removes the tool's integration from each named harness. A current or
+/// stale part is removed, and an edited part only with `force`, unless an
+/// installed harness that isn't named reads it. A declined, shared, or
+/// absent part stays. The named harnesses' tables are removed from the
+/// record, and the declined store stays as found. A companion file stays
+/// when a harness still needs it to load what the uninstall leaves for
+/// other tools. Every refusal comes before any write.
 // sokf-implements: KIT-22_AC-3
 // sokf-implements: KIT-22_AC-6
 // sokf-implements: KIT-22_AC-7
@@ -221,19 +246,7 @@ pub fn uninstall<T: Tool + ?Sized>(tool: &T, opts: &UninstallOptions) -> Result<
         ));
     }
     let mut record = run.record.clone();
-    // A kept part's value goes, whole, to the harnesses whose own part is
-    // there, so a later install finds it stale, not edited.
-    // sokf-implements: KIT-22_AC-4
-    for (from, part, users) in &kept {
-        let Some(hash) = run.record.harnesses.get(from).and_then(|t| t.get(part)) else {
-            continue;
-        };
-        for u in users {
-            if let Some(table) = record.harnesses.get_mut(u) {
-                table.entry(part.clone()).or_insert_with(|| hash.clone());
-            }
-        }
-    }
+    copy_kept(&run.record, &kept, &mut record);
     for m in run.members.iter().filter(|m| m.named) {
         record.harnesses.remove(m.harness.id());
     }
@@ -245,10 +258,12 @@ pub fn uninstall<T: Tool + ?Sized>(tool: &T, opts: &UninstallOptions) -> Result<
         let text = render_record(&record, &tool.record_header());
         plan.record = Some((run.record_path.clone(), Some(text)));
     }
+    super::companion::keep_companions(&mut run, &mut plan);
     // The declined store is the user's: uninstall leaves it as found.
     apply_plan(&plan)?;
-    // Install's warnings are about loading twice, which an uninstall does
-    // not cause: keep only the uninstall's own.
+    // The warnings of install's run, such as about content loaded twice,
+    // don't apply to an uninstall, so the result keeps only the uninstall's
+    // warnings.
     run.warnings = warnings;
     Ok(run.result(&parts))
 }

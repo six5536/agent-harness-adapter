@@ -11,9 +11,8 @@ import { inScratch, runScript } from "./lib/shell-scratch.mts";
 
 const script = join(import.meta.dirname, "format-shell.mts");
 
-// A runner that answers git with `listed`, the listing of shfmt -f with each path that
-// it gets, and each other run of shfmt with the next status of `formats`, and records
-// each call.
+// A runner that records each call. It answers git with `listed`, `shfmt -f` with each
+// path that it gets, and each other run of shfmt with the next status of `formats`.
 function fakeRunner(listed: Outcome, formats: number[] = []) {
   const calls: { command: string; args: string[]; capture: boolean }[] = [];
   const statuses = [...formats];
@@ -75,8 +74,8 @@ test("every batch is formatted, and the first failure of shfmt is the result", (
 // The arguments of each check of failsOnAa.
 const checked: string[][] = [];
 
-// A runner on which the listing's shfmt fails on the batch of "aa" and finds "bb", and
-// which records each check.
+// A runner on which `shfmt -f` fails on the batch of "aa" and finds "bb", and which
+// records each check.
 function failsOnAa(command: string, args: string[]): Outcome {
   if (command === "git") {
     return { status: 0, stdout: "aa\0bb\0" };

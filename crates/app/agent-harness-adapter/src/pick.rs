@@ -1,5 +1,6 @@
-//! Which harnesses a command acts on (AHA-8): `--harness`, else the ones
-//! installed, else a question, only when there is a terminal to ask in.
+//! The choice of the harnesses that a command acts on (`AHA-8`): the ones
+//! given with `--harness`, else the installed ones, else the ones picked by
+//! the user when asked. The user is asked only when there is a terminal.
 
 use std::{
     io::IsTerminal,
@@ -37,8 +38,10 @@ pub fn interactive() -> bool {
     std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
 }
 
-/// The harnesses for `install`: `given` expanded; else the installed ones;
-/// else, when `interactive`, the user's pick; else a refusal.
+/// The harnesses for `install`: `given`, expanded, else the installed ones,
+/// else, when `interactive`, the ones picked by the user. Refuses when
+/// nothing is given or installed and the command isn't `interactive`, or when
+/// the user picks nothing.
 // sokf-implements: AHA-8_AC-2
 // sokf-implements: AHA-8_AC-3
 // sokf-implements: AHA-8_AC-5
@@ -74,7 +77,8 @@ pub fn choose<T: Tool + ?Sized>(
     Ok(Choice::Picked(picked))
 }
 
-/// Ask on the terminal which of `options` (id, found) to install.
+/// Ask on the terminal which of `options` to install. Each option is a
+/// harness's id and whether its program was found.
 pub fn ask(options: &[(String, bool)]) -> Result<Vec<String>> {
     let labels: Vec<String> = options
         .iter()
@@ -104,8 +108,9 @@ pub fn on_path(program: &str) -> bool {
     find_in(program, &path, cfg!(windows), &exts).is_some()
 }
 
-/// `program` in the directories of `path`: with each `exts` ending on
-/// Windows; a file, executable on Unix.
+/// The first file for `program` in the directories of `path`. On Windows,
+/// the name is tried with each ending in `exts`. On Unix, the file must be
+/// executable.
 fn find_in(program: &str, path: &std::ffi::OsStr, windows: bool, exts: &str) -> Option<PathBuf> {
     std::env::split_paths(path).find_map(|dir| {
         let names: Vec<String> = if windows {

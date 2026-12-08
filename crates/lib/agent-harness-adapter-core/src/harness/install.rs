@@ -1,5 +1,6 @@
-//! `<tool> harness install` and `status` over a set of harnesses, generic
-//! over a [`Tool`].
+//! `<tool> harness install` over a set of harnesses, generic over a
+//! [`Tool`], and the run that it shares with `status`, `edits`, and
+//! `keep_instructions`.
 
 use std::{
     collections::BTreeMap,
@@ -26,16 +27,16 @@ use crate::{
 };
 
 // sokf:begin install-options
-/// The parts `install` writes whatever their state (`--force`).
+/// The parts written by `install` whatever their state (`--force`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Force {
     /// No part: an edited part is left as found.
     #[default]
     None,
-    /// Every part that is not declined (`--force all`).
+    /// Every part that isn't declined (`--force all`).
     All,
-    /// The parts named (`--force <part>`).
+    /// The parts listed (`--force <part>`).
     Parts(Vec<String>),
 }
 
@@ -54,17 +55,17 @@ impl Force {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct InstallOptions {
-    /// The harness ids, e.g. `claude`.
+    /// The harness ids, such as `claude`.
     pub harnesses: Vec<String>,
-    /// `--scope`.
+    /// The scope (`--scope`).
     pub scope: Scope,
-    /// `--force`: the parts written whatever their state.
+    /// The parts written whatever their state (`--force`).
     pub force: Force,
 }
 
 impl InstallOptions {
-    /// Install `harnesses` at `scope`, with the stored declined parts and
-    /// no forced part.
+    /// The options to install `harnesses` at `scope`, with the declined
+    /// parts from the store and no forced part.
     pub fn new<I: IntoIterator<Item = S>, S: Into<String>>(harnesses: I, scope: Scope) -> Self {
         InstallOptions {
             harnesses: harnesses.into_iter().map(Into::into).collect(),
@@ -73,15 +74,16 @@ impl InstallOptions {
         }
     }
 
-    /// `--force` alone: every part that is not declined, or none.
+    /// `--force` with no part: when `force` is `true`, every part that isn't
+    /// declined, else none.
     #[must_use]
     pub fn force(mut self, force: bool) -> Self {
         self.force = if force { Force::All } else { Force::None };
         self
     }
 
-    /// `--force <part>`: these parts; `all` among them forces every part
-    /// that is not declined, and no part forces none.
+    /// `--force <part>`: forces `parts`. An `all` among them forces every
+    /// part that isn't declined, and an empty list forces none.
     #[must_use]
     pub fn force_parts<I: IntoIterator<Item = S>, S: Into<String>>(mut self, parts: I) -> Self {
         let parts: Vec<String> = parts.into_iter().map(Into::into).collect();
@@ -106,11 +108,18 @@ pub(super) struct Member {
     pub(super) reads: BTreeMap<Item, Reads>,
     pub(super) unsupported: Vec<Item>,
     pub(super) declined: Vec<String>,
-    /// The hook events of the integration the harness does not run.
+    /// The hook events of the integration that the harness doesn't run.
     pub(super) missed: Vec<crate::hook::Event>,
+    /// The notes about the companion files created by an install or found
+    /// absent by `status`.
+    pub(super) created: Vec<String>,
+    /// The absent companion files found by `status`, which an install would
+    /// create.
+    pub(super) pending: Vec<String>,
 }
 
-/// A part's role, state and what the tree held, computed before any write.
+/// A part's role, its state, and what the files under the root contained,
+/// computed before any write.
 pub(super) struct Examined<'a> {
     pub(super) member: usize,
     pub(super) part: &'a Part,
@@ -119,19 +128,21 @@ pub(super) struct Examined<'a> {
     pub(super) existed: bool,
     pub(super) by: Option<String>,
     pub(super) in_place: bool,
-    /// Why the record could not vouch for an edited part.
+    /// Why the record couldn't vouch for an edited part.
     pub(super) unusable: Option<Unusable>,
 }
 
-/// Where a shared part's content is: `location`, written by `by`, or the
-/// item's SOURCE (`by` none: IN PLACE).
+/// Where the content of a shared part is: at `location`, written by the
+/// harness `by`, or, when `by` is `None`, in the item's source, which the
+/// harness loads in place.
 #[derive(Debug, Clone)]
 pub(super) struct Covered {
     pub(super) location: String,
     pub(super) by: Option<String>,
 }
 
-/// Everything `install` and `status` read.
+/// Everything that `install`, `status`, `edits`, and `keep_instructions`
+/// read.
 pub(super) struct Run {
     pub(super) cx: Context,
     pub(super) markers: Markers,
@@ -139,12 +150,19 @@ pub(super) struct Run {
     pub(super) record: Record,
     pub(super) members: Vec<Member>,
     pub(super) warnings: Vec<String>,
-    /// Per item read from a SOURCE under the root, its location.
+    /// The location of the source of each item read from a source under
+    /// the root.
     pub(super) sources: BTreeMap<Item, String>,
     pub(super) missing: Vec<MissingSource>,
+    /// The instructions handed over by the tool itself, not read from a
+    /// source.
+    pub(super) handed: Option<String>,
 }
 
-/// The profile `harness` renders for `integration`, then the raw parts.
+/// The profile rendered by `harness` for `integration`, followed by the raw
+/// parts, and the integration's items that have no part in the profile.
+/// Returns an internal error for a rendered part not named after an item,
+/// for an item rendered twice, and for a raw part with another part's name.
 // sokf-implements: KIT-17_AC-3
 // sokf-implements: KIT-17_AC-4
 fn profile(
@@ -170,8 +188,9 @@ fn profile(
         }
         rendered.push(item);
     }
-    // A raw part may take an item's name when the harness renders nothing
-    // for that item, e.g. a tool's own way to install its MCP server there.
+    // A raw part can have an item's name when the harness renders nothing
+    // for that item, such as a tool's own way to install its MCP server in
+    // that harness.
     for raw in integration.parts_for(harness.id()) {
         if parts.iter().any(|p| p.name() == raw.name()) {
             return Err(Error::Internal(format!(
@@ -193,7 +212,10 @@ fn profile(
     Ok((Profile::new(parts), unsupported))
 }
 
-/// Resolve the set, render each profile, read the declined parts.
+/// Resolves the set of harnesses, renders each profile, and reads the
+/// declined parts. Refuses a named harness that is unknown or has no files
+/// at `scope`, and a forced part that no named harness has or that a named
+/// harness declined.
 #[expect(
     clippy::too_many_lines,
     reason = "one pass over the set, whose steps share the run's state"
@@ -255,15 +277,16 @@ pub(super) fn run<T: Tool + ?Sized>(
         .map(|h| (h, named.iter().any(|n| n == h.id())))
         .filter(|(h, is_named)| *is_named || record.harnesses.contains_key(h.id()))
         .collect();
-    // A first render gives where each harness puts the parts it does not
-    // decline; each then renders again seeing where the others do, so a
-    // choice made from the files present sees a file the same run writes.
-    // The first render's locations are all a harness sees: none sees where
-    // another chose from them.
+    // A first render gives the location of each part that a harness doesn't
+    // decline. Each harness then renders again with the other harnesses'
+    // locations, so that a choice made from the files present sees a file
+    // that the same run writes. A harness sees only the locations of the
+    // first render, and so never sees a location that another harness chose
+    // from them.
     // sokf-implements: KIT-19_AC-9
     let mut first: Vec<Vec<String>> = Vec::with_capacity(set.len());
     for (h, _) in &set {
-        // A store that cannot be read refuses here, before any write.
+        // A store that can't be read causes a refusal here, before any write.
         let declined = store.declined(h.id())?;
         first.push(
             profile(h.as_ref(), &integration, &cx)?
@@ -312,6 +335,8 @@ pub(super) fn run<T: Tool + ?Sized>(
             unsupported,
             declined,
             missed,
+            created: Vec::new(),
+            pending: Vec::new(),
         });
     }
     if let Force::Parts(parts) = force {
@@ -346,12 +371,18 @@ pub(super) fn run<T: Tool + ?Sized>(
         warnings: integration.warnings().to_vec(),
         sources,
         missing,
+        handed: declared
+            .source(Item::Instructions)
+            .is_none()
+            .then(|| declared.instructions_block().map(str::to_string))
+            .flatten(),
     })
 }
 
 impl Run {
-    /// The recorded value of `member`'s part `name`; for an item, else that
-    /// of another harness whose part for it has the same location.
+    /// The recorded value of the `part` of `member`. If the record has none,
+    /// and the part is named after an item, the recorded value of another
+    /// harness whose part for that item has the same location.
     fn recorded(&self, member: usize, part: &Part) -> Option<&Recorded> {
         let own = |m: &Member| {
             self.record
@@ -368,7 +399,9 @@ impl Run {
         })
     }
 
-    /// The shared parts: per item, the choice of KIT-Shared.
+    /// The shared parts, by member and item: each part covered by another
+    /// harness's part or by the item's source, as the rules for shared
+    /// locations choose (`KIT-19`).
     // sokf-implements: KIT-19_AC-6
     pub(super) fn share(&mut self) -> Result<BTreeMap<(usize, String), Covered>> {
         let mut shared = BTreeMap::new();
@@ -429,7 +462,9 @@ impl Run {
         Ok(shared)
     }
 
-    /// Examine every part of every member: declined, shared, or its state.
+    /// Examines every part of every member and gives it a state: skipped
+    /// for a declined part, shared for a part covered by another harness's
+    /// part or by a source, and otherwise the state found from its files.
     // sokf-implements: KIT-8_AC-2
     pub(super) fn examine(
         &self,
@@ -439,8 +474,9 @@ impl Run {
         for (i, m) in self.members.iter().enumerate() {
             for part in m.profile.parts() {
                 let path = part.location();
-                // A declined part is never read: a broken file it would merge
-                // into must not block the rest.
+                // The library never reads a declined part, so that a broken
+                // file into which the part would merge doesn't block the
+                // other parts.
                 if m.declined.iter().any(|d| d == part.name()) {
                     out.push(Examined {
                         member: i,
@@ -467,15 +503,16 @@ impl Run {
                     });
                     continue;
                 }
-                // A copy of a SOURCE differs from its recorded hash once the
-                // SOURCE changes: stale.
+                // A copy of a source differs from its recorded hash after the
+                // source changes, and so is stale.
                 // sokf-implements: KIT-23_AC-4
                 let observed = observe(&self.cx.root, part, &path, &self.markers)?;
                 let (st, unusable) =
                     state(&observed, &expected(part), self.recorded(i, part), false);
                 let present = matches!(observed, Observed::Present(_));
-                // A file part existed when any of its files did (its directory
-                // may hold others'); a region or merge when its file did.
+                // A file part existed when any of its files existed, because
+                // its directory can contain the files of other parts. A
+                // region or a merge existed when its file existed.
                 let existed = present
                     || match &part.kind {
                         Kind::Files { files, .. } => files
@@ -516,10 +553,12 @@ impl Run {
                     harness: m.harness.id().to_string(),
                     notes: missed_note(m)
                         .into_iter()
+                        .chain(m.created.iter().cloned())
                         .chain(m.harness.notes(&self.cx, &parts))
                         .collect(),
                     parts,
                     unsupported: m.unsupported.clone(),
+                    pending: m.pending.clone(),
                 }
             })
             .collect();
@@ -533,7 +572,7 @@ impl Run {
     }
 }
 
-/// The note for hooks whose event the harness does not run.
+/// The note about the hooks whose event the harness doesn't run.
 // sokf-implements: KIT-20_AC-2
 fn missed_note(m: &Member) -> Option<String> {
     if m.missed.is_empty() {
@@ -541,14 +580,14 @@ fn missed_note(m: &Member) -> Option<String> {
     }
     let events: Vec<&str> = m.missed.iter().map(|e| e.as_str()).collect();
     Some(format!(
-        "{} has no {} event: those hooks do not run there",
+        "{} runs no {} hooks: they are left out of its files",
         m.harness.id(),
         events.join(", ")
     ))
 }
 
-/// The existing text of `path`: planned already (`None` for a planned
-/// deletion), or on disk.
+/// The text of `path`: the text already planned for it, or `None` for a
+/// planned deletion, else the text on disk.
 pub(super) fn existing_text(plan: &Plan, path: &Path) -> Result<Option<String>> {
     if let Some(planned) = plan.pending(path) {
         return Ok(planned.map(str::to_string));
@@ -556,7 +595,8 @@ pub(super) fn existing_text(plan: &Plan, path: &Path) -> Result<Option<String>> 
     read_text(path)
 }
 
-/// Plan the write of one part, from the pending or the on-disk text.
+/// Plans the write of one part, from the text pending in the plan or else
+/// the text on disk.
 // sokf-implements: KIT-7_AC-1
 fn plan_part(cx: &Context, markers: &Markers, plan: &mut Plan, e: &Examined<'_>) -> Result<()> {
     let fs_path = cx.path(&e.path);
@@ -583,17 +623,17 @@ fn plan_part(cx: &Context, markers: &Markers, plan: &mut Plan, e: &Examined<'_>)
     Ok(())
 }
 
-/// Whether `e` is a region found current, the parts KIT-26_AC-4 places; an
-/// edited region stays where it is.
+/// Whether `e` is a region found current, the kind of part that
+/// `KIT-26_AC-4` puts in place. An edited region stays where it is.
 // sokf-implements: KIT-26_AC-5
 pub(super) fn is_current_region(e: &Examined<'_>) -> bool {
     e.state == State::Current && matches!(e.part.kind, Kind::Region { .. })
 }
 
-/// For a current region ([`is_current_region`]) in the file's `text` that
-/// install puts in place (KIT-26_AC-4): the file's new text, and whether
-/// the blocks move (else only the opening marker changes). Install and
-/// status share it.
+/// For a current region ([`is_current_region`]) in the file's `text`, which
+/// install puts in place (`KIT-26_AC-4`): the file's new text, and whether
+/// the blocks move, or else only the opening marker changes. Both install
+/// and status call this function.
 // sokf-implements: KIT-26_AC-4
 pub(super) fn placing(markers: &Markers, text: Option<&str>) -> Option<(String, bool)> {
     let text = text?;
@@ -601,21 +641,27 @@ pub(super) fn placing(markers: &Markers, text: Option<&str>) -> Option<(String, 
     Some((placed, markers.out_of_order(text)))
 }
 
-/// Make the tree match each named harness's profile: a declined part is
-/// skipped, a shared part left to its writer, an absent part created, a
-/// stale part rewritten, an edited part left unless `force`, a current part
-/// left. Every refusal comes before any write.
+/// Makes the files under the root match the profile of each named harness.
+/// It skips a declined part, leaves a shared part to its writer, creates an
+/// absent part, and rewrites a stale part. It leaves an edited part unless
+/// the options force it, and leaves a current part, except that it moves a
+/// current region that is out of place or under the other form of its
+/// opening marker. Every refusal comes before any write.
 // sokf-implements: KIT-4_AC-1
 // sokf-implements: KIT-4_AC-2
 // sokf-implements: KIT-4_AC-5
 pub fn install<T: Tool + ?Sized>(tool: &T, opts: &InstallOptions) -> Result<InstallResult> {
     let mut run = run(tool, &opts.harnesses, opts.scope, &opts.force)?;
+    if let Some(text) = &run.handed {
+        Markers::check_text(text, super::TextKind::Instructions)?;
+    }
     let shared = run.share()?;
     let examined = run.examine(&shared)?;
     let mut plan = Plan::default();
     let mut record = run.record.clone();
-    // Every named harness is installed, even one with nothing to write yet
-    // (e.g. its sources are all missing), so later runs know it.
+    // The record lists every named harness as installed, even one with
+    // nothing to write yet, such as one whose sources are all missing, so
+    // that later runs know the harness.
     for m in run.members.iter().filter(|m| m.named) {
         record
             .harnesses
@@ -669,8 +715,8 @@ pub fn install<T: Tool + ?Sized>(tool: &T, opts: &InstallOptions) -> Result<Inst
             .or_default();
         match e.state {
             // A declined part keeps its hash, so that it is stale, not edited,
-            // when the decline ends; a shared part keeps any hash; an edited
-            // part left keeps its own.
+            // when the user stops declining it. A shared part keeps any hash
+            // that it has, and an edited part left by install keeps its own.
             State::Skipped | State::Shared => {}
             State::Edited if !written => {}
             _ => {
@@ -689,6 +735,7 @@ pub fn install<T: Tool + ?Sized>(tool: &T, opts: &InstallOptions) -> Result<Inst
             },
         ));
     }
+    super::companion::plan_companions(&mut run, &mut plan);
     if record != run.record || !run.record_path.is_file() {
         plan.record = Some((
             run.record_path.clone(),
@@ -700,43 +747,12 @@ pub fn install<T: Tool + ?Sized>(tool: &T, opts: &InstallOptions) -> Result<Inst
     Ok(run.result(&parts))
 }
 
-/// The warning for an edited part whose record could not vouch for it
-/// (KIT-3_AC-10).
+/// The warning for an edited part for which the record couldn't vouch
+/// (`KIT-3_AC-10`).
 pub(super) fn unusable_warning(run: &Run, e: &Examined<'_>, uninstall: bool) -> Option<String> {
     let why = e.unusable.as_ref()?;
     let harness = run.members[e.member].harness.id();
     Some(why.warning(harness, e.part.name(), &e.path, uninstall))
-}
-
-/// The harness ids `names` stands for at `scope`: `all` is every harness
-/// of the tool with files at the scope, in the tool's order; other names
-/// are kept as given.
-// sokf-implements: KIT-1_AC-3
-pub fn expand<T: Tool + ?Sized, S: AsRef<str>>(tool: &T, names: &[S], scope: Scope) -> Vec<String> {
-    if names.iter().any(|n| n.as_ref() == "all") {
-        return tool
-            .harnesses()
-            .iter()
-            .filter(|h| h.scopes().contains(&scope))
-            .map(|h| h.id().to_string())
-            .collect();
-    }
-    names.iter().map(|n| n.as_ref().to_string()).collect()
-}
-
-/// The ids of the harnesses installed at `scope` (those in the record), in
-/// the tool's order; nothing is written.
-// sokf-implements: KIT-5_AC-2
-pub fn installed<T: Tool + ?Sized>(tool: &T, scope: Scope) -> Result<Vec<String>> {
-    let root = tool.root(scope)?;
-    let path = tool.record_path(scope)?;
-    let record = read_record(&path, &shown(&root, &path))?;
-    Ok(tool
-        .harnesses()
-        .iter()
-        .map(|h| h.id().to_string())
-        .filter(|id| record.harnesses.contains_key(id))
-        .collect())
 }
 
 #[cfg(test)]

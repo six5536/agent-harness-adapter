@@ -1,12 +1,12 @@
-// A smoke test of a compiled agent-harness-adapter binary: it runs the binary
-// and checks what a user sees, the version line, an install, a status and an
-// uninstall from a manifest, the hook bridge, each schema, and the exit code
-// of a bad flag. A release build runs it on the binary of the host, and
-// `mise run test:smoke` runs it after the launcher's smoke test, which builds
-// the host's binary when no release build has staged one.
+// A smoke test of a compiled agent-harness-adapter binary. It runs the binary
+// and checks what a user sees: the version line, the exit code of an unknown
+// flag, an install from a manifest followed by a status and an uninstall, a
+// bridged hook, and each schema. A release build runs it on the binary of the
+// host, and `mise run test:smoke` runs it after the launcher's smoke test,
+// which builds the host's binary when no release build has staged one.
 //
-// The script mirrors the tests of crates/app/agent-harness-adapter on purpose:
-// those tests check the code, and this script checks the shipped artefact.
+// The script mirrors the tests of crates/app/agent-harness-adapter on purpose.
+// Those tests check the code, and this script checks the shipped artefact.
 // When you extend one, extend the other.
 //
 // Usage: release-smoke.mts [binary]
@@ -28,8 +28,9 @@ import process from "node:process";
 import { targetDir } from "./lib/run.mts";
 
 const exe = process.platform === "win32" ? "agent-harness-adapter.exe" : "agent-harness-adapter";
-// A release build stages the binary in the host's platform package, so the
-// default is that artefact, and otherwise the local release build.
+// Without an argument, the script tests the binary staged by a release build
+// in the host's platform package, if it exists, and otherwise the local release
+// build.
 const staged = join(
   "packages",
   `agent-harness-adapter-${process.platform}-${process.arch}`,
@@ -96,7 +97,7 @@ run(["--definitely-not-a-flag"], 2);
 
 const dir = mkdtempSync(join(tmpdir(), "aha-release-smoke-"));
 try {
-  // install and status from a manifest.
+  // `install` and `status`, from a manifest.
   const manifest = join(dir, "smoke.harness.toml");
   writeFileSync(
     manifest,
@@ -124,14 +125,16 @@ try {
     fail(`status after install is not current: ${JSON.stringify(status)}`);
   }
 
-  // uninstall takes it all back out: the project is empty again.
+  // `uninstall` removes everything that `install` wrote, so the project is
+  // empty again.
   run(["uninstall", "--manifest", manifest, "--harness", "all", "--root", project], 0, { env });
   if (readdirSync(project).length > 0) {
     fail(`uninstall left ${readdirSync(project).join(", ")}`);
   }
 
-  // The hook bridge, with node as the tool: it reads the contract's input,
-  // which is Claude Code's, and asks Codex to continue, in Claude Code's form.
+  // A bridged hook, with a Node.js script as the tool's command: the script
+  // reads the input of the hook contract, which is Claude Code's, and answers
+  // in Claude Code's form to ask Codex to continue.
   const tool = [
     "let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{",
     "const i=JSON.parse(s);",
@@ -145,7 +148,7 @@ try {
     fail(`hook answered ${hook.stdout}`);
   }
 
-  // Each schema prints.
+  // Each schema prints as JSON.
   for (const contract of ["manifest", "hooks", "hook-input", "hook-answer", "result"]) {
     JSON.parse(run(["schema", contract], 0).stdout);
   }

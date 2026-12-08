@@ -61,6 +61,10 @@ Run `mytool check` before you finish.
   </TabItem>
 </Tabs>
 
+Instructions given as text, or as a file that is copied, are refused when
+they contain a block's marker line or leave a code fence open, because they
+would break the blocks of the file.
+
 ### Hand them over, and name no harness
 
 A tool that should know nothing of agents hands the adapter its name, a
@@ -169,8 +173,8 @@ The text has no markers, so it is yours: no later install, `status` or
 uninstall rewrites it or takes it out. Where no file holds the block, the
 text goes into `AGENTS.md` (created when absent); at user and local scope
 that is refused, since no file there is read by every agent. A text that
-holds a block's marker line is refused. Calling it again with the same text
-writes nothing.
+contains a block's marker line, or leaves a code fence open, is refused.
+Calling it again with the same text writes nothing.
 
 <Tabs syncKey="lang">
   <TabItem label="Rust">

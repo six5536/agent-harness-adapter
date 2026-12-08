@@ -1,6 +1,6 @@
 // The transfers of ci-cache-s3 to and from its S3 store through the AWS CLI: the CLI's
-// environment and settings, a copy, what the store holds of a key, and the upload of an
-// archive, which leaves a key that another job saved since the restore.
+// environment and settings, a copy, what the store has for a key, and the upload of an
+// archive. The upload leaves in place a key saved by another job since the restore.
 
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,15 +10,16 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-// The settings of the AWS CLI's transfers of the store: parts of 64 MB, so that a large
-// archive takes few parts of a multipart upload, which R2 can refuse to complete.
+// The AWS CLI's settings for transfers to and from the store: parts of 64 MB, so that a large
+// archive needs few parts in a multipart upload, which R2 can refuse to complete.
 const awsConfig = `[default]
 s3 =
   multipart_threshold = 64MB
   multipart_chunksize = 64MB
 `;
 
-// The file of those settings, which awsEnv names, in the job's temporary folder.
+// The file of those settings in the job's temporary folder, which awsEnv passes to the AWS
+// CLI.
 function awsConfigFile(context: Context): string {
   const file = join(context.temp, "ci-cache-s3", "aws-config");
   if (!existsSync(file)) {
@@ -29,7 +30,7 @@ function awsConfigFile(context: Context): string {
 }
 
 // The environment of the AWS CLI, with the store's keys, and checksums only where a
-// request needs one, because not every provider takes the CLI's newer checksums.
+// request needs one, because not every provider accepts the CLI's newer checksums.
 export function awsEnv(settings: Settings, context: Context): Env {
   return {
     ...context.env,
@@ -67,9 +68,9 @@ export function copy(
   );
 }
 
-// What the store holds of a key: its ETag, which each upload changes, the time it was
-// written, in milliseconds, and the baseline in its metadata, or that it holds no such key,
-// or that it couldn't tell.
+// What the store has for a key: its ETag, which each upload changes, the time it was
+// written, in milliseconds, and the baseline in its metadata. The state is `absent` if the
+// store has no such key, and `error`, with the reason, if the HEAD fails in another way.
 export type Stored =
   | { state: "found"; etag?: string; modified?: number; baseline?: number }
   | { state: "absent" }
@@ -112,16 +113,17 @@ export function headObject(settings: Settings, key: string, context: Context): S
   }
 }
 
-// Whether two values that two HEADs gave differ, where a value that one couldn't read tells
-// nothing.
+// Whether two values given by two HEADs differ. A value that a HEAD couldn't read counts as
+// no difference.
 function differs(before: unknown, after: unknown): boolean {
   return before !== undefined && after !== undefined && before !== after;
 }
 
-// Whether another job wrote the cache's key after this job's restore, which then saves
-// nothing, so that no two jobs upload one key at once, which R2 can refuse: a key where the
-// restore found none, or one whose ETag, or else whose time of writing, differs from what
-// the restore found, by the store's own values, so that no clock of a runner counts.
+// Whether another job wrote the cache's key after this job's restore. If so, this job saves
+// nothing, so that no two jobs upload one key at the same time, which R2 can refuse. The key
+// counts as written if the restore found none, or if its ETag, or else its time of writing,
+// differs from what the restore found. Both values come from the store, so that no runner's
+// clock counts.
 export function savedSince(settings: Settings, cache: Restored, context: Context): boolean {
   const now = headObject(settings, cache.key, context);
   const saved =
@@ -139,8 +141,8 @@ export function savedSince(settings: Settings, cache: Restored, context: Context
   return true;
 }
 
-// The waits before each further try of an upload: R2 now and then refuses to complete a
-// multipart upload with InvalidPart, which a new upload of the same file passes.
+// The waits before each further try of an upload. R2 sometimes refuses to complete a
+// multipart upload with InvalidPart, and a new upload of the same file then succeeds.
 const uploadWaits = [5000, 15_000];
 
 // Uploads a cache's archive with its baseline, and tries again after a failure, unless

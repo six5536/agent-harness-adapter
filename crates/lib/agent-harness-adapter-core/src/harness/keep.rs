@@ -1,5 +1,6 @@
-//! `keep_instructions`: a tool's text written as the project's own after
-//! its block, in each file of an installed harness's instructions.
+//! `keep_instructions`: a tool's text written as the project's own, after
+//! the tool's block, in each file of the instructions of an installed
+//! harness.
 
 use std::{collections::BTreeMap, fmt::Write as _, path::PathBuf, sync::Arc};
 
@@ -14,8 +15,9 @@ use crate::{
     integration::{Integration, Item},
 };
 
-/// What [`keep_instructions`] did, as a report the tool prints as it
-/// stands ([`Kept::to_text`]); it names the files only for the reader.
+/// What [`keep_instructions`] did, as a report that the tool prints
+/// unchanged ([`Kept::to_text`]). The report lists the files only for a
+/// person to read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Kept {
@@ -24,8 +26,8 @@ pub struct Kept {
 }
 
 impl Kept {
-    /// The report: one `kept    <file>` line per file written, or
-    /// `kept    nothing new` when the text stood in each already.
+    /// The report: one `kept    <file>` line for each file written, or
+    /// `kept    nothing new` when the call wrote no file.
     // sokf-implements: KIT-27_AC-5
     pub fn to_text(&self) -> String {
         if self.files.is_empty() {
@@ -43,10 +45,11 @@ impl Kept {
     }
 }
 
-/// `tool` with its instructions alone ([`Integration::instructions_only`]):
-/// with an empty block when it has none now (e.g. its last pack left), so
-/// each harness still renders the part that tells where its block is
-/// (`empty`), and with its raw `instructions` parts (`raw`).
+/// `tool` with only its instructions ([`Integration::instructions_only`]).
+/// With `empty`, the tool has an empty block when it has no instructions,
+/// such as after its last pack left, so that each harness still renders
+/// the part that shows where its block is. With `raw`, the tool keeps its
+/// raw `instructions` parts.
 struct Instructions<'a, T: ?Sized> {
     tool: &'a T,
     empty: bool,
@@ -85,10 +88,12 @@ impl<T: Tool + ?Sized> Tool for Instructions<'_, T> {
     }
 }
 
-/// The file of `m`'s instructions, the member `i` of its run: its region's
-/// own location, the location that covers a shared one, or the SOURCE that
-/// an IN PLACE part loads or a REFERENCE points at (`true`: the text goes
-/// at its end); `None` for a declined part, or one of another kind.
+/// The file of the instructions of `m`, the member `i` of its run: the
+/// location of its region, the location that covers its shared part, or
+/// the source loaded by a part in place or pointed at by a reference.
+/// The flag is `true` when the text goes at the end of the file. `None`
+/// when the member's instructions part is absent, declined, a reference
+/// with no source, or a part of another kind.
 fn instructions_file(
     m: &Member,
     i: usize,
@@ -110,18 +115,22 @@ fn instructions_file(
     }
 }
 
-/// Write `text` as plain text, the project's own, right after the tool's
-/// block in each file that holds the block and the instructions of a
-/// harness installed at `scope`, and at the end of the SOURCE a harness
-/// loads in place, once each; `AGENTS.md` at project scope when no file
-/// holds the block. A file that already holds the text is not written. The
-/// record and the declined store are left as found.
+/// Writes `text` as plain text, as the project's own, right after the
+/// tool's block in each file that contains the block and the instructions
+/// of a harness installed at `scope`, and writes each file once. If the
+/// instructions are read from a source, it writes the text only at the end
+/// of the source. If no file contains the block, it writes the text to
+/// `AGENTS.md` at the project scope. It doesn't write a file that already
+/// contains the text, and it leaves the record and the declined store as
+/// it found them.
 ///
 /// # Errors
 ///
-/// As [`status`](crate::harness::status) refuses while it renders, before
-/// any write; [`Error::MarkedText`] for a text holding a block's marker;
-/// [`Error::NoBlock`] when no file holds the block outside project scope.
+/// The refusals of [`status`](crate::harness::status) while it renders,
+/// before any write. [`Error::OpenFence`] for a text that leaves a code
+/// fence open. [`Error::MarkedText`] for a text that contains a
+/// block's marker. [`Error::NoBlock`] when no file contains the block, at a
+/// scope other than the project scope.
 // sokf-implements: KIT-27_AC-1
 // sokf-implements: KIT-27_AC-2
 // sokf-implements: KIT-27_AC-3
@@ -132,10 +141,12 @@ pub fn keep_instructions<T: Tool + ?Sized>(tool: &T, text: &str, scope: Scope) -
     keep(tool, text, scope, true, None).map(|k| k.unwrap_or(Kept { files: Vec::new() }))
 }
 
-/// [`keep_instructions`] only beside the tool's block in the files of the
-/// harnesses `only`: `None` when no such file holds it, so nothing is
-/// written to a file of no block, or of a harness that leaves (`follow`,
-/// which would then count that file as showing use).
+/// Does what [`keep_instructions`] does, but only beside the tool's block
+/// in the files of the harnesses in `only`, or at the end of the
+/// instructions' source when they have one, whatever `only` lists. Returns
+/// `None` when no such file contains the block. It writes nothing to a
+/// file with no block, or to a file of a harness that leaves, because
+/// `follow` would then count the file as a sign of a used harness.
 pub(crate) fn keep_beside<T: Tool + ?Sized>(
     tool: &T,
     text: &str,
@@ -145,8 +156,9 @@ pub(crate) fn keep_beside<T: Tool + ?Sized>(
     keep(tool, text, scope, false, Some(only))
 }
 
-/// Keep `text`; with `fallback`, in `AGENTS.md` at project scope (or a
-/// refusal at another) when no file holds the block, else `None` there.
+/// Keeps `text`. When no file contains the block, with `fallback`, writes
+/// the text to `AGENTS.md` at the project scope and refuses at another
+/// scope, and without `fallback`, returns `None`.
 #[expect(
     clippy::too_many_lines,
     reason = "one plan of every file, whose steps share the files found and the refusals"
@@ -158,13 +170,11 @@ fn keep<T: Tool + ?Sized>(
     fallback: bool,
     only: Option<&[String]>,
 ) -> Result<Option<Kept>> {
-    if let Some(line) = Markers::marker_line(text) {
-        return Err(Error::MarkedText { line });
-    }
+    Markers::check_text(text, super::TextKind::Kept)?;
     if text.trim().is_empty() {
         return Ok(Some(Kept { files: Vec::new() }));
     }
-    let named: Vec<String> = install::installed(tool, scope)?
+    let named: Vec<String> = super::installed(tool, scope)?
         .into_iter()
         .filter(|id| {
             tool.harnesses()
@@ -172,9 +182,10 @@ fn keep<T: Tool + ?Sized>(
                 .any(|h| h.id() == id && h.scopes().contains(&scope))
         })
         .collect();
-    // A harness with a raw `instructions` part renders through it; when the
-    // integration has no instructions now, every other harness renders an
-    // empty block, so each says where its block is.
+    // A harness with a raw `instructions` part renders the instructions
+    // through that part. When the integration has no instructions, every
+    // other harness renders an empty block, so that each shows where its
+    // block is.
     let integration = tool.integration(scope);
     let has_item = integration.items().contains(&Item::Instructions);
     let raw_ids: Vec<String> = tool
@@ -187,8 +198,8 @@ fn keep<T: Tool + ?Sized>(
                 .any(|p| p.name() == Item::Instructions.as_str())
         })
         .collect();
-    // Whether each run renders the raw parts; the other renders an empty
-    // block.
+    // Whether each run renders the raw parts. A run without them renders an
+    // empty block instead.
     let runs = if has_item || raw_ids.is_empty() {
         vec![has_item]
     } else {
@@ -216,8 +227,8 @@ fn keep<T: Tool + ?Sized>(
         let shared = run.share()?;
         source = source.or_else(|| run.sources.get(&Item::Instructions).cloned());
         for (i, m) in run.members.iter().enumerate() {
-            // With no instructions now, the two runs split the harnesses:
-            // with a raw part, or not.
+            // When the integration has no instructions, the two runs split
+            // the harnesses: those with a raw part, and those without one.
             if !has_item && raw_ids.iter().any(|id| id == m.harness.id()) != raw {
                 continue;
             }
@@ -241,10 +252,10 @@ fn keep<T: Tool + ?Sized>(
             candidates.push((path, in_place));
         }
     }
-    // Instructions read from a SOURCE: every harness reads it, by itself, by
-    // a REFERENCE, or through a copy that install refreshes from it, so the
-    // text goes there alone; after a copy's block it would come back inside
-    // the block at the next install.
+    // Every harness reads instructions that come from a source: directly,
+    // through a reference, or through a copy refreshed by install from the
+    // source. The text therefore goes only to the source. After a copy's
+    // block, the text would come back inside the block at the next install.
     if let Some(src) = &source {
         candidates = vec![(src.clone(), true)];
     }

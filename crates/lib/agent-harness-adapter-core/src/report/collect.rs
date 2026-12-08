@@ -1,5 +1,5 @@
-//! `Report`: the findings of a run, always ordered, and its text and JSON
-//! forms.
+//! `Report`: the findings of a run, kept in order, and the text and JSON
+//! forms of the report.
 
 use std::fmt::Write as _;
 
@@ -10,8 +10,8 @@ use serde::{
 
 use crate::report::{Finding, Severity};
 
-/// Errors, warnings and info, each list ordered by path, line and message
-/// without duplicates.
+/// The errors, warnings, and info findings of a run, each list ordered by
+/// path, line, and message, without duplicates.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Report {
     errors: Vec<Finding>,
@@ -19,14 +19,14 @@ pub struct Report {
     info: Vec<Finding>,
 }
 
-/// The order of a list: path, then line, then message.
+/// The sort key of a finding in a list: path, then line, then message.
 fn key(f: &Finding) -> (&str, Option<usize>, &str) {
     (&f.path, f.line, &f.message)
 }
 
 impl Report {
-    /// Add a finding to the list its severity selects, at its place in the
-    /// order; an exact duplicate is dropped.
+    /// Adds a finding to the list of its severity, at its place in the
+    /// order. The report drops an exact duplicate.
     // sokf-implements: KIT-13_AC-2
     pub fn push(&mut self, finding: Finding) {
         let list = match finding.severity {
@@ -62,10 +62,10 @@ impl Report {
         !self.errors.is_empty()
     }
 
-    /// The text report: the errors, plus the warnings and info findings when
-    /// `show` names their severity, ordered together by path then line, one
-    /// `<path>:<line>: <level>: <message> (<authority>)` line each; then the
-    /// counts line, e.g. `1 error, 0 warnings, 2 info`.
+    /// The text report: one `<path>:<line>: <level>: <message> (<authority>)`
+    /// line for each error, and for each warning and info finding whose
+    /// severity `show` lists, all ordered by path and then line, followed by
+    /// the counts line, such as `1 error, 0 warnings, 2 info`.
     // sokf-implements: KIT-13_AC-3
     pub fn to_text(&self, show: &[Severity]) -> String {
         let mut findings: Vec<&Finding> = self.errors.iter().collect();
@@ -147,7 +147,7 @@ impl Serialize for Entries<'_> {
     }
 }
 
-/// `{"errors": [...], "warnings": [...], "info": [...]}`.
+/// The JSON form: `{"errors": [...], "warnings": [...], "info": [...]}`.
 // sokf-implements: KIT-13_AC-4
 impl Serialize for Report {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {

@@ -1,5 +1,5 @@
-//! OpenCode: [`OpenCode`], the harness. Its hooks are a TypeScript plugin the
-//! library writes, which runs the tool's hook commands.
+//! OpenCode: [`OpenCode`], the harness. Its hooks are a TypeScript plugin,
+//! written by the library, that runs the tool's hook commands.
 
 mod adapter;
 

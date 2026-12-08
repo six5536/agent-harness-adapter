@@ -1,5 +1,6 @@
-//! CLI conventions: the exit codes, buffered stdout, broken-pipe detection
-//! and the `error: <message>` runner.
+//! The conventions shared by the commands of tools: the exit codes, the
+//! writes to standard output, the detection of a broken pipe, and the exit
+//! code of a command's result, with `error: <message>` for a failure.
 
 use std::{
     error::Error as StdError,
@@ -13,15 +14,17 @@ use serde::Serialize;
 // sokf-implements: KIT-14_AC-1
 /// Exit code: no error.
 pub const EXIT_OK: u8 = 0;
-/// Exit code: errors found (e.g. findings at error level, a failed hook).
+/// Exit code: errors found, such as findings at the error level or a failed
+/// hook.
 pub const EXIT_ERRORS: u8 = 1;
-/// Exit code: a usage or internal error, reported on stderr.
+/// Exit code: a usage or internal error, reported on standard error.
 pub const EXIT_FAILURE: u8 = 2;
 // sokf:end exit-codes
 
-/// Write a fully rendered buffer to stdout and flush it. The explicit flush
-/// matters: the runtime's flush at exit discards its error, so a broken
-/// pipe would surface only when the buffer happened to fill mid-render.
+/// Writes a fully rendered buffer to standard output and flushes it. The
+/// function flushes the buffer itself because the runtime's flush at exit
+/// discards its error. Without this flush, a broken pipe would show only
+/// when the buffer filled during the rendering.
 // sokf-implements: KIT-14_AC-3
 pub fn write_stdout(bytes: &[u8]) -> io::Result<()> {
     write_all(&mut io::stdout().lock(), bytes)
@@ -32,15 +35,15 @@ fn write_all(out: &mut impl Write, bytes: &[u8]) -> io::Result<()> {
     out.flush()
 }
 
-/// `value` as one JSON object and a newline, nothing else.
+/// `value` as one JSON object followed by a newline, and nothing else.
 pub fn json_line(value: &impl Serialize) -> serde_json::Result<Vec<u8>> {
     let mut buf = serde_json::to_vec(value)?;
     buf.push(b'\n');
     Ok(buf)
 }
 
-/// Whether an error is, or is caused by, a closed downstream pipe rather
-/// than a real fault.
+/// Whether `error`, or an error that caused it, is a broken pipe, closed by
+/// the reader of the output, rather than a real fault.
 pub fn is_broken_pipe(error: &(dyn StdError + 'static)) -> bool {
     let mut cur = Some(error);
     while let Some(e) = cur {
@@ -54,9 +57,11 @@ pub fn is_broken_pipe(error: &(dyn StdError + 'static)) -> bool {
     false
 }
 
-/// The exit code of a command's result, writing `error: <message>` to
-/// `stderr` for a failure. A broken pipe is a clean exit, as in ripgrep
-/// and friends: the reader went away (`| head`), which is not our failure.
+/// The exit code of a command's result. For a failure, the function writes
+/// `error: <message>` to `stderr` and returns [`EXIT_FAILURE`]. A broken
+/// pipe gives [`EXIT_OK`] and no message, as in ripgrep, because the reader
+/// of the output closed the pipe, as `| head` does, and the command didn't
+/// fail.
 // sokf-implements: KIT-14_AC-2
 pub fn exit_code<E: StdError + 'static>(result: Result<u8, E>, stderr: &mut impl Write) -> u8 {
     match result {
@@ -69,8 +74,8 @@ pub fn exit_code<E: StdError + 'static>(result: Result<u8, E>, stderr: &mut impl
     }
 }
 
-/// The process exit of a command's result: see [`exit_code`]; the message
-/// goes to the process's stderr.
+/// The process's exit code for a command's result, from [`exit_code`],
+/// which writes any message to the process's standard error.
 pub fn finish<E: StdError + 'static>(result: Result<u8, E>) -> ExitCode {
     ExitCode::from(exit_code(result, &mut io::stderr()))
 }

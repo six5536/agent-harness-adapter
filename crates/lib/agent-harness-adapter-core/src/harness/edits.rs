@@ -1,6 +1,6 @@
 //! `edits`: how each edited part differs from the tool's content, as the
-//! text `install` would write and the text found, for a consumer to show as
-//! a patch.
+//! text that `install` would write and the text found, for a caller to
+//! show as a patch.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -16,29 +16,29 @@ use crate::{
 };
 
 // sokf:begin edit
-/// One file of an edited part: the text `install` would write, and the text
-/// found.
+/// One file of an edited part: the text that `install` would write, and the
+/// text found.
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
 pub struct Edit {
-    /// The harness.
+    /// The harness's id.
     pub harness: String,
     /// The part's name.
     pub part: String,
-    /// The file's path relative to the root, `/`-separated; an external
-    /// part's location.
+    /// The file's path, relative to the root and `/`-separated, or the
+    /// location of an external part.
     pub path: String,
-    /// The text `install` would write.
+    /// The text that `install` would write.
     pub expected: String,
-    /// The text found; empty for a file of the part that is missing.
+    /// The text found, or an empty text when the file is missing.
     pub found: String,
 }
 // sokf:end edit
 
-/// The edits of the parts of `harnesses` at `scope` whose state is edited,
-/// per file that differs from the tool's by its meaning, in the order
-/// `status` reports the parts. Writes nothing.
+/// The edits of the parts of `harnesses` at `scope` whose state is edited:
+/// one edit for each file whose meaning differs from the tool's, in the
+/// order in which `status` reports the parts. Writes nothing.
 // sokf-implements: KIT-25_AC-1
 pub fn edits<T: Tool + ?Sized, I: IntoIterator<Item = S>, S: AsRef<str>>(
     tool: &T,
@@ -76,8 +76,8 @@ pub fn edits<T: Tool + ?Sized, I: IntoIterator<Item = S>, S: AsRef<str>>(
     Ok(out)
 }
 
-/// One file's path, expected text and found text, and whether the two
-/// mean the same.
+/// One file's path, its expected text, its found text, and whether the two
+/// texts mean the same.
 #[derive(Debug, PartialEq, Eq)]
 struct Text {
     path: String,
@@ -86,8 +86,8 @@ struct Text {
     same: bool,
 }
 
-/// Each file's texts for a part at `path`, compared as the states compare
-/// them.
+/// The texts of each file of a part at `path`, compared in the way that the
+/// states compare them.
 // sokf-implements: KIT-25_AC-2
 fn texts(path: &str, want: Found, have: Option<Found>) -> Vec<Text> {
     match (want, have) {

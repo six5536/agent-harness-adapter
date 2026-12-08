@@ -1,7 +1,8 @@
 // Creates the GitHub release of the tag in GITHUB_REF_NAME, with an archive of each
 // build in dist/, each file of dist/assets/, their checksums, and the release notes.
-// This script puts the files of dist/share/ into every archive, and attaches each file
-// of dist/assets/ on its own beside them, such as a schema that a user downloads.
+// This script puts README.md, LICENSE, and the files of dist/share/ into every archive,
+// and attaches each file of dist/assets/ by itself beside the archives, such as a
+// schema that a user downloads.
 
 import { spawnSync } from "node:child_process";
 import {
@@ -20,19 +21,20 @@ const dist = "dist";
 const stage = join(dist, ".stage");
 const out = join(dist, ".out");
 
-// The names that the release's own files take beside the assets, in lower case, because
-// a file system that ignores case, and GitHub, take two names that differ in case alone
-// for one.
+// The names of the release's own files, in lower case. No asset can take one of them,
+// whatever its case, because GitHub and a file system that ignores case treat two names
+// that differ only in case as one name.
 const RESERVED = new Set(["sha256sums", "notes.md"]);
 
 // The name of an asset: one that GitHub keeps as it is, that no command reads as an
 // option, and that `gh` doesn't split at a `#` into a label.
 const ASSET_NAME = /^[A-Za-z0-9_][A-Za-z0-9._-]*$/u;
 
-// Returns the path of each file of `folder` that the release attaches on its own, and
-// leaves out a hidden file, as the platforms leave out a hidden folder. It throws on a
-// folder that isn't a directory or that holds a folder, and on a file whose name is one
-// of the release's own or isn't an asset's name.
+// Returns the path of each file of `folder` that the release attaches by itself, or
+// none where `folder` doesn't exist. It leaves out a hidden file, as the platforms
+// leave out a hidden folder. It throws on a `folder` that isn't a directory or that
+// contains a folder, and on a file whose name is one of the release's own or isn't an
+// asset's name.
 export function releaseAssets(folder: string): string[] {
   if (!existsSync(folder)) {
     return [];
@@ -57,8 +59,8 @@ export function releaseAssets(folder: string): string[] {
   return files;
 }
 
-// Copies each asset into `folder`, which already holds the release's archives, and throws
-// on an asset with the name of a file that `folder` holds, whatever its case.
+// Copies each asset into `folder`, which already contains the release's archives, and
+// throws on an asset with the name of a file in `folder`, whatever its case.
 export function copyAssets(files: readonly string[], folder: string): void {
   const taken = new Set(readdirSync(folder).map((name) => name.toLowerCase()));
   for (const file of files) {

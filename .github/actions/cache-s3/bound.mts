@@ -1,15 +1,15 @@
-// The bound of the size of ci-cache-s3's archives: the project's setting of it, and the
-// size past which a save deletes an archive rather than write it, so that the next job
-// builds the cache cold and the archive takes a new baseline.
+// The bound of the size of ci-cache-s3's archives: the project's setting of the bound, and
+// the size past which a save deletes an archive rather than write it. The next job then
+// builds the cache cold, and its archive gets a new baseline.
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
-// The project's own settings of the pack, from the root of the repository.
+// The path of the project's settings of the pack, relative to the root of the repository.
 export const settingsPath = ".config/ci-cache-s3/settings.project.json";
 
-// The bound of an archive's size: a multiple of its baseline, the size of the archive that
-// a save made after a cold start, or a fixed number of bytes.
+// The bound of an archive's size: a multiple of its baseline, or a fixed number of bytes.
+// The baseline is the size of the archive made by a save after a cold start.
 export type Bound = { multiple: number } | { bytes: number };
 
 export const defaultBound: Bound = { multiple: 2 };
@@ -28,9 +28,10 @@ const units = new Map(
   }),
 );
 
-// Reads the project's settings of the pack, and throws an error that names the file where
-// they aren't an object whose only key, `bound`, is a multiple such as "3x" or a size
-// such as "4 GiB".
+// Parses the project's settings of the pack. The settings must be an object whose only key,
+// `bound`, is a multiple above 1, such as "3x", or a size, such as "4 GiB". Without `bound`,
+// the function returns the default bound. If the settings are malformed, the function
+// throws an error that starts with the file's path.
 export function parseSettings(text: string, file = settingsPath): { bound: Bound } {
   const fail = (why: string): never => {
     throw new Error(`${file}: ${why}`);
@@ -69,7 +70,7 @@ export function parseSettings(text: string, file = settingsPath): { bound: Bound
   );
 }
 
-// The project's bound of the archives, or the default where it sets none.
+// The project's bound of the archives, or the default if the project sets none.
 export function readBound(workspace: string): Bound {
   const file = join(workspace, settingsPath);
   return existsSync(file) ? parseSettings(readFileSync(file, "utf8")).bound : defaultBound;

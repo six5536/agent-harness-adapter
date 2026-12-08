@@ -12,7 +12,9 @@
         "PreToolUse",
         "PostToolUse",
         "Stop",
-        "PreCompact"
+        "PreCompact",
+        "SubagentStart",
+        "SubagentStop"
       ]
     },
     "session_id": {
@@ -44,10 +46,18 @@
     },
     "stop_hook_active": {
       "type": "boolean",
-      "description": "stop: the agent is already continuing for a stop hook"
+      "description": "stop and sub-agent stop: the agent, or the sub-agent, is already continuing for a stop hook"
     },
     "last_assistant_message": {
       "type": "string"
+    },
+    "agent_id": {
+      "type": "string",
+      "description": "sub-agent start and stop: the sub-agent's id"
+    },
+    "agent_type": {
+      "type": "string",
+      "description": "sub-agent start and stop: the sub-agent's type, e.g. Explore"
     },
     "harness": {
       "type": "string",

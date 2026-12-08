@@ -1,27 +1,35 @@
-//! agent-harness-adapter-core: shared plumbing for CLIs that plug into LLM agent
-//! harnesses (Claude Code, Codex, Gemini CLI, GitHub Copilot, Cursor,
-//! Factory Droid, Pi, OpenCode, Kilo Code, Qwen Code, Devin, and any agent
-//! that reads `AGENTS.md`).
+//! agent-harness-adapter-core: the code shared by the command-line tools
+//! that plug into the harnesses of large language model (LLM) agents
+//! (Claude Code, Codex, Gemini CLI, GitHub Copilot, Cursor, Factory Droid,
+//! Pi, OpenCode, Kilo Code, Qwen Code, Devin, and any agent that reads
+//! `AGENTS.md`).
 //!
 //! **This crate is unstable.** It is at a 0.x version, and its interface can
 //! change in any release.
 //!
 //! - [`integration`]: what a tool installs, declared once without naming a
 //!   harness.
-//! - [`harness`]: the [`Harness`] contract, the parts a harness renders,
-//!   their states, and [`install`] / [`status`] over a set of harnesses,
-//!   with shared content written once.
-//! - [`hook`]: hook events, the input a harness sends, the answer a hook
-//!   gives, [`emit`](hook::emit), and the [`LoopGuard`](hook::LoopGuard).
-//! - One module per harness: [`claude`], [`codex`], [`factory`], [`gemini`],
-//!   [`copilot`], [`cursor`], [`pi`], [`opencode`], [`kilo`], [`qwen`],
-//!   [`devin`], [`agents_md`].
-//! - [`manifest`]: an integration declared in a TOML or JSON file, for
-//!   tools not written in Rust; [`hook::wire`] is their hook contract.
-//! - [`report`]: findings (error / warning / info) and their text and JSON
-//!   forms.
-//! - [`cli`]: exit codes, stdout, broken pipes and the `error:` runner.
-//! - [`fs`]: whole-file reads and atomic writes that keep symlinks and modes.
+//! - [`harness`]: the [`Harness`] trait, the parts rendered by a harness and
+//!   their states, and [`install`] and [`status`], which work on a set of
+//!   harnesses and write the content shared by several harnesses once.
+//! - [`hook`]: the hook events, the input sent by a harness, the answer
+//!   given by a hook, [`emit`](hook::emit), and the
+//!   [`LoopGuard`](hook::LoopGuard).
+//! - One module for each harness: [`claude`], [`codex`], [`factory`],
+//!   [`gemini`], [`copilot`], [`cursor`], [`pi`], [`opencode`], [`kilo`],
+//!   [`qwen`], [`devin`], and [`agents_md`].
+//! - [`manifest`]: an integration declared in a TOML or JSON file, for tools
+//!   not written in Rust. Their hooks use the hook contract, which
+//!   [`hook::wire`] implements.
+//! - [`report`]: findings, with the severities error, warning, and info, and
+//!   the text and JSON forms of a report.
+//! - [`cli`]: the exit codes, the writes to standard output, the detection
+//!   of a broken pipe, and the exit code of a command's result, with an
+//!   `error:` line for a failure.
+//! - [`fs`]: whole-file reads and atomic writes that keep symlinks and
+//!   permissions, the home directory, and the paths shown to a user.
+//! - [`follow()`]: a tool's instructions in every harness used by the
+//!   project, for a tool that gives no harness.
 #![warn(missing_docs)]
 
 #[doc = include_str!("../README.md")]

@@ -1,12 +1,13 @@
-//! Qwen Code (`@qwen-code/qwen-code`).
+//! The adapter for Qwen Code, whose package is `@qwen-code/qwen-code`.
 //!
-//! Follows `docs/users/` of <https://github.com/QwenLM/qwen-code>
-//! (`features/hooks.md`, `memory.md`, `skills.md`, `sub-agents.md`,
-//! `commands.md`, `mcp.md`, `configuration/settings.md`,
-//! `configuration/trusted-folders.md`) and its source (`hooks/types.ts`,
-//! `hooks/hook-matcher.ts`, `hooks/hook-timeout.ts`, `core/client.ts`,
-//! `tools/tool-names.ts`, `memory/memoryDiscovery.ts`,
-//! `permissions/rule-parser.ts`), version 0.25.0 (checked 2026-10-07).
+//! The adapter follows the pages `features/hooks.md`, `memory.md`,
+//! `skills.md`, `sub-agents.md`, `commands.md`, `mcp.md`,
+//! `configuration/settings.md`, and `configuration/trusted-folders.md` under
+//! `docs/users/` of <https://github.com/QwenLM/qwen-code>, and that
+//! repository's source files `hooks/types.ts`, `hooks/hook-matcher.ts`,
+//! `hooks/hook-timeout.ts`, `core/client.ts`, `tools/tool-names.ts`,
+//! `memory/memoryDiscovery.ts`, and `permissions/rule-parser.ts`, for
+//! version 0.25.0 (checked 2026-10-07).
 
 use crate::{
     Result,
@@ -27,11 +28,7 @@ const ID: &str = "qwen";
 /// The settings file, under the project or the home directory.
 const SETTINGS: &str = ".qwen/settings.json";
 
-/// Qwen Code's name for `event`: Claude Code's names.
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "`GroupHooks::event` takes this shape, as some harnesses lack an event"
-)]
+/// Qwen Code's name for `event`, which is Claude Code's name for it.
 // sokf-implements: HAR-13_AC-3
 fn event_name(event: Event) -> Option<&'static str> {
     Some(match event {
@@ -42,6 +39,9 @@ fn event_name(event: Event) -> Option<&'static str> {
         Event::PostTool => "PostToolUse",
         Event::Stop => "Stop",
         Event::PreCompact => "PreCompact",
+        // Qwen Code's forms of a sub-agent's start and stop are unchecked, so
+        // the library leaves them out.
+        Event::SubagentStart | Event::SubagentStop => return None,
     })
 }
 
@@ -73,8 +73,9 @@ const LAYOUT: GroupHooks = GroupHooks {
     harness: ID,
 };
 
-/// Where Qwen Code's context files are set and found: `QWEN.md` and
-/// `AGENTS.md` unless `context.fileName` says otherwise.
+/// The layout of Qwen Code's context files: the settings file that lists
+/// them, the directory of the user scope, and the default files, `QWEN.md`
+/// and `AGENTS.md`, which apply unless `context.fileName` lists others.
 const CONTEXT: settings::ContextLayout = settings::ContextLayout {
     settings: SETTINGS,
     user_display: "~/.qwen/settings.json",
@@ -82,7 +83,8 @@ const CONTEXT: settings::ContextLayout = settings::ContextLayout {
     default: &["QWEN.md", "AGENTS.md"],
 };
 
-/// A command as Markdown, `$ARGUMENTS` written as `{{args}}`.
+/// The Markdown text of a command's file, in which `$ARGUMENTS` becomes
+/// `{{args}}`.
 fn command_md(c: &Command) -> String {
     Command::new(
         c.name(),
@@ -103,7 +105,8 @@ fn location(item: Item, cx: &Context) -> Result<String> {
     })
 }
 
-/// Claude Code's name for one of its tools (HAR-15_AC-2).
+/// Claude Code's name for a Qwen Code tool (`HAR-15_AC-2`), or `None` for a
+/// tool with no Claude Code name.
 // sokf-implements: HAR-15_AC-2
 fn claude_name(name: &str) -> Option<&'static str> {
     match name {
@@ -201,7 +204,7 @@ impl Harness for Qwen {
 
     // sokf-implements: HAR-13_AC-4
     fn answer(&self, event: Event, answer: &Answer) -> Result<Output> {
-        protocol::answer(ID, event, event_name(event).unwrap_or_default(), answer)
+        protocol::answer(ID, event, event_name(event), answer)
     }
 
     // sokf-implements: HAR-13_AC-8

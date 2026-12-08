@@ -1,5 +1,6 @@
-//! Kilo Code (its CLI and VS Code extension, a fork of OpenCode): [`Kilo`],
-//! the harness. Its hooks are the same TypeScript plugin as OpenCode's.
+//! Kilo Code, a fork of OpenCode, in its CLI and its VS Code extension:
+//! [`Kilo`], the harness. Its hooks are a TypeScript plugin, the same as
+//! OpenCode's.
 
 mod adapter;
 

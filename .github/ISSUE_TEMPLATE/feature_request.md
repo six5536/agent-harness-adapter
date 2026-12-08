@@ -6,7 +6,7 @@ labels: enhancement
 ---
 
 **Problem**
-<!-- What are you trying to do that agent-harness-adapter makes hard today? -->
+<!-- What do you want to do that agent-harness-adapter makes hard? -->
 
 
 **Proposed solution**

@@ -1,5 +1,5 @@
-// Tests how archive.mts archives a tree and restores it exactly, through the platform's own
-// tar and zstd, and how it pipes one program into another.
+// Tests how archive.mts archives a tree and restores it exactly, through the platform's tar
+// and zstd, and how it pipes one program into another.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -39,7 +39,7 @@ after(() => {
   }
 });
 
-// A runner of the real commands, with a home and a temporary folder of its own.
+// A context that runs the real commands, with new home, workspace, and temporary folders.
 function scratch(): Context {
   const root = mkdtempSync(join(tmpdir(), "cache-s3-archive-"));
   roots.push(root);
@@ -82,7 +82,7 @@ test("the walk of a tree finds its links without following any, and lists every 
     `${npm}/7.0.2/node_modules/.mise/typescript@7.0.2/node_modules/@typescript/typescript-win32-x64`,
     `${npm}/latest`,
   ]);
-  // A folder that holds links is listed, without them.
+  // A folder that contains links is among the entries, and its links aren't.
   assert.ok(entries.includes(".tools/links"));
   assert.ok(
     entries.includes(`${npm}/7.0.2/node_modules/.mise/typescript@7.0.2/node_modules/@typescript`),
@@ -97,7 +97,7 @@ test("a save whose tar fails midway leaves the tree as it was, and names the fai
   toolsTree(context.home);
   const tools = join(context.home, ".tools");
   const before = snapshot(tools, context);
-  // The tar writes part of an archive, and fails.
+  // The double of tar writes part of an archive and then fails.
   context.pipe = (from, to) =>
     runPipe(
       {
@@ -119,9 +119,9 @@ test("a save whose tar fails midway leaves the tree as it was, and names the fai
 
 const hasZstd = spawnSync("zstd", ["--version"]).status === 0;
 
-// The round trip that decides whether the archives of a platform are exact: on Windows,
-// archivesExact turns the save on there only after this test passes in a full run
-// of CI, because no developer's machine runs it on Windows.
+// This round trip decides whether the archives of a platform are exact. archivesExact turns
+// on the save for Windows only after this test passes in a full run of CI, because no
+// developer's machine runs the test on Windows.
 test(
   "an archive restores a tree with junctions, links, links that lead nowhere, nested node_modules, a long path, and modes exactly",
   { skip: hasZstd ? false : "no zstd on the PATH" },
@@ -144,13 +144,13 @@ test(
   },
 );
 
-// A program of the runner's own Node.js.
+// A step that runs a script in the runner's Node.js.
 function node(script: string) {
   return { command: process.execPath, args: ["-e", script] };
 }
 
-// A pipe that waits for ever fails its test instead of the job's task, as it hung the task of
-// macOS's tests in run 45106982356.
+// A pipe that waits for ever fails its test rather than hanging the job's task, as a pipe
+// hung the task of the macOS tests in run 45106982356.
 const noHang = { timeout: 20_000 };
 
 test(
@@ -170,7 +170,7 @@ test(
 
 test("a pipe whose second program ends early ends the first, and fails it", noHang, async () => {
   const [first, second] = await runPipe(
-    // A write that waits for the pipe, so that the program holds no more than the pipe.
+    // Each write waits for room in the pipe, so that no output waits in the program's buffer.
     node("const b = Buffer.alloc(65536); for (;;) require('node:fs').writeSync(1, b);"),
     node("process.exit(3)"),
   );
@@ -261,12 +261,13 @@ test("a file of the same size, mode, and time is unchanged, and one of another s
     change: ".tools/b",
     unsure: [],
   });
-  // chmod changes no time of change.
+  // chmod doesn't change the time of change.
   assert.deepEqual(compareManifests(before, manifest(folder, a, { ...b, mode: 0o100755 })), {
     change: ".tools/b",
     unsure: [],
   });
-  // A file of the same size and another time of change only its bytes can tell.
+  // For a file of the same size and another time of change, only its bytes can tell whether
+  // it changed.
   assert.deepEqual(compareManifests(before, manifest(folder, { ...a, mtime: 2000 }, b)), {
     unsure: [".tools/a"],
   });
@@ -274,7 +275,7 @@ test("a file of the same size, mode, and time is unchanged, and one of another s
     change: ".tools/b",
     unsure: [],
   });
-  // A name with a tab or a line break fits a line of the manifest.
+  // A name with a tab or a line break fits on one line of the manifest.
   const odd = { path: ".tools/a\tb\nc", type: "file", mode: 0o100644, size: 1, mtime: 1 };
   assert.deepEqual(compareManifests(manifest(odd), manifest(odd)), { unsure: [] });
 });
@@ -291,7 +292,8 @@ test(
     const archive = join(context.temp, "tools.restored.tar.zst");
     assert.equal(await writeArchive(context, context.home, [".tools"], archive), undefined);
     const before = treeManifest(context.home, [".tools"]);
-    // A tool writes one file again with the same bytes, and one with others of its size.
+    // A tool writes one file again with the same bytes, and another with different bytes of
+    // the same size.
     writeFileSync(join(tools, "same.toml"), "a = 1\n");
     writeFileSync(join(tools, "other.toml"), "b = 2\n");
     const later = new Date(Date.now() + 5000);

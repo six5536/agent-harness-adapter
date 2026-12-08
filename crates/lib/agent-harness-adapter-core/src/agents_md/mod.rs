@@ -1,4 +1,5 @@
-//! Any agent that reads `AGENTS.md`: [`AgentsMd`], the harness (id `agents`).
+//! The harness for any agent that reads `AGENTS.md`: [`AgentsMd`], with the
+//! id `agents`.
 
 mod adapter;
 

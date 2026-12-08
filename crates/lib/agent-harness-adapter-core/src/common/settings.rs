@@ -1,6 +1,6 @@
-//! What Gemini CLI and its fork Qwen Code share in their settings: the
-//! context files `context.fileName` names, and MCP entries with an http
-//! server's URL as `httpUrl`.
+//! The settings shared by Gemini CLI and its fork Qwen Code: the context
+//! files listed in `context.fileName`, and the MCP entries, in which the URL
+//! of a server over HTTP is `httpUrl`.
 
 use serde_json::{Value, json};
 
@@ -11,21 +11,24 @@ use crate::{
     integration::{Integration, Item, McpServer, Transport},
 };
 
-/// Where an agent's context files are set and found.
+/// The settings file that lists an agent's context files, and where the
+/// files are.
 pub(crate) struct ContextLayout {
     /// The settings file, relative to the scope's root.
     pub(crate) settings: &'static str,
-    /// The user's settings file, as errors name it.
+    /// The user's settings file, as errors give its path.
     pub(crate) user_display: &'static str,
-    /// The directory of the context files at user scope, with a trailing `/`.
+    /// The directory of the context files at the user scope, with a trailing
+    /// `/`.
     pub(crate) user_dir: &'static str,
-    /// The context files when no settings name them.
+    /// The context files when no settings list them.
     pub(crate) default: &'static [&'static str],
 }
 
-/// The context file names `text` lists in `context.fileName` (a string or
-/// an array); `None` when it does not set it. A file that does not parse is
-/// a refusal naming `display`.
+/// The context file names listed by `text` in `context.fileName`, a string
+/// or an array. The result is `None` when there's no text, or when the text
+/// doesn't set the key to a string or to an array with a string. A text that
+/// doesn't parse as JSON gives a refusal for the file `display`.
 fn file_names(text: Option<String>, display: &str) -> Result<Option<Vec<String>>> {
     let Some(text) = text else {
         return Ok(None);
@@ -44,9 +47,11 @@ fn file_names(text: Option<String>, display: &str) -> Result<Option<Vec<String>>
     })
 }
 
-/// The context files the agent loads at `cx`: the scope's setting, else (at
-/// project scope) the user's, else the default; and the one the
-/// instructions go in: `AGENTS.md` when listed, else the first.
+/// The context file for the instructions, and every context file loaded by
+/// the agent at `cx`. The agent loads the files listed by the
+/// scope's settings, else, at the project scope, by the user's settings,
+/// else the defaults. The instructions go to `AGENTS.md` when it's listed,
+/// else to the first file.
 pub(crate) fn context_files(cx: &Context, layout: &ContextLayout) -> Result<(String, Vec<String>)> {
     let mut names = file_names(read_text(&cx.path(layout.settings))?, layout.settings)?;
     if names.is_none()
@@ -69,11 +74,12 @@ pub(crate) fn context_files(cx: &Context, layout: &ContextLayout) -> Result<(Str
     Ok((chosen, all))
 }
 
-/// The REFERENCE to the instructions' SOURCE (HAR-14_AC-2): at project
-/// scope, when the SOURCE is a file at the root that is not one of the
-/// agent's default context files, its name and the defaults as entries of
-/// `context.fileName`. The entries are always the same, so the choice never
-/// depends on what an earlier install wrote.
+/// The reference to the instructions' source (`HAR-14_AC-2`). At the
+/// project scope, when the source is a file at the root that isn't one of
+/// the agent's default context files, the reference is a merge of the
+/// defaults, and then of the source's file name, as entries of
+/// `context.fileName`. Otherwise the result is `None`. The entries are
+/// always the same, so an earlier install never changes the choice.
 // sokf-implements: HAR-14_AC-2
 pub(crate) fn context_reference(
     integration: &Integration,
@@ -97,7 +103,8 @@ pub(crate) fn context_reference(
     Some(Part::merge(Item::Instructions.as_str(), layout.settings, ops).reference())
 }
 
-/// An MCP server with an http server's URL as `httpUrl`.
+/// The entry of an MCP server, in which the URL of a server over HTTP is
+/// `httpUrl`.
 pub(crate) fn mcp_entry(s: &McpServer) -> Value {
     match s.transport() {
         Transport::Stdio { .. } => s.to_json(),

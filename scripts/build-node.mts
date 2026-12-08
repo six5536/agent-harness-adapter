@@ -1,9 +1,11 @@
-// Builds the Node addon of the Node binding for the host, or for a target, and
-// copies it to where the tests and a local `AHA_NODE_ADDON` find it:
-// target/<profile>/agent_harness_adapter_node.node, or the file that --out
-// names. With --glibc, it builds a Linux target with zig against that version
-// of glibc, such as 2.17, so that one addon serves every distribution with that
-// glibc or a later one.
+// Builds the Node addon of the Node binding for the host, or for a target. It
+// copies the addon to the file given by --out, or else to
+// agent_harness_adapter_node.node in the build's folder under Cargo's target
+// folder, such as target/debug or target/<triple>/release. The tests find the
+// addon there through `AHA_NODE_ADDON`, and a developer can set that variable
+// to the same path locally. With --glibc, it builds a Linux target with zig
+// against that version of glibc, such as 2.17, so that one addon runs on every
+// distribution with that glibc or a later one.
 //
 // Usage: build-node.mts [--release] [--target <triple>] [--glibc <version>] [--out <file>]
 

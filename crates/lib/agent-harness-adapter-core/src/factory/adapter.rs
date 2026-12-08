@@ -1,11 +1,11 @@
-//! Factory Droid.
+//! The adapter for Factory Droid.
 //!
-//! Follows <https://docs.factory.com/cli/configuration/agents-md>,
+//! The adapter follows <https://docs.factory.com/cli/configuration/agents-md>,
 //! <https://docs.factory.com/reference/hooks-reference>,
 //! <https://docs.factory.com/cli/configuration/settings>,
 //! <https://docs.factory.com/cli/configuration/mcp>,
 //! <https://docs.factory.com/cli/configuration/skills>,
-//! <https://docs.factory.com/cli/configuration/custom-slash-commands> and
+//! <https://docs.factory.com/cli/configuration/custom-slash-commands>, and
 //! <https://docs.factory.com/harness/subagents> (checked 2026-10-06).
 
 use serde_json::{Value, json};
@@ -30,11 +30,7 @@ const ID: &str = "factory";
 const HOOKS_FILE: &str = ".factory/hooks.json";
 const SETTINGS: &str = ".factory/settings.json";
 
-/// Droid's name for `event`: Claude Code's names.
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "`GroupHooks::event` takes this shape, as some harnesses lack an event"
-)]
+/// Droid's name for `event`, which is Claude Code's name for it.
 fn event_name(event: Event) -> Option<&'static str> {
     Some(match event {
         Event::SessionStart => "SessionStart",
@@ -44,6 +40,9 @@ fn event_name(event: Event) -> Option<&'static str> {
         Event::PostTool => "PostToolUse",
         Event::Stop => "Stop",
         Event::PreCompact => "PreCompact",
+        // Droid's forms of a sub-agent's start and stop are unchecked, so the
+        // library leaves them out.
+        Event::SubagentStart | Event::SubagentStop => return None,
     })
 }
 
@@ -67,9 +66,12 @@ fn tool_kind(name: &str) -> ToolKind {
     }
 }
 
-/// Where hooks go: `.factory/hooks.json` (events at the top) unless it is
-/// absent and the settings file already holds a `hooks` key, which Droid
-/// then reads instead.
+/// Whether the hooks go in the settings file, `.factory/settings.json`,
+/// under its `hooks` key. They do if `.factory/hooks.json` is absent and the
+/// settings file already has a `hooks` key, because Droid then reads the
+/// hooks from the settings file. Otherwise they go in `.factory/hooks.json`,
+/// with the events at the top. Returns an error if the settings file can't
+/// be read or isn't JSON.
 // sokf-implements: HAR-3_AC-3
 fn hooks_in_settings(cx: &Context) -> Result<bool> {
     if cx.is_file(HOOKS_FILE) {
@@ -96,7 +98,8 @@ const UNDER_HOOKS: GroupHooks = GroupHooks {
     ..TOP
 };
 
-/// An MCP server with Droid's `type`.
+/// The entry of an MCP server in `.factory/mcp.json`: the server's entry in
+/// MCP JSON, with Droid's `type`, `stdio` or `http`, added.
 // sokf-implements: HAR-3_AC-5
 fn mcp_entry(s: &McpServer) -> Value {
     let mut v = json!({
@@ -123,12 +126,14 @@ fn location(item: Item, cx: &Context) -> Result<Option<&'static str>> {
         Item::Mcp => ".factory/mcp.json",
         Item::Agents => ".factory/droids",
         Item::Commands => ".factory/commands",
-        // `permissionRules`: shape not confirmed.
+        // No permissions, because the shape of Droid's `permissionRules`
+        // isn't confirmed.
         _ => return Ok(None),
     }))
 }
 
-/// Claude Code's name for one of its tools (HAR-15_AC-2).
+/// Claude Code's name for a Droid tool (`HAR-15_AC-2`), or `None` for a tool
+/// with no Claude Code name.
 // sokf-implements: HAR-15_AC-2
 fn claude_name(name: &str) -> Option<&'static str> {
     match name {
@@ -199,7 +204,8 @@ impl Harness for Factory {
     fn reads(&self, item: Item, cx: &Context) -> Result<Reads> {
         let reads = Reads::always(location(item, cx)?);
         Ok(match (item, cx.scope) {
-            // Not confirmed whether `CLAUDE.md` is read beside `AGENTS.md`.
+            // Droid might read `CLAUDE.md` beside `AGENTS.md`. Whether it
+            // does isn't confirmed.
             (Item::Instructions, Scope::Project) => reads.maybe(["CLAUDE.md"]),
             _ => reads,
         })
@@ -210,7 +216,7 @@ impl Harness for Factory {
     }
 
     fn answer(&self, event: Event, answer: &Answer) -> Result<Output> {
-        protocol::answer(ID, event, event_name(event).unwrap_or_default(), answer)
+        protocol::answer(ID, event, event_name(event), answer)
     }
 }
 
@@ -287,7 +293,7 @@ mod tests {
             Factory.reads(Item::Instructions, &cx).unwrap(),
             Reads::always(["AGENTS.md"]).maybe(["CLAUDE.md"])
         );
-        // Hooks already in the settings file stay there.
+        // If the settings file already has a `hooks` key, the hooks go there.
         fs::create_dir_all(dir.join(".factory")).unwrap();
         fs::write(dir.join(SETTINGS), r#"{"hooks": {}}"#).unwrap();
         let p = Profile::new(Factory.render(&full(), &cx).unwrap());
@@ -296,7 +302,7 @@ mod tests {
             p.part("hooks").unwrap().ops()[0].path(),
             ["hooks", "SessionStart"]
         );
-        // Unless hooks.json exists.
+        // If `hooks.json` exists, the hooks go there instead.
         fs::write(dir.join(HOOKS_FILE), "{}").unwrap();
         assert_eq!(
             Factory.reads(Item::Hooks, &cx).unwrap(),

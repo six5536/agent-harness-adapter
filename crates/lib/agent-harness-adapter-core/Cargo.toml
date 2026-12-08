@@ -23,7 +23,7 @@ toml_edit.workspace = true
 schemars = { workspace = true, optional = true }
 
 [features]
-# `JsonSchema` on the serialised result types, for tools that publish a
+# Derives `JsonSchema` for the serialised result types, for tools that publish a
 # schema of their JSON output.
 schemars = ["dep:schemars"]
 

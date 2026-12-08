@@ -1,12 +1,12 @@
-//! The `file` kind: the tool owns the whole file.
+//! The `file` kind of part, whose files the tool owns whole.
 
 use crate::{
     eol::normalise,
     harness::part::{Kind, Part},
 };
 
-/// The files a `file` part writes, each with LF line endings; empty for a
-/// part of another kind.
+/// The files written by a `file` part, each with LF line endings, or none
+/// for a part of another kind.
 pub(crate) fn render_files(part: &Part) -> Vec<(String, String)> {
     match &part.kind {
         Kind::Files { files, .. } => files

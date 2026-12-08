@@ -134,9 +134,9 @@ test("isRegularFile is false for a folder, a symbolic link, and a missing path",
   });
 });
 
-// The listing of the shell scripts with the real git and shfmt in `dir`, with its
-// files sorted, from a Node.js of its own, whose folder and environment are those of
-// the scratch repository.
+// Lists the shell scripts in `dir` with the real git and shfmt, and sorts the files.
+// The listing runs in a separate Node.js process, in the folder and the environment
+// of the scratch repository.
 function listIn(dir: string, env: NodeJS.ProcessEnv): unknown {
   const module = JSON.stringify(pathToFileURL(join(import.meta.dirname, "shell-files.mts")).href);
   const program = `import { listShellFiles, spawnRunner } from ${module};

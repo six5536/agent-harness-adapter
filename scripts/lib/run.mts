@@ -1,6 +1,6 @@
-// The helpers that the project's scripts share: running a program and stopping
-// at its failure, the paths of the debug build, and a Python environment of the
-// project's own, in which a script installs what it builds.
+// The helpers shared by the project's scripts: running a program and stopping
+// at its failure, the paths of the debug build, and a virtual environment of
+// Python for each script, in which the script installs what it builds.
 
 import { spawnSync } from "node:child_process";
 import type { SpawnSyncOptions } from "node:child_process";
@@ -10,20 +10,23 @@ import process from "node:process";
 
 export const windows = process.platform === "win32";
 
-// Cargo's target folder, which CARGO_TARGET_DIR moves.
+// Cargo's target folder: CARGO_TARGET_DIR where it is set, and target
+// otherwise.
 export const targetDir = process.env.CARGO_TARGET_DIR ?? "target";
 
 // The command-line program's name, which is also its crate's name.
 export const command = "agent-harness-adapter";
 
-// Stops the script with `message`, naming the script `name`.
+// Prints `message` to standard error after the script's `name`, and stops the
+// script with exit code 1.
 export function fail(name: string, message: string): never {
   console.error(`${name}: ${message}`);
   process.exit(1);
 }
 
-// Runs `program` with `args`, its output on this process's own, and stops the
-// script when the program fails to start or exits with a code other than 0.
+// Runs `program` with `args` on this process's standard input, output, and
+// error. It stops the script when the program fails to start, exits with a code
+// other than 0, or is ended by a signal.
 export function run(
   name: string,
   program: string,
@@ -41,8 +44,8 @@ export function run(
   }
 }
 
-// The absolute path of the debug build of the command, which `buildCommand`
-// builds.
+// Returns the absolute path of the debug build of the command, which
+// `buildCommand` builds.
 export function commandPath(): string {
   return resolve(targetDir, "debug", windows ? `${command}.exe` : command);
 }
@@ -53,10 +56,11 @@ export function buildCommand(name: string): string {
   return commandPath();
 }
 
-// Returns the Python of a virtual environment at `directory`, which it creates
-// with the Python on the path when it has none that runs, such as after an
-// upgrade of mise's Python, so that what a script installs stays out of every
-// other environment.
+// Returns the path of the Python of the virtual environment at `directory`.
+// When that Python is missing or doesn't run, such as after an upgrade of
+// mise's Python, it creates the environment with the Python on the path, and
+// clears any environment already at `directory`. The virtual environment keeps
+// what a script installs out of every other environment.
 export function venvPython(name: string, directory: string): string {
   const python = resolve(
     windows ? join(directory, "Scripts", "python.exe") : join(directory, "bin", "python"),
@@ -67,9 +71,11 @@ export function venvPython(name: string, directory: string): string {
   return python;
 }
 
-// Builds the Python binding's wheel for the host, and installs it, and only
-// it, in the virtual environment of `python`. The wheel goes to a folder of
-// the script `name`'s own, so that two scripts can run at once.
+// Builds the Python binding's wheel for the host, and installs it, and nothing
+// else, in the virtual environment of `python`, from the wheel's folder alone,
+// without the package index. It writes the wheel to a folder named after the script,
+// `<name>-wheels` in Cargo's target folder, so that two scripts can run at the
+// same time.
 export function installPythonBinding(name: string, python: string): void {
   const wheels = join(targetDir, `${name}-wheels`);
   rmSync(wheels, { recursive: true, force: true });

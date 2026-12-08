@@ -1,13 +1,15 @@
-//! Tool calls in Claude Code's terms (KIT-11_AC-9): the name a hook matcher
-//! written for Claude Code expects, and the input keys its hooks read.
+//! Tool calls in Claude Code's terms (`KIT-11_AC-9`): the name that a hook
+//! matcher written for Claude Code expects, and the input keys read by
+//! Claude Code's hooks.
 
 use serde_json::Value;
 
 use crate::hook::{ToolCall, ToolKind};
 
-/// `call` named by its kind: shell → `Bash`, read → `Read`, write →
-/// `Edit`; MCP and other calls keep their name. The default for a harness
-/// without its own table.
+/// `call` renamed by its kind, with its input normalised as [`rename`]
+/// normalises it: a shell call as `Bash`, a read call as `Read`, and a write
+/// call as `Edit`. An MCP call or any other call stays as it is. A harness
+/// without its own table of names uses this function.
 // sokf-implements: KIT-11_AC-9
 pub fn by_kind(call: &ToolCall) -> ToolCall {
     match call.kind {
@@ -18,8 +20,10 @@ pub fn by_kind(call: &ToolCall) -> ToolCall {
     }
 }
 
-/// `call` named `name`, its input normalised for that name: `command` as
-/// text for `Bash`, `file_path` for a file tool; other keys kept.
+/// `call` renamed to `name`, with its input normalised for that name:
+/// `command` as text for `Bash`, and `file_path` for a file tool (`Read`,
+/// `Edit`, `Write`, `MultiEdit`, or `NotebookEdit`). The other keys stay as
+/// they are.
 pub fn rename(call: &ToolCall, name: &str) -> ToolCall {
     let mut input = call.input.clone();
     if let Value::Object(map) = &mut input {
@@ -40,15 +44,17 @@ pub fn rename(call: &ToolCall, name: &str) -> ToolCall {
     ToolCall::new(name, call.kind, input)
 }
 
-/// `call` renamed to `name` when the harness's table has one, else as it
-/// is: a name not in the table keeps its own (HAR-15_AC-2).
+/// `call` renamed to `name`, the call's name in the harness's table, or
+/// `call` as it is when `name` is `None` because the table doesn't list the
+/// call (`HAR-15_AC-2`).
 pub fn named(call: &ToolCall, name: Option<&str>) -> ToolCall {
     name.map_or_else(|| call.clone(), |n| rename(call, n))
 }
 
-/// A shell call's command as text: `command` or `cmd` as a string; for an
-/// array, its last element after `-c` or `-lc`, else its elements joined
-/// by spaces.
+/// A shell call's command as text, from `command`, else from `cmd`. A string
+/// is the command itself. For an array, the command is its last element when
+/// `-c` or `-lc` comes before that element, else its elements joined by
+/// spaces.
 // sokf-implements: HAR-15_AC-3
 pub fn shell_command(input: &Value) -> Option<String> {
     let value = input.get("command").or_else(|| input.get("cmd"))?;
@@ -65,7 +71,8 @@ pub fn shell_command(input: &Value) -> Option<String> {
     }
 }
 
-/// A file tool's path: `file_path`, `path`, `filePath` or `absolute_path`.
+/// A file tool's path, from the first of `file_path`, `path`, `filePath`, and
+/// `absolute_path` that is a string.
 pub fn file_path(input: &Value) -> Option<String> {
     ["file_path", "path", "filePath", "absolute_path"]
         .iter()

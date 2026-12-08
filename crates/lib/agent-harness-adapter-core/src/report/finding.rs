@@ -9,11 +9,11 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum Severity {
-    /// A failure. Exit 1.
+    /// A failure, for which the tool exits with the code 1.
     Error,
-    /// What the tool cannot settle alone.
+    /// A problem that the tool cannot settle alone.
     Warning,
-    /// Worth knowing; never a failure.
+    /// A note for the reader, never a failure.
     Info,
 }
 
@@ -34,21 +34,21 @@ impl Severity {
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct Finding {
-    /// The file the finding is on, as the tool shows paths.
+    /// The file of the finding, as the tool shows paths.
     pub path: String,
     /// The line, when one applies.
     pub line: Option<usize>,
-    /// Error, warning or info.
+    /// Error, warning, or info.
     pub severity: Severity,
     /// The message.
     pub message: String,
-    /// What the finding breaks, e.g. `CFG-3` or `spec §8`; shown in
+    /// What the finding breaks, such as `CFG-3` or `spec §8`, shown in
     /// parentheses after the message.
     pub authority: Option<String>,
 }
 // sokf:end finding
 
-/// Build a finding with [`Finding::error`], [`Finding::warning`] or
+/// Build a finding with [`Finding::error`], [`Finding::warning`], or
 /// [`Finding::info`], then [`Finding::line`] and [`Finding::authority`].
 impl Finding {
     /// A finding of `severity` on `path`, with no line and no authority.
@@ -77,14 +77,14 @@ impl Finding {
         Self::new(Severity::Info, path, message)
     }
 
-    /// The finding on `line`.
+    /// The finding on the line `line`.
     #[must_use]
     pub fn line(mut self, line: usize) -> Self {
         self.line = Some(line);
         self
     }
 
-    /// The finding with what it breaks.
+    /// The finding with `authority`, what the finding breaks.
     #[must_use]
     pub fn authority(mut self, authority: impl Into<String>) -> Self {
         self.authority = Some(authority.into());
@@ -100,7 +100,8 @@ impl Finding {
     }
 
     /// The text line: `<path>:<line>: <level>: <message> (<authority>)`,
-    /// without `:<line>` when there is none.
+    /// without `:<line>` when the finding has no line, and without
+    /// ` (<authority>)` when it has no authority.
     pub fn to_line(&self) -> String {
         let level = self.severity.as_str();
         match self.line {

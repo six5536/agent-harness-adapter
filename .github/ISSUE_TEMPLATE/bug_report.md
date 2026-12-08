@@ -15,9 +15,9 @@ labels: bug
 1.
 
 **Environment**
-- agent-harness-adapter version:
-- Rust version (`rustc --version`):
-- OS / arch:
+- Package and version: <!-- the command from cargo or npm, the Rust crate, the Python binding, or the Node.js binding -->
+- Version of Rust, Node.js, or Python, for the package you use:
+- Operating system and architecture:
 
 **Code and output**
-<!-- A minimal Tool / Profile that shows the problem, and the files before and after. -->
+<!-- A minimal manifest, config, or `Tool` implementation that shows the problem, and the files before and after. -->

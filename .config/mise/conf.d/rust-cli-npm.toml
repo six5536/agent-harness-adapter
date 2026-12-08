@@ -1,6 +1,5 @@
 # mise 2026.11.0 added the lock of a task, and an older mise runs the task without it.
-# The coverage tasks pass PACK_TESTS to the test tasks that their run names, which
-# mise 2026.11.4 was tried with.
+# The tasks were tried with mise 2026.11.4.
 min_version = "2026.11.4"
 
 [tools]
@@ -10,11 +9,6 @@ zig = { version = "0.17.1", os = ["linux", "macos"] }
 [tasks."test:fast:launcher"]
 hide = true
 run = "node .config/mise/scripts/pack-tests.mts @six5536/rust-cli-npm packages/cli/test/*.test.js"
-
-[tasks."coverage:check:launcher"]
-hide = true
-env = { PACK_TESTS = "all" }
-run = [{ task = "test:fast:launcher" }]
 
 [tasks."version:set:launcher"]
 hide = true

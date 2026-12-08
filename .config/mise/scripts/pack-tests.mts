@@ -1,12 +1,12 @@
-// Runs the tests of a pack with `node --test`, in a project that syncs the packs, only
-// while the project's copy of a file of the pack's code differs from the pack, because
-// the pack repository tests each pack before any project syncs it. `PACK_TESTS` runs
-// them at any time: `all` for every pack, or a list of pack ids that commas separate.
-// A task that skips the tests says so, and why. A pack that pakf records no base for,
-// as in a public mirror, runs its tests, because nothing then shows that its files are
-// the ones that the pack repository tested. The edit of an editable file, which a pack
-// declares for a project to fill with its own content, runs none, while a conflict or a
-// deletion of one does.
+// Runs the tests of a pack with `node --test`. In a project that syncs the packs, it
+// runs them only while the project's copy of a file of the pack's code differs from
+// the pack, because the pack repository tests each pack before any project syncs it.
+// `PACK_TESTS` runs them at any time: `all` for every pack, or a comma-separated list
+// of pack ids. A task that skips the tests says so, and why. A pack with no base
+// recorded by pakf, as in a public mirror, runs its tests, because nothing then shows
+// that its files are the ones tested by the pack repository. An edit to an editable
+// file, which a pack declares for a project to fill in, runs no tests, but a conflict
+// in an editable file or a deletion of one does.
 //
 // Usage: pack-tests.mts <pack id> <argument of node --test>...
 
@@ -31,19 +31,22 @@ export interface PackFile {
 export type PackTests = { run: true; note?: string } | { run: false; skipped: string };
 
 // The states of a file that differs from its base, whatever its acceptance, because an
-// accepted edit is code that differs too. An accepted file that holds its base is
-// `unchanged`, and a file that a higher pack shadows is listed apart, under `shadowed`.
+// accepted edit is code that differs too. An accepted file whose content matches its
+// base is `unchanged`, and a file shadowed by a higher pack is listed separately,
+// under `shadowed`.
 const DIFFERS = new Set(["edited", "conflicted", "deleted"]);
 
-// A file of a pack's code lies outside /knowledge/ and isn't Markdown, the rule by which
-// the commit hook tells code from documents, because the tests read no document.
+// Whether a file is part of a pack's code: outside /knowledge/ and not Markdown, by the
+// rule that the commit hook uses to tell code from documents. A document doesn't count,
+// because the tests read no document.
 export function isCode(path: string): boolean {
   return !path.startsWith("/knowledge/") && !path.endsWith(".md");
 }
 
-// The edit of an editable file is the project's own content, which goes back to no
-// pack, and the pack's tests read their own fixtures, so it runs none of them. A
-// conflict or a deletion of an editable file still diverges from the pack.
+// Whether a file is an edited editable file. The edit is the project's content, which
+// belongs to no pack, and the pack's tests read their fixtures, so the edit runs no
+// tests. A conflict in an editable file, or a deletion of one, still differs from the
+// pack.
 export function isEditableEdit(file: PackFile): boolean {
   return file.kind === "editable" && file.state === "edited";
 }
@@ -80,7 +83,7 @@ export function parseReport(text: string): PackReport[] {
   });
 }
 
-// The pack ids that PACK_TESTS names, or `all`, without blanks. An empty value names
+// The pack ids listed in PACK_TESTS, or `all`, without blanks. An empty value lists
 // none, as an unset one does.
 export function asked(env: Env): string[] {
   return (env.PACK_TESTS ?? "")
@@ -89,9 +92,9 @@ export function asked(env: Env): string[] {
     .filter((id) => id !== "");
 }
 
-// Whether the tests of the pack `pack` run in the environment `env`, by the report of
-// pakf. An id of PACK_TESTS that the report doesn't hold is refused, because a mistyped
-// id would otherwise skip the tests without a word.
+// Whether the tests of the pack `pack` run in the environment `env`, according to the
+// report of pakf. An id in PACK_TESTS that isn't in the report is an error, because
+// a mistyped id would otherwise skip the tests silently.
 export function packTests(pack: string, report: PackReport[], env: Env): PackTests {
   const task =
     env.MISE_TASK_NAME === undefined || env.MISE_TASK_NAME === ""
@@ -131,9 +134,9 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// The report of pakf, which runs through a shell only on Windows, where npm's shim of a
-// tool is a .cmd file that Node.js runs only through a shell. There the command is one
-// string, because Node.js deprecates arguments passed beside a shell.
+// Reads the report of pakf. pakf runs through a shell only on Windows, where npm's shim
+// of a tool is a .cmd file that Node.js runs only through a shell. There the command is
+// one string, because Node.js deprecates arguments passed with the shell option.
 function readReport(pack: string): PackReport[] {
   const options = { encoding: "utf8", maxBuffer: 2 ** 26 } as const;
   const status =
@@ -163,7 +166,7 @@ function main(): number {
     console.error("pack-tests: usage: pack-tests.mts <pack id> <argument of node --test>...");
     return 2;
   }
-  // A PACK_TESTS of only `all`, as a coverage task sets it, needs no report of pakf.
+  // A PACK_TESTS of only `all`, as a coverage session sets it, needs no report of pakf.
   const ids = asked(process.env);
   const all = ids.length > 0 && ids.every((id) => id === "all");
   let tests: PackTests;

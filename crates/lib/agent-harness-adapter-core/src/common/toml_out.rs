@@ -1,9 +1,11 @@
-//! Small TOML documents a harness reads as whole files (Codex agents,
-//! Gemini CLI commands), written with `toml_edit` so strings are escaped.
+//! The writing of small TOML documents read by a harness as whole files,
+//! such as Codex's agents and Gemini CLI's commands. The module writes them
+//! with `toml_edit`, so that their strings are escaped.
 
 use toml_edit::{DocumentMut, value};
 
-/// A TOML document of string keys, in order.
+/// A TOML document of `pairs`, each a key with a string value, in the order
+/// of `pairs`.
 pub(crate) fn strings(pairs: &[(&str, &str)]) -> String {
     let mut doc = DocumentMut::new();
     for (k, v) in pairs {

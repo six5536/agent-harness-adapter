@@ -1,4 +1,4 @@
-// Fails if the versions that the version:list:<name> tasks report differ from one
+// Fails if the versions reported by the version:list:<name> tasks differ from one
 // another, or from the version given, or if a version is given and no task reports
 // one.
 //

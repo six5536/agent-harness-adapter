@@ -6,7 +6,7 @@
   "properties": {
     "decision": {
       "const": "block",
-      "description": "block a prompt or a tool, or keep the agent going at stop"
+      "description": "block a prompt or a tool, or keep the agent or the sub-agent going at stop and sub-agent stop"
     },
     "reason": {
       "type": "string"
@@ -22,7 +22,9 @@
             "PreToolUse",
             "PostToolUse",
             "Stop",
-            "PreCompact"
+            "PreCompact",
+            "SubagentStart",
+            "SubagentStop"
           ]
         },
         "permissionDecision": {

@@ -66,3 +66,8 @@ agent-harness-adapter schema <manifest|hooks|hook-input|hook-answer|result>
 | 0 | done |
 | 1 | `status`: an install would change something |
 | 2 | refused: `error: <message>` on stderr |
+
+`hook` exits with the code that the agent reads for the hook's answer, which
+in Claude Code is the hook's own code. It exits with 1 when its command line
+doesn't parse or when it doesn't know the harness or the event, so that these
+errors don't block the agent.

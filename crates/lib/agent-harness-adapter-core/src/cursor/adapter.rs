@@ -1,11 +1,11 @@
-//! Cursor (the editor's agent and the Cursor CLI).
+//! The adapter for Cursor: the editor's agent and the Cursor CLI.
 //!
-//! Follows <https://cursor.com/docs/agent/hooks>,
+//! The adapter follows <https://cursor.com/docs/agent/hooks>,
 //! <https://cursor.com/docs/context/rules>, <https://cursor.com/docs/context/mcp>,
 //! <https://cursor.com/docs/context/skills>,
 //! <https://cursor.com/docs/context/subagents>,
 //! <https://cursor.com/docs/cli/reference/configuration>,
-//! <https://cursor.com/docs/cli/reference/permissions> and
+//! <https://cursor.com/docs/cli/reference/permissions>, and
 //! <https://cursor.com/docs/cli/changelog> (checked 2026-10-06).
 
 use serde_json::{Value, json};
@@ -27,8 +27,8 @@ const HOOKS: &str = ".cursor/hooks.json";
 
 /// Cursor's name for `event`.
 // sokf-implements: HAR-6_AC-3
-fn event_name(event: Event) -> &'static str {
-    match event {
+fn event_name(event: Event) -> Option<&'static str> {
+    Some(match event {
         Event::SessionStart => "sessionStart",
         Event::SessionEnd => "sessionEnd",
         Event::PromptSubmit => "beforeSubmitPrompt",
@@ -36,10 +36,14 @@ fn event_name(event: Event) -> &'static str {
         Event::PostTool => "postToolUse",
         Event::Stop => "stop",
         Event::PreCompact => "preCompact",
-    }
+        // Cursor's forms of a sub-agent's start and stop are unchecked, so the
+        // library leaves them out.
+        Event::SubagentStart | Event::SubagentStop => return None,
+    })
 }
 
-/// Cursor's tool names are not confirmed: classify by what they say.
+/// The kind of a Cursor tool, chosen by the words in its name, because
+/// Cursor's tool names aren't confirmed.
 fn tool_kind(name: &str) -> ToolKind {
     let n = name.to_ascii_lowercase();
     if n.starts_with("mcp") {
@@ -56,14 +60,16 @@ fn tool_kind(name: &str) -> ToolKind {
     }
 }
 
-/// The hook ops: `"version": 1` and, per event, the tool's entries
-/// `{"command", "timeout"?}`.
+/// The merge ops of the hooks file: one that sets `"version": 1`, and for
+/// each event one with the tool's entries, each `{"command", "timeout"?}`.
 fn hook_ops(integration: &Integration) -> Result<Vec<MergeOp>> {
     let hooks: Vec<&Hook> = integration.hooks().iter().collect();
     let owned = parts::owner(integration, &hooks)?;
     let mut ops = vec![MergeOp::object_member(Vec::<String>::new(), "version", 1)];
     for event in Event::ALL {
-        let name = event_name(event);
+        let Some(name) = event_name(event) else {
+            continue;
+        };
         let entries = hooks
             .iter()
             .filter(|h| h.event() == event)
@@ -88,7 +94,8 @@ fn hook_ops(integration: &Integration) -> Result<Vec<MergeOp>> {
 fn location(item: Item, cx: &Context) -> Option<&'static str> {
     let user = cx.scope == Scope::User;
     Some(match item {
-        // User rules are not files.
+        // No instructions at the user scope, because Cursor's user rules
+        // aren't files.
         Item::Instructions if user => return None,
         Item::Instructions => "AGENTS.md",
         Item::Skills => ".agents/skills",
@@ -101,8 +108,9 @@ fn location(item: Item, cx: &Context) -> Option<&'static str> {
     })
 }
 
-/// Claude Code's name for one of its tools, told by the words in the name
-/// as `tool_kind` tells its kind (HAR-15_AC-2).
+/// Claude Code's name for a Cursor tool (`HAR-15_AC-2`), chosen by the words
+/// in the Cursor tool's name, as `tool_kind` chooses its kind. `None` for a
+/// tool with no Claude Code name.
 // sokf-implements: HAR-15_AC-2
 fn claude_name(name: &str) -> Option<&'static str> {
     let n = name.to_ascii_lowercase();

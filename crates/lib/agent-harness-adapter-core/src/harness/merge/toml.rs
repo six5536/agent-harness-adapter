@@ -1,5 +1,5 @@
-//! The TOML merge: object members set in the user's TOML file with
-//! `toml_edit`, keeping its comments, order and formatting.
+//! The TOML merge, which sets object members in the user's TOML file with
+//! `toml_edit`, and keeps the file's comments, order, and formatting.
 
 use serde_json::{Map, Number, Value};
 use toml_edit::{Array, DocumentMut, InlineTable, Item, Table};
@@ -9,14 +9,14 @@ use crate::{
     harness::merge::{MergeOp, op::Op},
 };
 
-/// Parse TOML, keeping its formatting; `display` names the file in the
-/// refusal.
+/// Parse TOML and keep its formatting. A refusal gives `display` as the
+/// file's name.
 pub(crate) fn parse_toml(display: &str, text: &str) -> Result<DocumentMut> {
     text.parse()
         .map_err(|e: toml_edit::TomlError| Error::file(display, e.message()))
 }
 
-/// The JSON form of a TOML value, for comparison and hashing; dates as
+/// The JSON form of a TOML item, for comparison and hashing, with dates as
 /// strings.
 fn to_json(item: &Item) -> Option<Value> {
     Some(match item {
@@ -53,8 +53,8 @@ fn value_to_json(v: &toml_edit::Value) -> Value {
     }
 }
 
-/// A JSON value as a TOML value: objects as inline tables; `null` has no
-/// TOML form.
+/// A JSON value as a TOML value, with objects as inline tables. `null` has
+/// no TOML form, and gives an error.
 fn from_json(v: &Value) -> Result<toml_edit::Value> {
     Ok(match v {
         Value::Null => return Err(Error::Internal("TOML has no null".into())),
@@ -82,8 +82,8 @@ fn from_json(v: &Value) -> Result<toml_edit::Value> {
     })
 }
 
-/// A JSON object as a TOML table, its nested objects inline; any other value
-/// as a TOML value.
+/// A JSON object as a TOML table, with its nested objects inline, or any
+/// other value as a TOML value.
 fn item_from_json(v: &Value) -> Result<Item> {
     match v {
         Value::Object(m) => {
@@ -97,7 +97,8 @@ fn item_from_json(v: &Value) -> Result<Item> {
     }
 }
 
-/// The table at `path`, created (implicit) along the way when absent.
+/// The table at `path`, with each missing table on the way created as an
+/// implicit table.
 fn table_at<'a>(doc: &'a mut DocumentMut, path: &[String], display: &str) -> Result<&'a mut Table> {
     let mut cur = doc.as_table_mut();
     for (i, key) in path.iter().enumerate() {
@@ -138,8 +139,8 @@ pub(crate) fn extract_toml(doc: &DocumentMut, op: &MergeOp) -> Result<Option<Val
     Ok(cur.get(key).and_then(to_json))
 }
 
-/// The file to write with `ops` merged into `existing` (a new file holds
-/// only the tool's tables). `None` when nothing changes.
+/// The file to write with `ops` merged into `existing`, or `None` when
+/// nothing changes. A new file contains only the tool's tables.
 // sokf-implements: KIT-2_AC-5
 // sokf-implements: KIT-10_AC-5
 pub(crate) fn render_toml_merge(
@@ -151,8 +152,9 @@ pub(crate) fn render_toml_merge(
         Some(text) => parse_toml(display, text)?,
         None => DocumentMut::new(),
     };
-    // A file of comments only keeps them as trailing text, which would move
-    // below the new tables: keep the file's text first instead.
+    // `toml_edit` keeps the comments of a file that has only comments as
+    // trailing text, which would then come after the new tables, so the
+    // file's text goes first instead.
     let lead = match existing {
         Some(text) if doc.as_table().is_empty() => {
             doc = DocumentMut::new();

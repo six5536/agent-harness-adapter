@@ -1,36 +1,38 @@
-//! The CONFIG (AHA-7): a setup's manifest at its default place,
-//! `.agents/agent-harness-adapter.toml` (or `.json`) under the project root,
-//! or under the home directory at user scope. Found here, so the CLI and the
-//! bindings find it the same way.
+//! The config (`AHA-7`): a setup's manifest at its default place,
+//! `.agents/agent-harness-adapter.toml` or
+//! `.agents/agent-harness-adapter.json`, under the project's root, or under
+//! the home directory at the user scope. The CLI and the bindings find the
+//! config through this module, and so find it in the same way.
 
 use std::path::{Path, PathBuf};
 
 use crate::{Error, Item, Result, fs::same_dir, harness::Scope};
 
-/// The directory the CONFIG is in, under its root.
+/// The directory of the config, under its root.
 pub const CONFIG_DIR: &str = ".agents";
 
-/// The CONFIG's file name without its extension.
+/// The config's file name without its extension.
 pub const CONFIG_NAME: &str = "agent-harness-adapter";
 
 // sokf:begin find-config
-/// A CONFIG found: its path, and the root its paths are read from.
+/// A config found: its path, and the root against which its paths resolve.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Found {
-    /// The CONFIG file.
+    /// The config file.
     pub path: PathBuf,
-    /// The directory holding its `.agents`.
+    /// The directory that contains the config's `.agents`.
     pub root: PathBuf,
 }
 
-/// The CONFIG for `scope`: under `home` at user scope; else in `root` when
-/// given; else in [`project_dirs`] from `cwd`. `None` when there is none.
+/// The config for `scope`: under `home` at the user scope, else in `root`
+/// when it is given, else in the first of the [`project_dirs`] from `cwd`
+/// that has one. `None` when there is none.
 ///
 /// # Errors
 ///
-/// [`Error::File`] when one `.agents` holds both a `.toml` and a `.json`
-/// CONFIG.
+/// [`Error::File`] when one `.agents` contains both a `.toml` and a `.json`
+/// config.
 // sokf-implements: AHA-7_AC-1
 // sokf-implements: AHA-7_AC-2
 // sokf-implements: AHA-7_AC-3
@@ -55,11 +57,13 @@ pub fn find_config(
 }
 // sokf:end find-config
 
-/// The directories a project's file (under `marker`, e.g. `.agents`) is
-/// looked for in, from `start` upwards, never at or above `home`: in a git
-/// repository, up to its root (the directory holding `.git`); outside one,
-/// up to the first directory that has `marker`. So a file above the
-/// project, another project's or one planted there, is never used.
+/// The directories in which to look for a project's file under `marker`,
+/// such as `.agents`, from `start` upwards. In a git repository, they end
+/// at its root, the directory that contains `.git`. Outside one, they end
+/// at the first directory that has `marker`, or at the last directory when
+/// none has it. When `home` is above `start`, they never include `home` or
+/// a directory above it. The search therefore never uses a file above the
+/// project, such as another project's file or one planted there.
 pub fn project_dirs(start: &Path, home: Option<&Path>, marker: &str) -> Vec<PathBuf> {
     let chain: Vec<&Path> = start
         .ancestors()
@@ -79,7 +83,7 @@ pub fn project_dirs(start: &Path, home: Option<&Path>, marker: &str) -> Vec<Path
         .collect()
 }
 
-/// The CONFIG in `dir`'s `.agents`, when there is one.
+/// The config in `dir`'s `.agents`, when there is one.
 fn at(dir: &Path) -> Result<Option<Found>> {
     let base = dir.join(CONFIG_DIR);
     let toml = base.join(format!("{CONFIG_NAME}.toml"));
@@ -101,9 +105,9 @@ fn at(dir: &Path) -> Result<Option<Found>> {
     }
 }
 
-/// The STANDARD SOURCES at `scope`, each item's path relative to the
-/// config's root (the project, or the home directory at user scope): what a
-/// new config reads (AHA-1_AC-11).
+/// The standard sources at `scope`, read by a new config (`AHA-1_AC-11`):
+/// each item's path, relative to the config's root, which is the project,
+/// or the home directory at the user scope.
 pub fn standard_sources(scope: Scope) -> [(Item, &'static str); 5] {
     let (instructions, mcp) = match scope {
         Scope::User => (".agents/AGENTS.md", ".agents/mcp.json"),
@@ -118,8 +122,8 @@ pub fn standard_sources(scope: Scope) -> [(Item, &'static str); 5] {
     ]
 }
 
-/// The text of a new CONFIG named `name` for `scope`: every item from its
-/// standard SOURCE (AHA-8_AC-1).
+/// The text of a new config with the name `name` for `scope`, which reads
+/// every item from its standard source (`AHA-8_AC-1`).
 // sokf-implements: AHA-8_AC-1
 pub fn config_text(scope: Scope, name: &str) -> String {
     let [instructions, skills, hooks, mcp, agents] = standard_sources(scope).map(|(_, path)| path);
@@ -175,7 +179,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!((f.path, f.root), (p.clone(), repo.clone()));
-        // A package's own `.agents` does not hide the repository's config.
+        // A package's own `.agents` doesn't hide the repository's config.
         let sub = repo.join("src");
         fs::create_dir_all(sub.join(".agents")).unwrap();
         assert_eq!(
@@ -186,7 +190,8 @@ mod tests {
             p
         );
         fs::remove_dir_all(sub.join(".agents")).unwrap();
-        // Not past the repository's root, nor into the home directory.
+        // The search goes neither past the repository's root nor into the
+        // home directory.
         put(&home, "toml");
         let elsewhere = home.join("elsewhere");
         fs::create_dir_all(&elsewhere).unwrap();
@@ -202,7 +207,7 @@ mod tests {
             find_config(Scope::Project, None, &inner, &home).unwrap(),
             None
         );
-        // `--root` looks there only.
+        // With `--root`, the search looks there only.
         assert_eq!(
             find_config(Scope::Local, Some(&deep), &deep, &home).unwrap(),
             None
@@ -266,9 +271,9 @@ mod tests {
         );
     }
 
-    // The search stops at home when the start is reached through a symlink,
-    // as macOS's `/var` is `/private/var`: the home's own CONFIG is never a
-    // project's.
+    // The search stops at home when the home is given through a symbolic
+    // link and the start isn't, as macOS's `/var` is `/private/var`, so that
+    // the search never takes the home's config for a project's.
     #[cfg(unix)]
     #[test]
     fn home_through_a_symlink_still_ends_the_search() {

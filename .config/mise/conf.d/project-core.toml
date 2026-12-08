@@ -1,12 +1,13 @@
-# The coverage tasks pass PACK_TESTS to the test tasks that their run names, which mise
-# 2026.11.4, the release that setup-tools and the dev container pin, was tried with.
+# The tasks were tested with mise 2026.11.4, the release pinned by setup-tools and the
+# dev container.
 min_version = "2026.11.4"
 
 [tools]
 node = "26"
 python = "3.14"
-"npm:@six5536/sokf" = { version = "0.8.0", allow_low_downloads = true }
-"npm:@six5536/pakf" = { version = "0.2.0", allow_low_downloads = true }
+"npm:@six5536/sokf" = { version = "0.11.0", allow_low_downloads = true }
+"npm:@six5536/pakf" = { version = "0.3.0", allow_low_downloads = true }
+"npm:@six5536/smllm" = { version = "0.8.0", allow_low_downloads = true }
 "npm:oxfmt" = "0.77.0"
 shfmt = "3.14.1"
 shellcheck = "0.11.0"
@@ -57,11 +58,6 @@ run = "node .config/mise/scripts/lint-shell.mts"
 hide = true
 run = "node .config/mise/scripts/pack-tests.mts @six5536/project-core .config/mise/scripts/format-shell.test.mts .config/mise/scripts/lint-shell.test.mts .config/mise/scripts/lib/shell-files.test.mts"
 
-[tasks."coverage:check:shell"]
-hide = true
-env = { PACK_TESTS = "all" }
-run = [{ task = "test:fast:shell" }]
-
 [tasks."lint:check:workflows"]
 hide = true
 run = "! ls .github/workflows/*.y*ml >/dev/null 2>&1 || jactionlint"
@@ -72,8 +68,9 @@ depends = ["setup:dev:*"]
 
 [tasks."setup:dev:core"]
 hide = true
-# The project's tsconfig.project.json comes first, because the root tsconfig.json
-# extends it, and a script of an install can read that file.
+# The first command creates an empty tsconfig.project.json where none exists, before
+# the installs, because the root tsconfig.json extends it, and a script run by an
+# install might read tsconfig.json.
 run = [
   "test -f tsconfig.project.json || echo '{}' > tsconfig.project.json",
   "npm install --prefix .config/typescript --include=dev --no-audit --no-fund",
@@ -83,19 +80,28 @@ run = [
 
 [tasks.test]
 description = "Run the fast tests"
-run = "node .config/mise/scripts/run-tests.mts fast"
+usage = 'flag "--coverage" help="Measure the coverage of the tests, and report it after them"'
+run = 'node .config/mise/scripts/run-tests.mts fast ${usage_coverage:+--coverage}'
 
 [tasks."test:long"]
 description = "Run the long tests"
-run = "node .config/mise/scripts/run-tests.mts long"
+usage = 'flag "--coverage" help="Measure the coverage of the tests, and report it after them"'
+run = 'node .config/mise/scripts/run-tests.mts long ${usage_coverage:+--coverage}'
+
+[tasks."test:doc"]
+description = "Run the tests of the documentation's examples"
+usage = 'flag "--coverage" help="Measure the coverage of the tests, and report it after them"'
+run = 'node .config/mise/scripts/run-tests.mts doc ${usage_coverage:+--coverage}'
 
 [tasks."test:ci"]
 description = "Run the tests that only CI can run, which it skips outside CI"
-run = "node .config/mise/scripts/run-tests.mts ci"
+usage = 'flag "--coverage" help="Measure the coverage of the tests, and report it after them"'
+run = 'node .config/mise/scripts/run-tests.mts ci ${usage_coverage:+--coverage}'
 
 [tasks."test:local"]
 description = "Run the tests that only a developer's machine runs, which it skips in CI"
-run = "node .config/mise/scripts/run-tests.mts local"
+usage = 'flag "--coverage" help="Measure the coverage of the tests, and report it after them"'
+run = 'node .config/mise/scripts/run-tests.mts local ${usage_coverage:+--coverage}'
 
 [tasks."test:fast:core"]
 hide = true
@@ -113,30 +119,23 @@ run = "true"
 hide = true
 run = "true"
 
+[tasks."test:doc:core"]
+hide = true
+run = "true"
+
 [tasks.audit]
 description = "Check the dependencies for security advisories"
 depends = ["audit:*"]
-
-[tasks.coverage]
-description = "Write a coverage report"
-depends = ["coverage:report:*"]
-
-[tasks."coverage:check"]
-description = "Fail if coverage is below the limit"
-depends = ["coverage:check:*"]
 
 [tasks."audit:core"]
 hide = true
 run = "true"
 
+# A test task with --coverage runs each task coverage:report:<name> after its tests.
+# In a project that measures no coverage, the pattern still matches this task.
 [tasks."coverage:report:core"]
 hide = true
 run = "true"
-
-[tasks."coverage:check:core"]
-hide = true
-env = { PACK_TESTS = "all" }
-run = [{ task = "test:fast:core" }, { task = "test:long:core" }]
 
 [tasks."docs:check"]
 description = "Fail on a warning from the documentation build"
@@ -152,7 +151,8 @@ depends = ["prune:*"]
 
 [tasks."test:platform"]
 description = "Run every tier of the tests, the CI tier only in CI and the local tier only outside it"
-run = [{ task = "test" }, { task = "test:long" }, { task = "test:ci" }, { task = "test:local" }]
+usage = 'flag "--coverage" help="Measure the coverage of the tests, and report it after them"'
+run = 'node .config/mise/scripts/run-tests.mts platform ${usage_coverage:+--coverage}'
 
 [tasks."version:set"]
 description = "Set one version everywhere"
@@ -181,8 +181,9 @@ run = "true"
 hide = true
 run = "true"
 
-# A build or a publish runs no setup, and the root tsconfig.json extends the project's
-# file, which a project that hasn't committed it lacks.
+# Creates an empty tsconfig.project.json where none exists, as in a project that hasn't
+# committed one, because the root tsconfig.json extends it, and a build or a publish
+# runs no setup.
 [tasks."setup:ci:core"]
 hide = true
 run = "test -f tsconfig.project.json || echo '{}' > tsconfig.project.json"

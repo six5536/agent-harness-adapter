@@ -1,6 +1,6 @@
-//! The JSON merge: the tool's entries applied to the user's JSON file,
-//! named by data-driven operations. Only the text of the tool's entries
-//! changes, through the writer of text spans.
+//! The JSON merge, which applies the tool's entries, given by operations
+//! defined as data, to the user's JSON file. The writer of text spans
+//! changes only the text of the tool's entries.
 
 use serde::Serialize;
 use serde_json::{Map, Value, ser::PrettyFormatter};
@@ -10,8 +10,8 @@ use crate::{
     harness::merge::{EntryMatch, MergeOp, op::Op, splice},
 };
 
-/// Parse a target file. A file that does not parse, or is not an object, is
-/// a refusal naming `display`.
+/// Parse the text of a target file. A file that doesn't parse, or isn't an
+/// object, gives a refusal with `display` as the file's name.
 pub(crate) fn parse_json(display: &str, text: &str) -> Result<Value> {
     let doc: Value = serde_json::from_str(text)
         .map_err(|e| Error::file(display, format!("does not parse as JSON: {e}")))?;
@@ -36,13 +36,14 @@ pub(super) fn get<'a>(doc: &'a Value, path: &[String]) -> Option<&'a Value> {
     path.iter().try_fold(doc, |v, k| v.as_object()?.get(k))
 }
 
-/// Whether an entry is the tool's: its `field` matches.
+/// Whether an entry is the tool's: its member `field` is a string that
+/// `owned` matches.
 pub(super) fn is_tool_entry(entry: &Value, field: &str, owned: &EntryMatch) -> bool {
     entry[field].as_str().is_some_and(|c| owned.matches(c))
 }
 
-/// A group's keys other than its entries: what tells groups apart (e.g. a
-/// `matcher`).
+/// A group's keys other than its entries, such as a `matcher`, which tell
+/// groups apart.
 fn other_keys(group: &Value, entries: &str) -> Map<String, Value> {
     group
         .as_object()
@@ -55,8 +56,8 @@ fn other_keys(group: &Value, entries: &str) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-/// The tool's part of `op` as found in `doc`, in the form of
-/// [`MergeOp::value`]; `None` when none of it is there.
+/// What `op` writes, as found in `doc`, in the form of [`MergeOp::value`],
+/// or `None` when `doc` has none of it.
 pub(crate) fn extract(doc: &Value, op: &MergeOp) -> Option<Value> {
     match &op.0 {
         Op::ArrayEntry { path, value } => get(doc, path)?
@@ -83,8 +84,9 @@ pub(crate) fn extract(doc: &Value, op: &MergeOp) -> Option<Value> {
             owned,
             ..
         } => {
-            // Only the tool's entries, grouped as found: the user's entries
-            // and keys beside them are theirs, not an edit of the tool's.
+            // Only the tool's entries, in the groups where they're found.
+            // The user's entries and keys beside them belong to the user,
+            // and aren't an edit of the tool's entries.
             let mut groups = Vec::new();
             for g in get(doc, path)?.as_array()? {
                 let ours: Vec<Value> = g[entries.as_str()]
@@ -127,8 +129,8 @@ fn not_object(display: &str, path: &[String]) -> Error {
     Error::file(display, format!("`{}` is not an object", path.join(".")))
 }
 
-/// The array at `path` (non-empty) in `doc`, created along the way when
-/// absent.
+/// The array at `path`, a path of at least one key, in `doc`, created along
+/// the way when absent.
 fn array_at<'a>(doc: &'a mut Value, path: &[String], display: &str) -> Result<&'a mut Vec<Value>> {
     let (last, parents) = path
         .split_last()
@@ -140,8 +142,8 @@ fn array_at<'a>(doc: &'a mut Value, path: &[String], display: &str) -> Result<&'
         .ok_or_else(|| Error::file(display, format!("`{}` is not an array", path.join("."))))
 }
 
-/// Set the tool's part of `op` in `doc`. Containers are created when
-/// absent; a container of another type is a refusal naming `display`.
+/// Apply `op` to `doc`. A missing container is created, and a container of
+/// another type gives a refusal with `display` as the file's name.
 // sokf-implements: KIT-10_AC-2
 // sokf-implements: KIT-10_AC-3
 // sokf-implements: KIT-10_AC-4
@@ -168,7 +170,7 @@ fn apply(doc: &mut Value, op: &MergeOp, display: &str) -> Result<()> {
             entries,
         } => {
             let array = array_at(doc, path, display)?;
-            // The tool's entries go where its first one was.
+            // The tool's entries go where the tool's first entry was.
             let at = array
                 .iter()
                 .position(|e| is_tool_entry(e, field, owned))
@@ -185,8 +187,8 @@ fn apply(doc: &mut Value, op: &MergeOp, display: &str) -> Result<()> {
             groups: wanted,
         } => {
             let groups = array_at(doc, path, display)?;
-            // Where each group held the tool's first entry, before removing
-            // the tool's entries everywhere.
+            // The place of the tool's first entry in each group, found
+            // before the tool's entries are removed from every group.
             let mut held: Vec<Option<usize>> = Vec::with_capacity(groups.len());
             for g in groups.iter_mut() {
                 let es = g[entries.as_str()].as_array_mut();
@@ -217,7 +219,8 @@ fn apply(doc: &mut Value, op: &MergeOp, display: &str) -> Result<()> {
                     None => appended.push(w.clone()),
                 }
             }
-            // A group that held only the tool's entries and got none back goes.
+            // A group that had only the tool's entries, and got none back,
+            // goes.
             let mut i = 0;
             groups.retain(|g| {
                 let keep = !(held[i].is_some()
@@ -232,7 +235,8 @@ fn apply(doc: &mut Value, op: &MergeOp, display: &str) -> Result<()> {
     Ok(())
 }
 
-/// Serialise with an indent and, when asked, a trailing newline.
+/// Serialise `doc` with the indent `indent` and, with `trailing_newline`, a
+/// final newline.
 pub(super) fn json_text(doc: &Value, indent: &str, trailing_newline: bool) -> String {
     let mut buf = Vec::new();
     let mut ser = serde_json::Serializer::with_formatter(
@@ -247,10 +251,12 @@ pub(super) fn json_text(doc: &Value, indent: &str, trailing_newline: bool) -> St
     text
 }
 
-/// The file to write with `ops` merged into `existing`: only the text of
-/// the tool's entries changes, and a new file has an indent of two spaces
-/// and a final newline. `None` when the value doesn't change. `display`
-/// names the file in a refusal.
+/// The file to write with `ops` merged into `existing`, or `None` when the
+/// value doesn't change. Only the text of the tool's entries changes, unless
+/// the writer of text spans can't patch the file, such as a file with a
+/// duplicate key, which is then written whole in its own indent. A new file
+/// has an indent of two spaces and a final newline. A refusal gives
+/// `display` as the file's name.
 // sokf-implements: KIT-10_AC-1
 pub(crate) fn render_merge(
     existing: Option<&str>,

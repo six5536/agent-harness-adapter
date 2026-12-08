@@ -1,4 +1,5 @@
-//! A manifest's items → an [`Integration`], with TEXT files read.
+//! The building of an [`Integration`] from a manifest's items, which reads
+//! the files of their text values.
 
 use std::{fmt, path::Path, time::Duration};
 
@@ -10,18 +11,21 @@ use crate::{
     manifest::file::{HookFile, Items, Many, Match, McpFile, OpFile, PartFile, SkillFile, Text},
 };
 
-/// What items are read with: where TEXT files are, how errors name the
-/// manifest, and what bridged hooks run.
+/// The context in which the items are read: the directory against which
+/// their paths resolve, the manifest as errors give it, the tool's name,
+/// the command run by bridged hooks and dispatch hooks, and the tool's
+/// harnesses.
 pub(crate) struct Ctx<'a> {
-    /// The manifest's directory.
+    /// The directory against which the manifest's paths resolve.
     pub dir: &'a Path,
-    /// The manifest, as errors name it.
+    /// The manifest, as errors give it.
     pub display: &'a str,
     /// The tool's name.
     pub name: &'a str,
     /// The command that runs `agent-harness-adapter`.
     pub adapter: &'a str,
-    /// The harness ids parts and per-harness commands may name.
+    /// The harness ids that a part or a harness's own hook command can
+    /// give.
     pub harnesses: &'a [String],
 }
 
@@ -49,7 +53,8 @@ impl Ctx<'_> {
         }
     }
 
-    /// `many`'s items through `one`, or the SOURCE it names through `from`.
+    /// `i` with `many`'s items added through `one`, or with the items of
+    /// `many`'s source added through `from`.
     fn many<T>(
         &self,
         key: &str,
@@ -298,7 +303,8 @@ fn merge_op(op: &OpFile) -> MergeOp {
     }
 }
 
-/// `text` with its braces doubled, so a hook template keeps it as written.
+/// `text` with its braces doubled, so that a hook template keeps the text
+/// as written.
 fn escape(text: &str) -> String {
     text.replace('{', "{{").replace('}', "}}")
 }

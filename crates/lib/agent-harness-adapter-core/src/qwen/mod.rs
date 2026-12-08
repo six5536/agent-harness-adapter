@@ -1,5 +1,5 @@
-//! Qwen Code (a fork of Gemini CLI with Claude Code's hooks): [`Qwen`], the
-//! harness.
+//! Qwen Code, a fork of Gemini CLI in the Claude family of harnesses:
+//! [`Qwen`], the harness.
 
 mod adapter;
 

@@ -4,8 +4,8 @@
 import { readFileSync } from "node:fs";
 import { relative } from "node:path";
 import process from "node:process";
-// The shared TypeScript tools hold the parser, outside the folders that Node
-// searches for this script's packages.
+// The parser is installed with the shared TypeScript tools, outside the folders in
+// which Node looks for this script's packages.
 import { parse } from "../../typescript/node_modules/smol-toml/dist/index.js";
 import { workspacePackages } from "./lib/cargo-metadata.mts";
 

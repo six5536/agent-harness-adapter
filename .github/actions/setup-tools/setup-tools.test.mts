@@ -1,6 +1,6 @@
-// Tests the step of setup-tools that keeps the tools in one folder: a job that names its
+// Tests the step of setup-tools that keeps the tools in one folder: a job that lists its
 // tools gets them as MISE_ENABLE_TOOLS, and mise then installs a cargo: tool of the list
-// without the sccache that the mise files pin outside it.
+// without the sccache pinned by the mise files outside it.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -46,7 +46,7 @@ function stepScript(name: string): string {
   return body.map((line) => line.slice(depth)).join("\n");
 }
 
-// The lines that the step writes to $GITHUB_ENV for the input `tools`.
+// The lines written by the step to $GITHUB_ENV for the input `tools`.
 function stepEnv(tools: string, env: Record<string, string> = {}): string[] {
   const root = scratch();
   const githubEnv = join(root, "github-env");
@@ -59,8 +59,8 @@ function stepEnv(tools: string, env: Record<string, string> = {}): string[] {
   return readFileSync(githubEnv, "utf8").trimEnd().split("\n");
 }
 
-// Native Windows runs the step in the bash of Git for Windows, which the PATH of a test
-// doesn't pick before the bash of WSL.
+// Native Windows runs the step in the bash of Git for Windows, but a test's PATH finds
+// the bash of WSL first.
 const posix = process.platform !== "win32";
 
 test("a job that names its tools uses only those", { skip: !posix }, () => {
@@ -100,11 +100,11 @@ test(
   () => {
     const every = stepEnv("");
     assert.ok(!every.some((line) => line.startsWith("MISE_ENABLE_TOOLS=")), every.join("\n"));
-    assert.ok(every.includes("MISE_DISABLE_TOOLS=npm:@anthropic-ai/claude-code"));
+    assert.ok(every.includes("MISE_DISABLE_TOOLS=claude"));
     assert.ok(stepEnv("node *").includes("MISE_ENABLE_TOOLS=node,*"));
     assert.ok(
       stepEnv("node", { MISE_DISABLE_TOOLS: "python" }).includes(
-        "MISE_DISABLE_TOOLS=python,npm:@anthropic-ai/claude-code",
+        "MISE_DISABLE_TOOLS=python,claude",
       ),
     );
   },
@@ -112,8 +112,8 @@ test(
 
 const hasMise = spawnSync("mise", ["--version"]).status === 0;
 
-// Runs `mise install` of a cargo: tool in a project that pins sccache, with a data folder of
-// its own and no network, and returns what mise printed.
+// Runs `mise install` of a cargo: tool in a project that pins sccache, with a separate
+// data folder and no network, and returns what mise printed.
 function installCargoTool(env: Record<string, string>): string {
   const root = scratch();
   const project = join(root, "project");
@@ -151,9 +151,10 @@ test(
   "mise installs a cargo: tool of the list without the sccache that the mise files pin",
   { skip: hasMise ? false : "no mise on the PATH" },
   () => {
-    // Without the list, mise 2026.11.4 refused the install, as it did in tramlines' docs job,
-    // which a later mise can stop doing, so the test checks only the list.
-    // The list as the step writes it, where bash runs the step's script here.
+    // Without the list, mise 2026.11.4 refused the install, as it did in the docs job of
+    // tramlines. A later mise might stop refusing, so the test doesn't check the install
+    // without the list.
+    // The list as the step writes it, where this test can run the step's script in bash.
     const written = posix
       ? stepEnv("cargo:ci-setup-tools-no-such-crate@0.1.0").find((line) =>
           line.startsWith("MISE_ENABLE_TOOLS="),
@@ -162,8 +163,8 @@ test(
     const list = (written ?? "").replace("MISE_ENABLE_TOOLS=", "");
     assert.equal(list, "cargo:ci-setup-tools-no-such-crate");
     const output = installCargoTool({ MISE_ENABLE_TOOLS: list });
-    // mise got past the check of the dependencies to the install of the crate itself, which
-    // fails without the network.
+    // mise gets past the check of the dependencies to the install of the crate itself,
+    // which fails without the network.
     assert.match(output, /cargo:ci-setup-tools-no-such-crate@0\.1\.0/u, output);
     assert.doesNotMatch(output, /requires configured install dependency/u, output);
   },
@@ -171,6 +172,6 @@ test(
 
 test("no step of the action deletes a tool that a job installed", () => {
   // The archive of the tools keeps every version that any branch installed, as a
-  // developer's machine does, and its bound alone cleans it up.
+  // developer's machine does, and only the bound on its size cleans it up.
   assert.doesNotMatch(readFileSync(action, "utf8"), /prune/u);
 });

@@ -1,5 +1,6 @@
-// Deletes target/ when a different toolchain built it, and any build folder over
-// TARGET_MAX_GB. It measures the folders at most once a day.
+// Deletes target/ when a different toolchain built it, and each folder in target/
+// that is larger than TARGET_MAX_GB gigabytes. It measures the folders at most once a
+// day.
 
 import {
   existsSync,

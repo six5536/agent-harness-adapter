@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "AHA install result",
-  "description": "The outcome of install or status.",
+  "description": "The outcome of install, uninstall, or status.",
   "type": "object",
   "properties": {
     "scope": {
@@ -9,25 +9,25 @@
       "$ref": "#/$defs/Scope"
     },
     "root": {
-      "description": "The root directory the paths are relative to.",
+      "description": "The root directory, to which the paths are relative.",
       "type": "string"
     },
     "harnesses": {
-      "description": "One entry per harness named, in the tool's order.",
+      "description": "One entry for each harness named, in the tool's order.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/HarnessResult"
       }
     },
     "warnings": {
-      "description": "Content an agent may load twice, and hooks that do not run.",
+      "description": "Warnings for the user, such as about content that an agent might\nload twice, or about hooks that don't run.",
       "type": "array",
       "items": {
         "type": "string"
       }
     },
     "missing": {
-      "description": "The SOURCES that do not exist (KIT-17_AC-8). Left out of the JSON\nwhen empty.",
+      "description": "The sources that don't exist. The JSON leaves it out when it is empty.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/MissingSource"
@@ -50,19 +50,19 @@
           "const": "project"
         },
         {
-          "description": "The user: files under the home directory, in each harness's own\nconfiguration directory.",
+          "description": "The user: files under the home directory, in each harness's\nconfiguration directory.",
           "type": "string",
           "const": "user"
         },
         {
-          "description": "The project's local, git-ignored files (e.g.\n`.claude/settings.local.json`), under the project root.",
+          "description": "The project's local files that git ignores, such as\n`.claude/settings.local.json`, under the project's root.",
           "type": "string",
           "const": "local"
         }
       ]
     },
     "HarnessResult": {
-      "description": "One harness's part of the outcome.",
+      "description": "The outcome for one harness.",
       "type": "object",
       "properties": {
         "harness": {
@@ -70,14 +70,14 @@
           "type": "string"
         },
         "parts": {
-          "description": "One entry per part, in profile order.",
+          "description": "One entry for each part, in the order of the profile.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/PartResult"
           }
         },
         "unsupported": {
-          "description": "The integration's items the harness does not take at the scope.",
+          "description": "The integration's items that the harness doesn't support at the\nscope.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Item"
@@ -85,6 +85,13 @@
         },
         "notes": {
           "description": "What the user still has to do.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pending": {
+          "description": "The companion files that an install would still create, such as\nClaude Code's `CLAUDE.md` that imports `AGENTS.md`. The harnesses are\nin sync only when no harness has any.",
           "type": "array",
           "items": {
             "type": "string"
@@ -111,19 +118,19 @@
           "$ref": "#/$defs/State"
         },
         "action": {
-          "description": "What `install` did; `None` when the part was left as found, and\nalways for `status`. Left out of the JSON when `None`.",
+          "description": "What `install` or `uninstall` did, or `None` when the part was left\nas found, and always for `status`. The JSON leaves it out when it is\n`None`.",
           "$ref": "#/$defs/Action"
         },
         "path": {
-          "description": "The part's path relative to the root, `/`-separated; an external\npart's location; a shared part's covering location.",
+          "description": "The part's path, relative to the root and `/`-separated, the location\nof an external part, or the location that covers a shared part.",
           "type": "string"
         },
         "by": {
-          "description": "The harness that writes a shared part, or (uninstall, `kept`) the\nharnesses that still use it. Left out of the JSON when `None`.",
+          "description": "The harness that writes a shared part, or, for a part that uninstall\nkept, the harnesses that still use it. The JSON leaves it out when it\nis `None`.",
           "type": "string"
         },
         "in_place": {
-          "description": "A shared part IN PLACE: its harness loads the item's SOURCE, `path`,\nwhere it is (KIT-19_AC-8). Left out of the JSON when false.",
+          "description": "Whether the shared part is in place: its harness loads the item's\nsource, `path`, where it is. The JSON leaves it out when it is false.",
           "type": "boolean"
         }
       },
@@ -142,12 +149,12 @@
           "const": "skipped"
         },
         {
-          "description": "Another harness's part puts the same content in a location this\nharness loads; nothing is written for it.",
+          "description": "Another harness's part puts the same content in a location that this\nharness loads, or the part is in place, shared by the item's source.\nNothing is written for it.",
           "type": "string",
           "const": "shared"
         },
         {
-          "description": "The file, the block or the entries are not there.",
+          "description": "The file, the block, or the entries aren't there.",
           "type": "string",
           "const": "absent"
         },
@@ -157,19 +164,19 @@
           "const": "current"
         },
         {
-          "description": "Differs from the tool's content and is what the record holds: the\ntool wrote it and has changed since.",
+          "description": "Differs from the tool's content and matches the recorded value: the\ntool wrote the content, and the tool's content has changed since.",
           "type": "string",
           "const": "stale"
         },
         {
-          "description": "Differs from both, or present with no record that can vouch for it.",
+          "description": "Differs from both, or is present without a recorded value that can\nvouch for it.",
           "type": "string",
           "const": "edited"
         }
       ]
     },
     "Action": {
-      "description": "What install did to a part.",
+      "description": "What install or uninstall did to a part.",
       "oneOf": [
         {
           "description": "Written where nothing was.",
@@ -187,7 +194,7 @@
           "const": "updated"
         },
         {
-          "description": "Taken out by uninstall.",
+          "description": "Removed by uninstall.",
           "type": "string",
           "const": "removed"
         },
@@ -199,7 +206,7 @@
       ]
     },
     "Item": {
-      "description": "One kind of thing in an integration. An item becomes at most one part\nper harness, named by the item's name (e.g. `hooks`).",
+      "description": "One kind of content in an integration. Each harness renders an item as\none part at most, whose name is the item's name, such as `hooks`.",
       "oneOf": [
         {
           "description": "The instructions block.",
@@ -222,7 +229,7 @@
           "const": "mcp"
         },
         {
-          "description": "Allowed commands.",
+          "description": "Allowed commands and MCP tools.",
           "type": "string",
           "const": "permissions"
         },
@@ -239,7 +246,7 @@
       ]
     },
     "MissingSource": {
-      "description": "A SOURCE that does not exist: its item gets nothing.",
+      "description": "A source that doesn't exist, so that its item gets nothing.",
       "type": "object",
       "properties": {
         "item": {
@@ -247,7 +254,7 @@
           "$ref": "#/$defs/Item"
         },
         "path": {
-          "description": "Its path, relative to the root when under it.",
+          "description": "The source's path, relative to the root when the source is under it.",
           "type": "string"
         }
       },

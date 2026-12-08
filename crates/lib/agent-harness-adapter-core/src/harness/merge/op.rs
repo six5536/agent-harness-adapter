@@ -1,10 +1,11 @@
-//! The merge operations: which entries of a settings file the tool owns.
+//! The merge operations, which state the entries of a harness's
+//! configuration file that the tool owns.
 
 use serde_json::Value;
 
-/// Entries the tool owns in a JSON or TOML file, built by
+/// Entries owned by the tool in a JSON or TOML file, built by
 /// [`MergeOp::array_entry`], [`MergeOp::object_member`],
-/// [`MergeOp::owned_entries`] or [`MergeOp::group_entries`].
+/// [`MergeOp::owned_entries`], or [`MergeOp::group_entries`].
 // sokf-implements: KIT-2_AC-3
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeOp(pub(crate) Op);
@@ -41,12 +42,12 @@ pub(crate) enum Op {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum EntryMatch {
-    /// The field starts with the text, e.g. `mytool hook `.
+    /// The field starts with the text, such as `mytool hook `.
     Prefix(String),
-    /// The field contains the text, e.g. ` hook `, for a tool whose program
-    /// users may rename or call by path.
+    /// The field contains the text, such as ` hook `, for a tool whose
+    /// program users might rename or call by its path.
     Contains(String),
-    /// Any of these matches.
+    /// At least one of the matches in the list matches.
     Any(Vec<EntryMatch>),
 }
 // sokf:end entry-match
@@ -61,8 +62,8 @@ impl EntryMatch {
         }
     }
 
-    /// One match for all of `matches`: the match itself when there is one,
-    /// else [`EntryMatch::Any`] of the distinct ones.
+    /// One match for all of `matches`: the match itself when `matches` has
+    /// one distinct match, else [`EntryMatch::Any`] of the distinct matches.
     pub fn any_of<I: IntoIterator<Item = EntryMatch>>(matches: I) -> Self {
         let mut all: Vec<EntryMatch> = Vec::new();
         for m in matches {
@@ -83,8 +84,9 @@ fn segments<P: IntoIterator<Item = S>, S: Into<String>>(path: P) -> Vec<String> 
 }
 
 impl MergeOp {
-    /// `value` is present once in the array at `path` (keys from the
-    /// top-level object, e.g. `["permissions", "allow"]`). Found by
+    /// An op that adds `value` to the array at `path`, unless the array
+    /// already contains it. `path` is a list of keys from the top-level
+    /// object, such as `["permissions", "allow"]`. The op finds the entry by
     /// equality.
     pub fn array_entry<P: IntoIterator<Item = S>, S: Into<String>>(
         path: P,
@@ -96,9 +98,10 @@ impl MergeOp {
         })
     }
 
-    /// The member `key` of the object (a TOML table) at `path` (empty for the
-    /// top level) is `value`, e.g. `tool` under `["mcpServers"]`. Found by
-    /// its key. The only operation a TOML file takes.
+    /// An op that sets the member `key` of the object, or TOML table, at
+    /// `path` to `value`, such as `tool` under `["mcpServers"]`. `path` is
+    /// empty for the top level. The op finds the member by its key. It's the
+    /// only operation that a TOML file takes.
     pub fn object_member<P: IntoIterator<Item = S>, S: Into<String>>(
         path: P,
         key: impl Into<String>,
@@ -111,10 +114,11 @@ impl MergeOp {
         })
     }
 
-    /// The tool's entries of the array at `path`: the objects whose member
-    /// `field` is a string `owned` matches. They become `entries` (an array
-    /// of objects), in place of the tool's first entry, else appended; the
-    /// user's entries stay.
+    /// An op for the tool's entries of the array at `path`: the objects whose
+    /// member `field` is a string that `owned` matches. The op removes the
+    /// tool's entries, and puts `entries`, an array of objects, where the
+    /// tool's first entry was, or else at the end of the array. The user's
+    /// entries stay.
     pub fn owned_entries<P: IntoIterator<Item = S>, S: Into<String>>(
         path: P,
         field: impl Into<String>,
@@ -129,15 +133,17 @@ impl MergeOp {
         })
     }
 
-    /// The tool's entries in the groups of the array at `path`. Each group is
-    /// an object holding its entries as an array under `entries`, beside
-    /// other keys (e.g. a `matcher`); an entry is the tool's when its member
-    /// `field` is a string `owned` matches. The tool owns those entries, not
-    /// the groups: each of `groups` (objects with the tool's entries under
-    /// `entries`) takes the place of the tool's entries in the first group
-    /// with the same other keys that held one, else is appended. The user's
-    /// entries and keys stay; a group that held only the tool's entries and
-    /// is left empty goes.
+    /// An op for the tool's entries in the groups of the array at `path`.
+    /// Each group is an object with its entries as an array under the key
+    /// `entries`, and other keys, such as a `matcher`. An entry is the tool's
+    /// when its member `field` is a string that `owned` matches. The tool
+    /// owns those entries, not the groups. Each of `groups` is an object with
+    /// the tool's entries under `entries`. The op removes the tool's entries,
+    /// and then puts the entries of each of `groups` where the tool's first
+    /// entry was in the first group that had one and has the same other
+    /// keys. A group of `groups` with no such match goes at the end of the
+    /// array. The user's entries and keys stay, and a group that had only the
+    /// tool's entries and is left empty goes.
     pub fn group_entries<P: IntoIterator<Item = S>, S: Into<String>>(
         path: P,
         entries: impl Into<String>,
@@ -154,8 +160,8 @@ impl MergeOp {
         })
     }
 
-    /// The value the operation writes: the member, the entry, or the array
-    /// of the tool's entries or groups.
+    /// The value written by the op: the member, the entry, or the array of
+    /// the tool's entries or groups.
     pub fn value(&self) -> &Value {
         match &self.0 {
             Op::ArrayEntry { value, .. } | Op::ObjectMember { value, .. } => value,
@@ -174,8 +180,8 @@ impl MergeOp {
         }
     }
 
-    /// Whether the op owns entries but has none to write: it only removes
-    /// the tool's old ones.
+    /// Whether the op is for owned entries but has none to write, so that it
+    /// only removes the tool's old entries.
     pub(crate) fn expects_nothing(&self) -> bool {
         match &self.0 {
             Op::OwnedEntries { entries: v, .. } | Op::GroupEntries { groups: v, .. } => {

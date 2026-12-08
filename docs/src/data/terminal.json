@@ -14,7 +14,7 @@
         },
         {
           "kind": "out",
-          "text": "Claude Code's setup to move into the standard places:"
+          "text": "Claude Code's setup to move into the standard sources:"
         },
         {
           "kind": "out",
@@ -34,7 +34,7 @@
         },
         {
           "kind": "out",
-          "text": "  not migrated: .mcp.json (already a standard place)"
+          "text": "  not migrated: .mcp.json (already a standard source)"
         },
         {
           "kind": "out",

@@ -1,5 +1,6 @@
-//! Apply a plan: the external parts, then the part files (writes, then
-//! deletions and the directories they leave empty), then the record.
+//! The writing of a plan: the external parts, then the parts' files (the
+//! writes, then the deletions and the directories that they leave empty),
+//! then the record.
 
 use std::{
     fs,
@@ -14,19 +15,19 @@ use crate::{Error, Result, fs::write_atomic, harness::ExternalPart};
 /// write.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Plan {
-    /// Each file's full new text, in profile order.
+    /// Each file's full new text, in the order of the profile.
     pub(crate) files: Vec<(PathBuf, String)>,
     /// The files to delete.
     pub(crate) deletes: Vec<PathBuf>,
-    /// After the deletions, remove each directory they left empty, up to
-    /// (not including) this root.
+    /// The directory up to which, after the deletions, each directory that
+    /// they left empty is removed. This directory itself stays.
     pub(crate) prune_root: Option<PathBuf>,
-    /// The external parts to write, in profile order.
+    /// The external parts to write, in the order of the profile.
     pub(crate) externals: Vec<Arc<dyn ExternalPart>>,
-    /// The external parts to remove, in profile order.
+    /// The external parts to remove, in the order of the profile.
     pub(crate) removals: Vec<Arc<dyn ExternalPart>>,
-    /// The record file and its new text (`None`: delete it), when it
-    /// changes.
+    /// The record file and its new text, or `None` to delete the file, when
+    /// the record changes.
     pub(crate) record: Option<(PathBuf, Option<String>)>,
 }
 // sokf:end plan
@@ -48,7 +49,7 @@ impl Plan {
             .map(|(_, t)| Some(t.as_str()))
     }
 
-    /// Plan a write, replacing an earlier plan for the same path.
+    /// Plans a write, which replaces an earlier plan for the same path.
     pub(crate) fn set(&mut self, path: PathBuf, text: String) {
         self.deletes.retain(|p| *p != path);
         match self.files.iter_mut().find(|(p, _)| *p == path) {
@@ -57,7 +58,7 @@ impl Plan {
         }
     }
 
-    /// Plan a deletion, replacing an earlier plan for the same path.
+    /// Plans a deletion, which replaces an earlier plan for the same path.
     pub(crate) fn delete(&mut self, path: PathBuf) {
         self.files.retain(|(p, _)| *p != path);
         if !self.deletes.contains(&path) {
@@ -66,7 +67,8 @@ impl Plan {
     }
 }
 
-/// Write `text` to `path` unless it is already there ([`write_atomic`]).
+/// Writes `text` to `path` with [`write_atomic`], unless the file already
+/// contains exactly `text`.
 // sokf-implements: KIT-7_AC-1
 pub(crate) fn write_if_changed(path: &Path, text: &str) -> Result<()> {
     if fs::read_to_string(path).ok().as_deref() == Some(text) {
@@ -75,10 +77,11 @@ pub(crate) fn write_if_changed(path: &Path, text: &str) -> Result<()> {
     write_atomic(path, text)
 }
 
-/// Write the plan: the external parts first (they run other programs, the
-/// likeliest to fail, so a failure leaves every file as found), then the
-/// files in order, then the record. A file whose text is already on disk is
-/// left untouched.
+/// Writes the plan: first the external parts, then the files in order, then
+/// the record. The external parts come first because they run other
+/// programs, which are the likeliest to fail, so that a failure leaves
+/// every file as found. A file that already contains its text stays as it
+/// is.
 // sokf-implements: KIT-6_AC-2
 // sokf-implements: KIT-22_AC-8
 pub(crate) fn apply_plan(plan: &Plan) -> Result<()> {
@@ -112,7 +115,7 @@ pub(crate) fn apply_plan(plan: &Plan) -> Result<()> {
     Ok(())
 }
 
-/// Delete `path`; one already gone is fine.
+/// Deletes the file at `path`, and succeeds when the file is already gone.
 fn delete(path: &Path) -> Result<()> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
@@ -121,8 +124,8 @@ fn delete(path: &Path) -> Result<()> {
     }
 }
 
-/// Remove each directory above `path` that is empty, stopping at the first
-/// that is not, or at `root`.
+/// Removes each empty directory above `path`, and stops at the first
+/// directory that isn't empty, or at `root`.
 // sokf-implements: KIT-22_AC-1
 fn prune(root: &Path, path: &Path) {
     let mut dir = path.parent();
@@ -213,7 +216,7 @@ mod tests {
                 .unwrap(),
             before
         );
-        // A parent that is a file cannot be created.
+        // A parent directory can't be created where a file is.
         let e = write_if_changed(&dir.join(".tool/harness.toml/x"), "x").unwrap_err();
         assert!(matches!(e, Error::Io { .. }), "{e}");
         fs::remove_dir_all(&dir).unwrap();

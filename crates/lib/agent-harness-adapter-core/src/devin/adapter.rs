@@ -1,12 +1,13 @@
-//! Devin CLI and Devin Local (Devin Desktop runs the same agent).
+//! The adapter for Devin CLI and Devin Local. Devin Desktop runs the same
+//! agent.
 //!
-//! Follows <https://docs.devin.ai/cli/extensibility/hooks/overview>,
+//! The adapter follows <https://docs.devin.ai/cli/extensibility/hooks/overview>,
 //! <https://docs.devin.ai/cli/extensibility/hooks/lifecycle-hooks>,
 //! <https://docs.devin.ai/cli/extensibility/rules>,
 //! <https://docs.devin.ai/cli/extensibility/skills/overview>,
 //! <https://docs.devin.ai/cli/extensibility/mcp/configuration>,
 //! <https://docs.devin.ai/cli/reference/permissions>,
-//! <https://docs.devin.ai/cli/reference/configuration/read-config-from> and
+//! <https://docs.devin.ai/cli/reference/configuration/read-config-from>, and
 //! <https://docs.devin.ai/cli/subagents>, for Devin CLI 3000.11.3 (checked
 //! 2026-10-07).
 
@@ -29,8 +30,8 @@ pub struct Devin;
 
 const ID: &str = "devin";
 
-/// Devin's name for `event`: Claude Code's names; it has no event before
-/// compaction.
+/// Devin's name for `event`, which is Claude Code's name for it, or `None`
+/// for the pre compact event, because Devin has no event before compaction.
 // sokf-implements: HAR-11_AC-3
 fn event_name(event: Event) -> Option<&'static str> {
     Some(match event {
@@ -40,11 +41,15 @@ fn event_name(event: Event) -> Option<&'static str> {
         Event::PreTool => "PreToolUse",
         Event::PostTool => "PostToolUse",
         Event::Stop => "Stop",
-        Event::PreCompact => return None,
+        // Devin has no event before compaction, and its forms of a sub-agent's
+        // start and stop are unchecked, so the library leaves them out.
+        Event::PreCompact | Event::SubagentStart | Event::SubagentStop => return None,
     })
 }
 
-/// Matchers are unanchored regular expressions on the tool's name.
+/// Devin's matcher for a tool kind, or `None` for a kind with no matcher.
+/// Devin matches a regular expression anywhere in the tool's name, so each
+/// matcher is anchored.
 fn matcher(kind: ToolKind) -> Option<&'static str> {
     Some(match kind {
         ToolKind::Shell => "^exec$",
@@ -65,8 +70,9 @@ fn tool_kind(name: &str) -> ToolKind {
     }
 }
 
-/// The project's hooks file is the hooks object itself; the user's are
-/// under `hooks` of the user's config.
+/// The layouts of Devin's group hooks. The project's `.devin/hooks.v1.json`
+/// has the events at its top, and the user's configuration file has them
+/// under `hooks`.
 const PROJECT_HOOKS: GroupHooks = GroupHooks {
     path: |e| vec![e.into()],
     event: event_name,
@@ -97,12 +103,13 @@ fn location(item: Item, cx: &Context) -> Option<&'static str> {
         Item::Permissions => ".devin/config.json",
         Item::Agents if user => ".config/devin/agents",
         Item::Agents => ".devin/agents",
-        // Slash commands are skills in Devin.
+        // No commands, because Devin's slash commands are skills.
         Item::Commands => return None,
     })
 }
 
-/// Claude Code's name for one of its tools (HAR-15_AC-2).
+/// Claude Code's name for a Devin tool (`HAR-15_AC-2`), or `None` for a tool
+/// with no Claude Code name.
 // sokf-implements: HAR-15_AC-2
 fn claude_name(name: &str) -> Option<&'static str> {
     match name {
@@ -122,7 +129,8 @@ impl Harness for Devin {
         ID
     }
 
-    /// Every event but one: no event before compaction.
+    /// Every event except the pre compact event, because Devin has no event
+    /// before compaction.
     // sokf-implements: HAR-11_AC-3
     fn hook_events(&self) -> &[Event] {
         &[
@@ -201,9 +209,10 @@ impl Harness for Devin {
         Ok(out)
     }
 
-    // Devin also reads Claude Code's files (`read_config_from.claude`, on
-    // unless turned off): CLAUDE.md, its skills, `.mcp.json`, its agents,
-    // and the hooks in its settings.
+    // Unless the setting `read_config_from.claude` is turned off, Devin
+    // also reads Claude Code's files: `CLAUDE.md`, Claude Code's skills,
+    // `.mcp.json`, Claude Code's agents, and the hooks in Claude Code's
+    // settings.
     fn reads(&self, item: Item, cx: &Context) -> Result<Reads> {
         let user = cx.scope == Scope::User;
         let own = Reads::always(location(item, cx));
@@ -232,7 +241,8 @@ impl Harness for Devin {
     // sokf-implements: HAR-11_AC-4
     fn parse_hook(&self, event: Event, text: &str) -> serde_json::Result<HookInput> {
         let mut input = protocol::parse(ID, event, text, tool_kind, "last_assistant_message")?;
-        // Devin sends no working directory; it sets DEVIN_PROJECT_DIR.
+        // Devin sends no working directory, but it sets the environment
+        // variable `DEVIN_PROJECT_DIR`.
         if input.cwd.is_none() {
             input.cwd = std::env::var("DEVIN_PROJECT_DIR").ok();
         }

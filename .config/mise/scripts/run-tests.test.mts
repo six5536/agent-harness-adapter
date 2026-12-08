@@ -1,4 +1,4 @@
-// Tests the choice of run-tests.mts: which tasks a tier runs, under which limit, and
+// Tests what run-tests.mts chooses: which tasks a tier runs, under which limit, and
 // when the CI tier and the local tier are skipped.
 
 import assert from "node:assert/strict";
@@ -9,11 +9,11 @@ import { join } from "node:path";
 import process from "node:process";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { childEnv, tierRun } from "./run-tests.mts";
+import { childEnv, inCoverage, parseOptions, reportTask, tierRun, tiersOf } from "./run-tests.mts";
 
 const script = fileURLToPath(new URL("run-tests.mts", import.meta.url));
-// An empty folder as the PATH and as the working directory, so that a run that reaches
-// mise fails to start it, as an empty PATH would search the working directory.
+// An empty folder as the PATH and as the working directory, so that a run can't start
+// mise. An empty PATH would make the search use the working directory instead.
 const empty = mkdtempSync(join(tmpdir(), "run-tests-"));
 after(() => {
   rmSync(empty, { recursive: true, force: true });
@@ -42,6 +42,58 @@ test("the fast tier runs the fast members under their limit", () => {
   assert.deepEqual(tierRun("fast", {}), {
     task: "test:fast:*",
     limit: { variable: "TEST_FAST_TOTAL_SECONDS", seconds: 15 },
+  });
+});
+
+test("the option --coverage stands before or after the tier, and one tier at most is given", () => {
+  assert.deepEqual(parseOptions([]), { tier: undefined, coverage: false });
+  assert.deepEqual(parseOptions(["long"]), { tier: "long", coverage: false });
+  assert.deepEqual(parseOptions(["long", "--coverage"]), { tier: "long", coverage: true });
+  assert.deepEqual(parseOptions(["--coverage", "platform"]), { tier: "platform", coverage: true });
+  assert.deepEqual(parseOptions(["--coverage"]), { tier: undefined, coverage: true });
+  assert.throws(() => parseOptions(["fast", "long"]), /one tier at most, not fast and long/u);
+});
+
+test("the doc tier runs its members without a limit of time", () => {
+  assert.deepEqual(tierRun("doc", {}), { task: "test:doc:*" });
+  assert.deepEqual(tierRun("doc", { CI: "true" }), { task: "test:doc:*" });
+});
+
+test("platform runs the fast, the long, the doc, the CI, and the local tiers in that order, and any other tier itself", () => {
+  assert.deepEqual(tiersOf("platform"), ["fast", "long", "doc", "ci", "local"]);
+  assert.deepEqual(tiersOf("long"), ["long"]);
+  assert.deepEqual(tiersOf(), [undefined]);
+});
+
+test("a run with coverage reports through the tasks coverage:report:<name>", () => {
+  assert.equal(reportTask, "coverage:report:*");
+});
+
+test("a run with coverage runs the fast and the long tiers without their limits", () => {
+  const env = { TEST_COVERAGE: "start" };
+  assert.deepEqual(tierRun("fast", env), { task: "test:fast:*" });
+  assert.deepEqual(tierRun("long", env), { task: "test:long:*" });
+  assert.equal(inCoverage(env), true);
+  for (const unset of [{}, { TEST_COVERAGE: "" }]) {
+    assert.equal(inCoverage(unset), false);
+    assert.deepEqual(tierRun("fast", unset), {
+      task: "test:fast:*",
+      limit: { variable: "TEST_FAST_TOTAL_SECONDS", seconds: 15 },
+    });
+  }
+});
+
+test("a run with coverage still refuses a limit that isn't a number of seconds", () => {
+  assert.throws(
+    () => tierRun("long", { TEST_COVERAGE: "continue", TEST_LONG_TOTAL_SECONDS: "soon" }),
+    /TEST_LONG_TOTAL_SECONDS must be a number of seconds/u,
+  );
+});
+
+test("a run with coverage leaves the local tier under its limit", () => {
+  assert.deepEqual(tierRun("local", { TEST_COVERAGE: "continue" }), {
+    task: "test:local:*",
+    limit: { variable: "TEST_LOCAL_TOTAL_SECONDS", seconds: 60 },
   });
 });
 
@@ -169,9 +221,12 @@ test("the script stops at a bad limit with a message that names the variable", (
 test("the script stops at an unknown tier with the code of a usage error", () => {
   const result = runScript("smoke", {});
   assert.equal(result.status, 2);
-  assert.match(result.stderr, /the tier must be fast, long, ci, or local, not smoke/u);
+  assert.match(
+    result.stderr,
+    /the tier must be fast, long, doc, ci, local, or platform, not smoke/u,
+  );
 });
 
 test("an unknown tier is an error", () => {
-  assert.throws(() => tierRun("smoke", {}), /fast, long, ci, or local, not smoke/u);
+  assert.throws(() => tierRun("smoke", {}), /fast, long, doc, ci, local, or platform, not smoke/u);
 });

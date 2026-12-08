@@ -1,11 +1,12 @@
-//! GitHub Copilot: the Copilot CLI, the VS Code agent and the cloud agent.
+//! The adapter for GitHub Copilot: the Copilot CLI, the VS Code agent, and
+//! the cloud agent.
 //!
-//! Follows <https://docs.github.com/en/copilot/reference/hooks-configuration>,
+//! The adapter follows <https://docs.github.com/en/copilot/reference/hooks-configuration>,
 //! <https://docs.github.com/copilot/customizing-copilot/adding-custom-instructions-for-github-copilot>,
 //! <https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference>,
 //! <https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers>,
 //! <https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-skills>,
-//! <https://code.visualstudio.com/docs/copilot/customization/hooks> and
+//! <https://code.visualstudio.com/docs/copilot/customization/hooks>, and
 //! <https://code.visualstudio.com/docs/copilot/customization/mcp-servers>
 //! (checked 2026-10-06).
 
@@ -29,8 +30,8 @@ const LOCAL: &str = ".github/copilot/settings.local.json";
 
 /// Copilot's name for `event`.
 // sokf-implements: HAR-5_AC-3
-fn event_name(event: Event) -> &'static str {
-    match event {
+fn event_name(event: Event) -> Option<&'static str> {
+    Some(match event {
         Event::SessionStart => "sessionStart",
         Event::SessionEnd => "sessionEnd",
         Event::PromptSubmit => "userPromptSubmitted",
@@ -38,10 +39,15 @@ fn event_name(event: Event) -> &'static str {
         Event::PostTool => "postToolUse",
         Event::Stop => "agentStop",
         Event::PreCompact => "preCompact",
-    }
+        // Copilot's forms of a sub-agent's start and stop are unchecked, so
+        // the library leaves them out.
+        Event::SubagentStart | Event::SubagentStop => return None,
+    })
 }
 
-/// Copilot's tool names are partly confirmed.
+/// The kind of a Copilot tool. Only some of Copilot's tool names are
+/// confirmed, so a name not listed here gets the kind of the Claude Code tool
+/// of that name.
 fn tool_kind(name: &str) -> ToolKind {
     match name {
         "bash" | "powershell" | "shell" => ToolKind::Shell,
@@ -52,7 +58,8 @@ fn tool_kind(name: &str) -> ToolKind {
     }
 }
 
-/// One hook entry: the command for bash and PowerShell.
+/// One hook entry, which gives the hook's command for both bash and
+/// PowerShell, and its timeout if it has one.
 fn entry(h: &Hook) -> Value {
     let command = h.command(ID);
     let mut e = json!({ "type": "command", "bash": command, "powershell": command });
@@ -62,11 +69,15 @@ fn entry(h: &Hook) -> Value {
     e
 }
 
-/// The tool's own hook file, `{"version": 1, "hooks": {<event>: [...]}}`,
-/// events with hooks only, pretty-printed.
+/// The text of the tool's hook file,
+/// `{"version": 1, "hooks": {<event>: [...]}}`, with only the events that
+/// have hooks, pretty-printed with an indent of two spaces.
 fn hook_file(integration: &Integration) -> String {
     let mut events = Map::new();
     for event in Event::ALL {
+        let Some(name) = event_name(event) else {
+            continue;
+        };
         let hooks: Vec<Value> = integration
             .hooks()
             .iter()
@@ -74,7 +85,7 @@ fn hook_file(integration: &Integration) -> String {
             .map(entry)
             .collect();
         if !hooks.is_empty() {
-            events.insert(event_name(event).to_string(), Value::Array(hooks));
+            events.insert(name.to_string(), Value::Array(hooks));
         }
     }
     let doc = json!({ "version": 1, "hooks": events });
@@ -87,14 +98,15 @@ fn hook_file(integration: &Integration) -> String {
     text
 }
 
-/// The local settings' hook ops: per event, the tool's entries.
+/// The merge ops of the hooks in the local settings: for each event, one op
+/// with the tool's entries.
 fn local_hook_ops(integration: &Integration) -> Result<Vec<MergeOp>> {
     let hooks: Vec<&Hook> = integration.hooks().iter().collect();
     let owned = parts::owner(integration, &hooks)?;
     Ok(Event::ALL
         .into_iter()
-        .map(|event| {
-            let name = event_name(event);
+        .filter_map(|event| Some((event, event_name(event)?)))
+        .map(|(event, name)| {
             let entries = hooks
                 .iter()
                 .filter(|h| h.event() == event)
@@ -118,13 +130,15 @@ fn location(item: Item, cx: &Context) -> Option<&'static str> {
         (Item::Mcp, _) => ".mcp.json",
         (Item::Agents, Scope::User) => ".copilot/agents",
         (Item::Agents, _) => ".github/agents",
-        // No file holds allowed commands; slash commands are prompt files,
-        // deprecated.
+        // No allowed commands, because no Copilot file contains them. No
+        // commands, because Copilot's slash commands are prompt files, which
+        // are deprecated.
         _ => return None,
     })
 }
 
-/// Claude Code's name for one of its tools (HAR-15_AC-2).
+/// Claude Code's name for a Copilot tool (`HAR-15_AC-2`), or `None` for a
+/// tool with no Claude Code name.
 // sokf-implements: HAR-15_AC-2
 fn claude_name(name: &str) -> Option<&'static str> {
     match name {
@@ -218,8 +232,8 @@ impl Harness for Copilot {
 
     // sokf-implements: HAR-5_AC-4
     fn parse_hook(&self, event: Event, text: &str) -> serde_json::Result<HookInput> {
-        // VS Code sends Claude-style fields; the CLI and the cloud agent
-        // camelCase ones.
+        // VS Code sends the fields with Claude Code's names. The CLI and the
+        // cloud agent send fields in camelCase.
         let mut input = protocol::parse(ID, event, text, tool_kind, "last_assistant_message")?;
         let raw = input.raw.clone();
         let text = |k: &str| protocol::text(&raw, k);
@@ -262,7 +276,8 @@ impl Harness for Copilot {
             (Answer::Continue { reason }, Event::Stop) => {
                 Output::json(json!({ "decision": "block", "reason": reason }))
             }
-            // Denying a prompt and adding context: not confirmed.
+            // Copilot's answers that deny a prompt or add context aren't
+            // confirmed.
             _ => return Err(protocol::unsupported(ID, event, answer)),
         })
     }

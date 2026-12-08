@@ -1,4 +1,4 @@
-// Tests how cache-s3.mts reads its settings and the project's list, names its keys, and
+// Tests how cache-s3.mts reads its settings and the project's list, builds its keys, and
 // restores and saves the caches, with a double of the commands that it runs.
 
 import assert from "node:assert/strict";
@@ -212,8 +212,8 @@ test("a hit extracts its archive, and a miss is saved after the task", async () 
     .filter((call) => call.command === "aws" && call.args[1] === "head-object")
     .map((call) => `s3://ci-cache/${call.args[5] ?? ""}`);
   assert.equal(downloads.length, 2);
-  // The ETag that the save compares comes from before the download, so that an archive that
-  // another job uploads meanwhile is never taken for the one that the job restored.
+  // The ETag compared by the save comes from before the download, so that an archive
+  // uploaded by another job meanwhile is never mistaken for the one that the job restored.
   const order = run.calls.map((call) => call.args[1]);
   assert.ok(order.indexOf("head-object") < order.indexOf("cp"), order.join(" "));
   assert.match(
@@ -247,7 +247,7 @@ test("a hit extracts its archive, and a miss is saved after the task", async () 
     [
       // The save looks for another job's archive before it archives and before it uploads.
       ["aws", "s3api", "head-object", "--bucket", "ci-cache"],
-      // ~/.cargo/git doesn't exist, so the archive holds only the registry.
+      // ~/.cargo/git doesn't exist, so the archive contains only the registry.
       ["/usr/bin/tar", "-cf", "-", "-C", run.dirs.home, ".cargo/registry"],
       ["zstd", "-T0", "-3", "-q", "-f", "-o", join(archives, "cargo.tar.zst")],
       ["aws", "s3api", "head-object", "--bucket", "ci-cache"],
@@ -261,7 +261,8 @@ test("a cache whose paths are as the restore left them isn't saved, and one that
   const tools = join(run.dirs.home, ".tools");
   mkdirSync(join(tools, "mise/installs/node/26.13.1"), { recursive: true });
   writeFileSync(join(tools, "a.txt"), "a\n");
-  // The double extracts nothing, so the tools as they are stand for what the archive held.
+  // The double extracts nothing, so the tools as they are represent what the archive
+  // contained.
   await restore("", run.context);
   run.calls.length = 0;
   await save(run.context);
@@ -316,7 +317,7 @@ test("cargo's record of its uses of the downloads counts for no change, and goes
 });
 
 test("a job restores the one archive of a cache whatever it holds", async () => {
-  // The store holds the archive of the tools under its one key, whatever the mise files say.
+  // The store has the archive of the tools under its one key, whatever the mise files contain.
   const run = scratch(store((key) => key.endsWith("/tools/v3/current.tar.zst")));
   writeFileSync(join(run.dirs.workspace, "mise.toml"), '[tools]\nnode = "26.13.1"\n');
   await restore("", run.context);
@@ -419,7 +420,7 @@ test("an archive that can't be extracted leaves none of its paths, so that the j
       ? { status: 2, stderr: "corrupt" }
       : store(() => true)(call),
   );
-  // What the extraction left before it failed.
+  // The files left by the extraction before it failed.
   mkdirSync(join(run.dirs.home, ".tools/mise/installs/python"), { recursive: true });
   await restore("", run.context);
   assert.equal(existsSync(join(run.dirs.home, ".tools")), false);
@@ -584,7 +585,7 @@ test("on a platform that no run has shown exact, the save saves no archive, and 
 });
 
 test("a restore takes no archive of an earlier format", async () => {
-  // The store holds only archives of earlier formats, as v1 and v2 wrote them.
+  // The store has only archives of earlier formats, as v1 and v2 wrote them.
   const run = scratch(store((key) => !key.includes("/v3/")));
   await restore("", run.context);
   const downloads = run.calls
@@ -669,8 +670,8 @@ test("a failure of tar or of zstd saves nothing, and names each program that fai
 
 const hasZstd = spawnSync("zstd", ["--version"]).status === 0;
 
-// The file of a folder that stands for a key of the store, with a name that every
-// platform takes: Windows reads a colon, as in `s3:`, as the start of a stream of the file.
+// The file in a folder that represents a key of the store, with a name that every platform
+// accepts. Windows reads a colon, as in `s3:`, as the start of a stream of the file.
 function stored(bucket: string, key: string): string {
   return join(bucket, key.replaceAll(/[^A-Za-z0-9._-]/gu, "_"));
 }
@@ -685,7 +686,8 @@ test(
     run.context.pipe = runPipe;
     // tar and zstd come from the PATH.
     run.context.env = { ...process.env, ...run.context.env };
-    // The store's double copies the files of a folder, and the other commands run.
+    // The double of the store copies files to and from a folder, and the other commands run
+    // for real.
     run.context.run = (command, args, options) => {
       if (command !== "aws") {
         return runCommand(command, args, options);
@@ -722,8 +724,8 @@ test(
       run.lines.join("\n"),
     );
     assert.deepEqual(snapshot(tools, run.context), before);
-    // A job that changes nothing after the restore saves nothing, nor one that writes a file
-    // again with the same bytes, as mise does with .mise-installs.toml.
+    // A job that changes nothing after the restore saves nothing, and neither does a job that
+    // writes a file again with the same bytes, as mise does with .mise-installs.toml.
     writeFileSync(join(tools, "a.txt"), "a\n");
     const later = new Date(Date.now() + 5000);
     utimesSync(join(tools, "a.txt"), later, later);
@@ -748,7 +750,7 @@ test("an error of one cache's save leaves the others to save, and stops sccache"
   );
   await restore("", run.context);
   turnOnBuild("", run.context);
-  // The manifest of the tools can't be read, as a file that a job removes or locks.
+  // The manifest of the tools can't be read, like a file removed or locked by a job.
   const manifest = join(run.dirs.temp, "ci-cache-s3", "tools.manifest");
   rmSync(manifest);
   mkdirSync(manifest);

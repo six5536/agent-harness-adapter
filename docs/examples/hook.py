@@ -1,6 +1,8 @@
 # region: hook
-# mytool hook <harness> <event>: Claude Code's input in, its answer out,
-# translated for whichever agent ran the hook.
+# `mytool hook <harness> <event>`: `run_hook` translates the input of the
+# harness that ran the hook into Claude Code's input for `decide`, and
+# translates the answer of `decide`, in Claude Code's form, back into that
+# harness's form.
 import sys
 
 import agent_harness_adapter as aha

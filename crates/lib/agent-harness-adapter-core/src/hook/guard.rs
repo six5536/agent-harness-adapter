@@ -1,28 +1,30 @@
-//! The loop guard of a blocking hook: the plain hash of the last text the hook
-//! blocked on, one file per key (a repository, a session) in a directory the
-//! caller chooses. A hook that would block twice on the same text lets the
-//! agent stop instead.
+//! The loop guard of a blocking hook, which records the plain hash of the
+//! last text on which the hook blocked. The guard keeps one file for each
+//! key, such as a repository or a session, in a directory chosen by the
+//! caller. A hook that would block twice on the same text lets the agent
+//! stop instead.
 
 use std::{fs, path::PathBuf};
 
 use crate::{eol::normalise, harness};
 
-/// A loop guard whose files live in one directory.
+/// A loop guard that keeps its files in one directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LoopGuard {
     dir: PathBuf,
 }
 
 impl LoopGuard {
-    /// A guard keeping its files in `dir`, created on the first write with a
-    /// `.gitignore` of `*` so a directory inside a repository stays out of
-    /// it.
+    /// A guard that keeps its files in `dir`. A write creates `dir`, and a
+    /// `.gitignore` of `*` in it, when they're missing, so that git ignores
+    /// the directory when it is inside a repository.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         LoopGuard { dir: dir.into() }
     }
 
-    /// The guard file of `key`: the key itself when it is short and made of
-    /// `[A-Za-z0-9_-]`, else the hexadecimal digits of its plain hash.
+    /// The guard file of `key`, `<name>.hash`. The name is the key itself
+    /// when the key has 1 to 64 characters, all from `[A-Za-z0-9_-]`, else
+    /// the hexadecimal digits of the key's plain hash.
     fn path(&self, key: &str) -> PathBuf {
         let safe = !key.is_empty()
             && key.len() <= 64
@@ -37,14 +39,15 @@ impl LoopGuard {
         self.dir.join(format!("{name}.hash"))
     }
 
-    /// The hash last recorded for `key`; `None` when there is none.
+    /// The hash last recorded for `key`, or `None` when there is none.
     fn read(&self, key: &str) -> Option<String> {
         let text = fs::read_to_string(self.path(key)).ok()?;
         let text = text.trim().to_string();
         (!text.is_empty()).then_some(text)
     }
 
-    /// Record `hash` for `key`. Silent on failure: the guard is a cache.
+    /// Records `hash` for `key`, and fails silently, because the guard is a
+    /// cache.
     // sokf-implements: KIT-12_AC-2
     fn write(&self, key: &str, hash: &str) {
         if fs::create_dir_all(&self.dir).is_err() {
@@ -57,14 +60,14 @@ impl LoopGuard {
         let _ = fs::write(self.path(key), format!("{hash}\n"));
     }
 
-    /// Forget `key`, e.g. once the hook no longer blocks.
+    /// Forgets `key`, such as after the hook stops blocking.
     pub fn clear(&self, key: &str) {
         let _ = fs::remove_file(self.path(key));
     }
 
-    /// Whether the hook should block on `text` for `key`: `false` when it
-    /// blocked on the same text last time; otherwise `true`, and the plain
-    /// hash of the text with LF line endings is recorded.
+    /// Whether the hook should block on `text` for `key`: `false` when the
+    /// hook blocked on the same text the last time, else `true`, after the
+    /// guard records the plain hash of the text with LF line endings.
     // sokf-implements: KIT-12_AC-1
     pub fn should_block(&self, key: &str, text: &str) -> bool {
         let hash = harness::plain(normalise(text).as_bytes()).to_string();
@@ -96,12 +99,14 @@ mod tests {
             "*\n"
         );
         assert!(dir.join("cache/repo.hash").is_file());
-        // Keys are separate; an unsafe key is hashed into a file name.
+        // Each key has its own file, and an unsafe key's file is named by
+        // the key's hash.
         assert_eq!(guard.read("other"), None);
         guard.write("a/../b c", "ss1:bytes:02");
         assert_eq!(guard.read("a/../b c").as_deref(), Some("ss1:bytes:02"));
         assert!(!dir.join("b c.hash").exists());
-        // Its file is named by the 32 hexadecimal digits of its plain hash.
+        // The unsafe key's file is named by the 32 hexadecimal digits of the
+        // key's plain hash.
         let names: Vec<String> = fs::read_dir(dir.join("cache"))
             .unwrap()
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
@@ -147,7 +152,7 @@ mod tests {
         let guard = LoopGuard::new(dir.join("file"));
         guard.write("k", "h");
         assert_eq!(guard.read("k"), None);
-        // Never recorded, so it blocks every time.
+        // The guard records nothing, so it blocks every time.
         assert!(guard.should_block("k", "t"));
         assert!(guard.should_block("k", "t"));
         fs::remove_dir_all(&dir).unwrap();

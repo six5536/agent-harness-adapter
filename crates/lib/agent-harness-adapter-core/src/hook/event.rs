@@ -8,15 +8,16 @@ use serde_json::Value;
 use crate::Error;
 
 // sokf:begin event
-/// A hook event. Each harness installs it under its own name and leaves out
-/// the events it lacks.
+/// A hook event. Each harness installs a hook for the event under the
+/// harness's own name for it, and installs none for an event that the
+/// harness lacks.
 // sokf-implements: KIT-11_AC-1
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 #[non_exhaustive]
 pub enum Event {
-    /// A session starts (or resumes).
+    /// A session starts or resumes.
     SessionStart,
     /// A session ends.
     SessionEnd,
@@ -24,18 +25,22 @@ pub enum Event {
     PromptSubmit,
     /// Before a tool runs.
     PreTool,
-    /// After a tool ran.
+    /// After a tool has run.
     PostTool,
     /// The agent is about to stop.
     Stop,
     /// Before the context is compacted.
     PreCompact,
+    /// A sub-agent starts or resumes.
+    SubagentStart,
+    /// A sub-agent is about to stop.
+    SubagentStop,
 }
 // sokf:end event
 
 impl Event {
-    /// Every event, in this order.
-    pub const ALL: [Event; 7] = [
+    /// Every event, in the order listed here.
+    pub const ALL: [Event; 9] = [
         Event::SessionStart,
         Event::SessionEnd,
         Event::PromptSubmit,
@@ -43,10 +48,12 @@ impl Event {
         Event::PostTool,
         Event::Stop,
         Event::PreCompact,
+        Event::SubagentStart,
+        Event::SubagentStop,
     ];
 
-    /// The event's name, as `{event}` in a hook command takes it, e.g.
-    /// `pre-tool`.
+    /// The event's name, such as `pre-tool`, which replaces `{event}` in a
+    /// hook command.
     pub fn as_str(self) -> &'static str {
         match self {
             Event::SessionStart => "session-start",
@@ -56,6 +63,8 @@ impl Event {
             Event::PostTool => "post-tool",
             Event::Stop => "stop",
             Event::PreCompact => "pre-compact",
+            Event::SubagentStart => "subagent-start",
+            Event::SubagentStop => "subagent-stop",
         }
     }
 }
@@ -80,7 +89,7 @@ impl FromStr for Event {
 }
 
 // sokf:begin tool-call
-/// What a tool call does, from the harness's tool name.
+/// What a tool call does, found from the harness's name for the tool.
 // sokf-implements: KIT-11_AC-6
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -100,7 +109,8 @@ pub enum ToolKind {
 }
 
 impl ToolKind {
-    /// The kind's name, as JSON and `--tools` give it, e.g. `shell`.
+    /// The kind's name, such as `shell`, as the JSON and the `--tools`
+    /// option give it.
     pub fn as_str(self) -> &'static str {
         match self {
             ToolKind::Shell => "shell",
@@ -112,23 +122,23 @@ impl ToolKind {
     }
 }
 
-/// The tool call a hook is about.
+/// The tool call that a hook is about.
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct ToolCall {
-    /// The harness's name for the tool, e.g. `Bash`.
+    /// The harness's name for the tool, such as `Bash`.
     pub name: String,
-    /// What it does.
+    /// What the call does.
     pub kind: ToolKind,
-    /// Its input, as the harness gives it.
+    /// The call's input, as the harness gives it.
     #[serde(default)]
     pub input: Value,
 }
 // sokf:end tool-call
 
 impl ToolCall {
-    /// A tool call.
+    /// A tool call with the given name, kind, and input.
     pub fn new(name: impl Into<String>, kind: ToolKind, input: Value) -> Self {
         ToolCall {
             name: name.into(),

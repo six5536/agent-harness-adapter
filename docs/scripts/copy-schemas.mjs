@@ -1,5 +1,6 @@
-// Copies the published JSON schemas (../schema) to public/schema, where the
-// site serves them; run before every build.
+// Copies the published JSON schemas from the repository's schema/ to
+// docs/public/schema/, from which the site serves them. The dev and build
+// scripts of package.json run this script before they start Astro.
 import fs from "node:fs";
 
 const from = new URL("../../schema/", import.meta.url);

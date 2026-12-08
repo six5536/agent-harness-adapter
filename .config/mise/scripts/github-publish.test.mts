@@ -1,4 +1,5 @@
-// Tests the assets of github-publish.mts: node --test on this file.
+// Tests how github-publish.mts chooses and copies the assets of a release. Run it with
+// `node --test` on this file.
 
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
@@ -19,7 +20,7 @@ function folder(files: Record<string, string>): string {
 test("each file of the assets joins the release, a link to a file too, without a hidden one", () => {
   const root = folder({ "schema.json": "{}", "b.txt": "b", ".gitkeep": "" });
   try {
-    // Windows makes a link only with a privilege that a runner may lack.
+    // Windows makes a link only with a privilege that a runner might lack.
     const linked = process.platform !== "win32";
     if (linked) {
       symlinkSync(join(root, "b.txt"), join(root, "c.txt"));

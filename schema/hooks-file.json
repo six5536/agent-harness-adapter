@@ -1,11 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "AHA hooks file",
-  "description": "A hooks file: Claude Code's `hooks` object, event name to groups.",
+  "description": "A hooks file: Claude Code's `hooks` object, which maps each event name to\nits groups.",
   "type": "object",
   "properties": {
     "hooks": {
-      "description": "Claude Code's event names (`PreToolUse`, …) to their groups.",
+      "description": "Each of Claude Code's event names, such as `PreToolUse`, mapped to its\ngroups.",
       "type": "object",
       "additionalProperties": {
         "type": "array",
@@ -18,18 +18,18 @@
   },
   "$defs": {
     "Group": {
-      "description": "A group: a matcher on Claude Code's tool name, and its entries.",
+      "description": "A group: a matcher on Claude Code's tool name, or on a sub-agent's type,\nand its entries.",
       "type": "object",
       "properties": {
         "matcher": {
-          "description": "A regular expression matching the whole tool name; absent, empty or\n`*` matches every call.",
+          "description": "A regular expression that must match the whole tool name, at a\nsub-agent's start and stop the whole type of the sub-agent, and at\n`SessionStart`, `SessionEnd`, and `PreCompact` the whole of the\ninput's `source`, `reason`, or `trigger`. At those three events, the\nmatcher applies only to Claude Code's values, and the group runs when\nthe field is absent or its value isn't one of Claude Code's. An absent\nor empty matcher, or `*`, matches every value.",
           "type": [
             "string",
             "null"
           ]
         },
         "hooks": {
-          "description": "The entries, run in order.",
+          "description": "The entries, which run in order.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Entry"
@@ -45,7 +45,7 @@
       "type": "object",
       "properties": {
         "type": {
-          "description": "`command`: a shell command line. Claude Code's other types (e.g.\n`prompt`) are kept but not run.",
+          "description": "The entry's type: `command` for a shell command line. The library\nkeeps an entry of another of Claude Code's types, such as `prompt`,\nbut doesn't run it.",
           "type": "string",
           "default": "command"
         },
@@ -57,7 +57,7 @@
           ]
         },
         "timeout": {
-          "description": "Seconds before the command is stopped (60 when absent).",
+          "description": "The number of seconds before the command is stopped, or 60 when it is\nabsent.",
           "type": [
             "integer",
             "null"
@@ -66,7 +66,7 @@
           "minimum": 0
         },
         "tool": {
-          "description": "The tool that wrote the entry; such entries are installed by that\ntool into every harness itself, so dispatch skips them.",
+          "description": "The tool that wrote the entry. The tool installs its entries into\neach harness itself, so dispatch skips them.",
           "type": [
             "string",
             "null"

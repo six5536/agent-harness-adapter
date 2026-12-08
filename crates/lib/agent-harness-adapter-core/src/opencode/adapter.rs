@@ -1,11 +1,12 @@
-//! OpenCode (`opencode-ai`).
+//! The adapter for OpenCode, whose package is `opencode-ai`.
 //!
-//! Follows `packages/web/src/content/docs/` of
-//! <https://github.com/sst/opencode> (`rules.mdx`, `config.mdx`,
-//! `skills.mdx`, `agents.mdx`, `commands.mdx`, `mcp-servers.mdx`,
-//! `permissions.mdx`, `plugins.mdx`) and its source (`session/instruction.ts`,
-//! `config/plugin.ts`, `session/prompt.ts`, `session/tools.ts`,
-//! `cli/cmd/run.ts`), version 1.18.35 (checked 2026-10-07).
+//! The adapter follows the pages `rules.mdx`, `config.mdx`, `skills.mdx`,
+//! `agents.mdx`, `commands.mdx`, `mcp-servers.mdx`, `permissions.mdx`, and
+//! `plugins.mdx` under `packages/web/src/content/docs/` of
+//! <https://github.com/sst/opencode>, and that repository's source files
+//! `session/instruction.ts`, `config/plugin.ts`, `session/prompt.ts`,
+//! `session/tools.ts`, and `cli/cmd/run.ts`, for version 1.18.35 (checked
+//! 2026-10-07).
 
 use crate::{
     Result,
@@ -21,11 +22,12 @@ pub struct OpenCode;
 
 const ID: &str = "opencode";
 
-/// OpenCode's paths: the project's `.opencode` and `opencode.json`, or
-/// `~/.config/opencode` and its `opencode.json`. The instructions file is
-/// the first of `AGENTS.md`, `CLAUDE.md` that exists
-/// (`.config/opencode/AGENTS.md`, `.claude/CLAUDE.md` at user scope), else
-/// the first; OpenCode loads only that one.
+/// OpenCode's paths. Its directory and its configuration file are
+/// `.opencode` and `opencode.json` in the project, and `~/.config/opencode`
+/// and the `opencode.json` in that directory at the user scope. The
+/// instructions file is the first of `AGENTS.md` and `CLAUDE.md` that
+/// exists, or of `.config/opencode/AGENTS.md` and `.claude/CLAUDE.md` at the
+/// user scope, else the first of the two. OpenCode loads only that file.
 // sokf-implements: HAR-10_AC-2
 const LAYOUT: plugin::Layout = plugin::Layout {
     harness: ID,
@@ -42,17 +44,10 @@ impl Harness for OpenCode {
         ID
     }
 
-    /// Every event but one: no session end.
+    /// Every event but the session end and a sub-agent's start and stop.
     // sokf-implements: HAR-10_AC-3
     fn hook_events(&self) -> &[Event] {
-        &[
-            Event::SessionStart,
-            Event::PromptSubmit,
-            Event::PreTool,
-            Event::PostTool,
-            Event::Stop,
-            Event::PreCompact,
-        ]
+        &plugin::EVENTS
     }
 
     // sokf-implements: HAR-15_AC-1

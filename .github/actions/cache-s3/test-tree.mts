@@ -1,5 +1,5 @@
 // The tree of files that the tests of cache-s3.mts and archive.mts archive, and a snapshot
-// of a tree that compares two trees entry by entry.
+// of a tree, with which a test compares two trees entry by entry.
 
 import {
   chmodSync,
@@ -27,11 +27,13 @@ function folderLink(folder: string, relative: string, link: string): void {
   }
 }
 
-// A folder `.tools` under `home` with what a cache of the tools holds: files of several
-// modes, an empty folder, the nested node_modules of npm with a link to the package of
-// this platform and one to the optional package of another platform, which leads nowhere,
-// mise's link `latest` to an install, links to a file and to a folder, links that lead
-// nowhere of each kind, and a path longer than Windows' 260 characters.
+// Creates a folder `.tools` under `home` with what a cache of the tools contains:
+// - Files of several modes, and an empty folder
+// - The nested node_modules of npm, with a link to an installed platform package, and a
+//   link to the optional package of another platform, which leads nowhere
+// - The link `latest` that mise makes to an install
+// - Links to a file and to a folder, and a link that leads nowhere of each kind
+// - A path longer than the 260-character limit of a Windows path
 export function toolsTree(home: string): void {
   const tools = join(home, ".tools");
   const installs = join(tools, "mise/installs/npm-typescript");
@@ -60,7 +62,8 @@ export function toolsTree(home: string): void {
   chmodSync(join(tools, "bin/run"), 0o755);
   writeFileSync(join(tools, "read-only.txt"), "r\n");
   chmodSync(join(tools, "read-only.txt"), 0o444);
-  // A mode that a umask of 022 would change, unless the restore keeps the archive's.
+  // A umask of 022 would change this mode, unless the restore sets the mode from the
+  // archive.
   writeFileSync(join(tools, "shared.txt"), "s\n");
   chmodSync(join(tools, "shared.txt"), 0o666);
   mkdirSync(join(tools, "links"), { recursive: true });
@@ -86,15 +89,16 @@ export interface Entry {
 }
 
 // Each entry of a tree, without following a link, in the order of a walk that sorts each
-// folder: its type, the size of a file, the mode of a file or a folder, and the target of a link, with its kind
-// on Windows. Windows keeps of a mode only whether a file can be written.
+// folder: its type, the size of a file, the mode of a file or a folder, and the target of
+// a link, with its kind on Windows. On Windows, a mode records only whether a file can be
+// written, so the snapshot keeps only that bit.
 export function snapshot(root: string, context: Context): Entry[] {
   const entries: Entry[] = [];
   const visit = (path: string): void => {
     const full = join(root, path);
     const stat = lstatSync(full);
     const mode = windows ? stat.mode & 0o200 : stat.mode & 0o7777;
-    // A link's own mode means nothing to the system, which reads the mode of its target.
+    // The system ignores a link's own mode, and reads the mode of its target.
     if (stat.isSymbolicLink()) {
       entries.push({ path, type: "link", mode: 0, target: readlinkSync(full) });
       return;

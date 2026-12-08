@@ -1,6 +1,6 @@
-// Tests the bound of the size of ci-cache-s3's archives: the baseline that a save after a
-// cold start records, a save within the bound and one past it, and the project's setting,
-// and a save that finds the key saved by another job since its restore.
+// Tests the bound of the size of ci-cache-s3's archives: the baseline recorded by a save
+// after a cold start, a save within the bound and one past it, the project's setting, and a
+// save that finds the key saved by another job since its restore.
 
 import assert from "node:assert/strict";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -12,7 +12,8 @@ import { memoryStore, scratch, settingsEnv, sizes } from "./test-runner.mts";
 
 const toolsKey = "dev/owner/repo/Linux-X64/tools/v3/current.tar.zst";
 
-// A job that restores the tools, installs a tool, and saves them, with archives of `size`.
+// A job that restores the tools, installs a tool, and saves them, with archives of `size`
+// bytes.
 async function changedJob(objects: Map<string, string>, size: number) {
   sizes.archive = size;
   const run = scratch(memoryStore(objects));
@@ -65,7 +66,8 @@ test("a project's bound is a multiple of the baseline or a fixed size", async ()
   assert.deepEqual(parseSettings('{"bound": "1.5x"}'), { bound: { multiple: 1.5 } });
   assert.deepEqual(parseSettings('{"bound": "4 GiB"}'), { bound: { bytes: 4 * 1024 ** 3 } });
   assert.deepEqual(parseSettings('{"bound": "800MB"}'), { bound: { bytes: 800e6 } });
-  // A fixed bound holds a cold save too, which it would delete at once.
+  // A fixed bound applies to a cold save too, which writes no archive that the bound would
+  // delete immediately.
   const run = scratch(memoryStore(new Map()));
   mkdirSync(join(run.dirs.workspace, ".config/ci-cache-s3"), { recursive: true });
   writeFileSync(
@@ -166,7 +168,8 @@ test("a broken archive that a save past a fixed bound would replace is deleted",
 });
 
 test("a save uploads where the key holds the archive that its restore found", async () => {
-  // The archive that the restore took was written long before, as memoryStore says.
+  // The archive downloaded by the restore was written long before, by memoryStore's time of
+  // writing.
   const objects = new Map([[toolsKey, "1000"]]);
   const run = await changedJob(objects, 1200);
   assert.ok(

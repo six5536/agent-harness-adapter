@@ -1,5 +1,6 @@
-"""End to end: install mytool with `agent-harness-adapter`, then run each installed hook
-command as the harness would, with that harness's own input.
+"""An end-to-end test of the example. It installs mytool into Claude Code, Codex, and
+Gemini CLI with `agent-harness-adapter`, and then runs each installed hook command as
+its harness would, with input in that harness's form.
 
     python3 examples/python-tool/test_example.py <path to agent-harness-adapter>
 """
@@ -13,8 +14,8 @@ import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
-# Per harness: the settings file, the event keys, and a shell tool call in
-# that harness's own shape.
+# For each harness: the file that contains its hooks, its names of the
+# session-start and pre-tool events, and a call of its shell tool in its form.
 HARNESSES = {
     "claude": (".claude/settings.json", "SessionStart", "PreToolUse",
                {"hook_event_name": "PreToolUse", "tool_name": "Bash",
@@ -29,7 +30,7 @@ HARNESSES = {
 
 
 def commands(settings, event):
-    """The hook commands under `event` in a Claude-style settings file."""
+    """Return the hook commands of `event` from `settings`, in Claude Code's format."""
     groups = settings["hooks"][event]
     return [h["command"] for g in groups for h in g["hooks"]]
 

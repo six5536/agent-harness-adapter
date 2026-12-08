@@ -1,5 +1,5 @@
-//! The manifest file's shapes, as serde reads them. Unknown keys are
-//! errors; the same shapes give the manifest's JSON Schema.
+//! The shapes of a manifest file, as serde reads them. An unknown key is an
+//! error. The same shapes give the manifest's JSON Schema.
 
 use std::{fmt, marker::PhantomData};
 
@@ -14,28 +14,29 @@ use crate::{
     integration::BlockOrder,
 };
 
-/// Only the version, read first so a manifest of another version is
-/// refused for that, not for its other keys.
+/// The version alone, read first, so that a manifest of another version is
+/// refused for its version, not for its other keys.
 #[derive(Debug, Deserialize)]
 pub(crate) struct VersionOnly {
     pub version: u64,
 }
 
-/// Text inline, or the contents of a file relative to the manifest.
+/// A text value: the text itself, the contents of a file relative to the
+/// manifest's directory, or, for the instructions only, their source.
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schemars", schemars(untagged))]
 #[derive(Debug, Clone)]
 pub(crate) enum Text {
     /// The text itself.
     Inline(String),
-    /// A file's contents, copied.
+    /// The contents of a file, copied.
     File(FileRef),
-    /// A SOURCE the item is read from (instructions only).
+    /// The source from which the item is read, for the instructions only.
     From(FromRef),
 }
 
-/// `{ from = "<path>" }`: an item's SOURCE, relative to the manifest's
-/// directory (AHA-1_AC-11).
+/// `{ from = "<path>" }`: an item's source, relative to the manifest's
+/// directory.
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,14 +45,14 @@ pub(crate) struct FromRef {
     pub from: String,
 }
 
-/// A list of items, or `{ from = "<path>" }`, their SOURCE.
+/// A list of items, or `{ from = "<path>" }`, their source.
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schemars", schemars(untagged))]
 #[derive(Debug, Clone)]
 pub(crate) enum Many<T> {
     /// The items.
     List(Vec<T>),
-    /// Read from a SOURCE.
+    /// The source from which the items are read.
     From(FromRef),
 }
 
@@ -174,12 +175,12 @@ impl<V: schemars::JsonSchema> schemars::JsonSchema for Ordered<V> {
 pub(crate) enum Harnesses {
     /// `"all"`: every built-in harness.
     All(String),
-    /// These harnesses.
+    /// The listed harnesses.
     List(Vec<String>),
 }
 
 /// Which hook entries are the tool's: `{ prefix = ".." }`,
-/// `{ contains = ".." }` or `{ any = [..] }`.
+/// `{ contains = ".." }`, or `{ any = [..] }`.
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "lowercase", deny_unknown_fields)]
@@ -188,56 +189,60 @@ pub(crate) enum Match {
     Prefix(String),
     /// The command contains the text.
     Contains(String),
-    /// Any of these matches.
+    /// The command matches one of the listed matches.
     Any(Vec<Match>),
 }
 
-/// An agent skill: `dir`, or `name`, `description`, `body` and `files`.
+/// An agent skill: `dir`, or `name`, `description`, and `body`, with any
+/// `files`.
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct SkillFile {
     /// A skill directory, relative to the manifest's directory: its
-    /// `SKILL.md`, written as it is, and every other file in it but hidden
-    /// ones. Not with the other fields.
+    /// `SKILL.md`, written as it is, and every other file in it except
+    /// hidden ones. A skill with `dir` has no other field.
     #[serde(default)]
     pub dir: Option<String>,
-    /// The skill's name: lowercase, digits and `-`.
+    /// The skill's name, of lowercase letters, digits, and `-`.
     #[serde(default)]
     pub name: Option<String>,
-    /// When the agent should use it.
+    /// When the agent should use the skill.
     #[serde(default)]
     pub description: Option<String>,
     /// The body after the frontmatter.
     #[serde(default)]
     pub body: Option<Text>,
-    /// Extra files beside `SKILL.md`: path → text.
+    /// Extra files beside `SKILL.md`, as a map from path to text.
     #[serde(default)]
     pub files: Option<Ordered<Text>>,
 }
 
-/// A hook: `command` (a template the harness runs) or `run` (a command
-/// `agent-harness-adapter hook` runs with the hook contract), not both.
+/// A hook: `command`, a template run by the harness, or `run`, a command run
+/// by `agent-harness-adapter hook` with the hook contract, but not both.
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct HookFile {
     /// The event.
     pub event: Event,
-    /// A hook command template: `{harness}` and `{event}` are filled in.
+    /// A hook command template, in which the library fills in `{harness}`
+    /// and `{event}`.
     #[serde(default)]
     pub command: Option<String>,
-    /// A command bridged through `agent-harness-adapter hook`: it reads the hook input on
-    /// stdin and writes an answer on stdout.
+    /// A command bridged through `agent-harness-adapter hook`, which reads
+    /// the hook input on stdin and writes an answer on stdout.
     #[serde(default)]
     pub run: Option<String>,
-    /// Only for tool calls of this kind (pre tool, post tool).
+    /// The kind of tool call to which the hook is limited, at pre tool and
+    /// post tool.
     #[serde(default)]
     pub tools: Option<ToolKind>,
     /// A timeout in seconds.
     #[serde(default)]
     pub timeout: Option<u64>,
-    /// Per-harness command templates: harness id → template.
+    /// The command templates for single harnesses, as a map from harness id
+    /// to template.
     #[serde(default)]
     pub commands: Option<Ordered<String>>,
     /// Which entries in a harness's file are this hook's.
@@ -245,7 +250,8 @@ pub(crate) struct HookFile {
     pub owned: Option<Match>,
 }
 
-/// An MCP server: `command` (with `args`, `env`) or `url` (with `headers`).
+/// An MCP server: `command`, with `args` and `env`, or `url`, with
+/// `headers`.
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -255,21 +261,21 @@ pub(crate) struct McpFile {
     /// The program of a local server.
     #[serde(default)]
     pub command: Option<String>,
-    /// Its arguments.
+    /// The local server's arguments.
     #[serde(default)]
     pub args: Option<Vec<String>>,
-    /// Its environment variables.
+    /// The local server's environment variables.
     #[serde(default)]
     pub env: Option<Ordered<String>>,
     /// The URL of a remote server.
     #[serde(default)]
     pub url: Option<String>,
-    /// Its HTTP headers.
+    /// The remote server's HTTP headers.
     #[serde(default)]
     pub headers: Option<Ordered<String>>,
 }
 
-/// A tool of an MCP server the agent may call without asking.
+/// A tool of an MCP server that the agent can call without asking.
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -285,11 +291,12 @@ pub(crate) struct McpToolFile {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PromptFile {
-    /// Its name.
+    /// The name.
     pub name: String,
-    /// Its description.
+    /// The description.
     pub description: String,
-    /// Its prompt (a command's `$ARGUMENTS` stands for what the user typed).
+    /// The prompt, in which a command's `$ARGUMENTS` means the text typed by
+    /// the user.
     pub prompt: Text,
 }
 
@@ -306,7 +313,7 @@ pub(crate) enum PartFile {
         name: String,
         /// The directory, relative to the root.
         dir: String,
-        /// Path (relative to `dir`) → text.
+        /// The files, as a map from a path relative to `dir` to a text.
         files: Ordered<Text>,
     },
     /// The block between the tool's markers in a file.
@@ -320,7 +327,8 @@ pub(crate) enum PartFile {
         /// The block.
         block: Text,
     },
-    /// Entries in a JSON file, or members in a TOML file (`.toml`).
+    /// Entries in a JSON file, or members in a TOML file, whose name ends in
+    /// `.toml`.
     Merge {
         /// The harness id.
         harness: String,
@@ -328,7 +336,7 @@ pub(crate) enum PartFile {
         name: String,
         /// The file, relative to the root.
         file: String,
-        /// The entries.
+        /// The merge operations.
         ops: Vec<OpFile>,
     },
 }
@@ -338,25 +346,25 @@ pub(crate) enum PartFile {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub(crate) enum OpFile {
-    /// `value` once in the array at `path`.
+    /// `value`, once, in the array at `path`.
     ArrayEntry {
-        /// Keys from the top level.
+        /// The path's keys, from the top level.
         path: Vec<String>,
         /// The entry.
         value: Value,
     },
-    /// The member `key` of the object at `path` is `value`.
+    /// The member `key`, with the value `value`, in the object at `path`.
     ObjectMember {
-        /// Keys from the top level.
+        /// The path's keys, from the top level.
         path: Vec<String>,
         /// The member's key.
         key: String,
-        /// Its value.
+        /// The member's value.
         value: Value,
     },
-    /// The tool's entries (by `field`) in the array at `path`.
+    /// The tool's entries, found by `field`, in the array at `path`.
     OwnedEntries {
-        /// Keys from the top level.
+        /// The path's keys, from the top level.
         path: Vec<String>,
         /// The field that marks an entry as the tool's.
         field: String,
@@ -367,7 +375,7 @@ pub(crate) enum OpFile {
     },
     /// The tool's entries in the groups of the array at `path`.
     GroupEntries {
-        /// Keys from the top level.
+        /// The path's keys, from the top level.
         path: Vec<String>,
         /// The key of a group's entries.
         entries: String,
@@ -375,13 +383,13 @@ pub(crate) enum OpFile {
         field: String,
         /// Which values of the field are the tool's.
         owned: Match,
-        /// The groups, each holding the tool's entries under `entries`.
+        /// The groups, each with the tool's entries under the key `entries`.
         groups: Vec<Value>,
     },
 }
 
-/// The item fields, written once: the top level and each scope table hold
-/// them, and [`Items`] borrows them.
+/// Declares the item fields once, for the top level and for each scope
+/// table, which both contain them, and for [`Items`], which borrows them.
 macro_rules! with_items {
     ($($(#[doc = $doc:literal])* $field:ident: $ty:ty,)*) => {
         /// The items of a manifest or of one scope table, borrowed.
@@ -391,13 +399,14 @@ macro_rules! with_items {
         }
 
         impl<'a> Items<'a> {
-            /// These items, each replaced by `scope`'s when it has one.
+            /// These items, each replaced by the item of `scope` when `scope`
+            /// sets it.
             pub fn with(self, scope: Items<'a>) -> Items<'a> {
                 Items { $($field: scope.$field.or(self.$field),)* }
             }
         }
 
-        /// A manifest file (version 1).
+        /// A manifest file of version 1.
         #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
         #[cfg_attr(feature = "schemars", schemars(title = "AHA manifest"))]
         #[derive(Debug, Clone, Deserialize)]
@@ -405,27 +414,32 @@ macro_rules! with_items {
         pub(crate) struct ManifestFile {
             /// The manifest format's version: 1.
             pub version: u64,
-            /// The tool's name: letters, digits, `-`, `_` and `.`.
+            /// The tool's name, of letters, digits, `-`, `_`, and `.`, but
+            /// not of dots alone.
             pub name: String,
-            /// `"all"` (the default), or harness ids in preference order.
+            /// `"all"`, the default, or harness ids in the tool's order of
+            /// preference.
             #[serde(default)]
             pub harnesses: Option<Harnesses>,
-            /// The command bridged hooks run: `agent-harness-adapter` by default.
+            /// The command run by bridged hooks and dispatch hooks:
+            /// `agent-harness-adapter` by default.
             #[serde(default)]
             pub adapter: Option<String>,
-            /// The record file, relative to the scope's root.
+            /// The record file at the project and user scopes, relative to
+            /// the scope's root.
             #[serde(default)]
             pub record: Option<String>,
-            /// The declined parts' file, relative to the scope's root.
+            /// The file of the declined parts, relative to the scope's root.
             #[serde(default)]
             pub declined: Option<String>,
             $($(#[doc = $doc])* #[serde(default)] pub $field: Option<$ty>,)*
-            /// Per scope: the items and paths that replace the top level's.
+            /// For each scope, the items and the paths that replace the top
+            /// level's.
             #[serde(default)]
             pub scopes: Option<ScopesFile>,
         }
 
-        /// What one scope replaces.
+        /// The items and the paths that one scope replaces.
         #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
         #[derive(Debug, Clone, Default, Deserialize)]
         #[serde(deny_unknown_fields)]
@@ -433,7 +447,7 @@ macro_rules! with_items {
             /// The record file at this scope.
             #[serde(default)]
             pub record: Option<String>,
-            /// The declined parts' file at this scope.
+            /// The file of the declined parts at this scope.
             #[serde(default)]
             pub declined: Option<String>,
             $($(#[doc = $doc])* #[serde(default)] pub $field: Option<$ty>,)*
@@ -455,13 +469,14 @@ macro_rules! with_items {
 
 // sokf:begin items
 with_items! {
-    /// The instructions block, placed between the tool's markers in the
-    /// file each harness reads.
+    /// The instructions block, placed by the library between the tool's
+    /// markers in the file read by each harness.
     instructions: Text,
     /// Which hook entries are the tool's, for hooks without `owned`.
     hook_match: Match,
-    /// Where the tool's blocks stand among other tools' blocks in a file:
-    /// `"installed"` (the default), or `"last"`, after every other tool's.
+    /// The place of the tool's blocks among the blocks of other tools in a
+    /// file: `"installed"`, the default, or `"last"`, after the blocks of
+    /// every other tool.
     block_order: BlockOrder,
     /// Agent skills, or `{ from = "<dir>" }`.
     skills: Many<SkillFile>,
@@ -469,9 +484,9 @@ with_items! {
     hooks: Many<HookFile>,
     /// MCP servers, or `{ from = "<MCP JSON file>" }`.
     mcp_servers: Many<McpFile>,
-    /// Command prefixes the agent may run without asking.
+    /// The prefixes of the commands that the agent can run without asking.
     allow_commands: Vec<String>,
-    /// MCP tools the agent may call without asking.
+    /// The MCP tools that the agent can call without asking.
     allow_mcp_tools: Vec<McpToolFile>,
     /// Subagents, or `{ from = "<dir>" }`.
     agents: Many<PromptFile>,
@@ -487,13 +502,13 @@ with_items! {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ScopesFile {
-    /// Project scope.
+    /// The table of the project scope.
     #[serde(default)]
     pub project: Option<ScopeFile>,
-    /// User scope.
+    /// The table of the user scope.
     #[serde(default)]
     pub user: Option<ScopeFile>,
-    /// Local scope.
+    /// The table of the local scope.
     #[serde(default)]
     pub local: Option<ScopeFile>,
 }

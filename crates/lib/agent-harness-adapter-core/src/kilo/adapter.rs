@@ -1,11 +1,13 @@
-//! Kilo Code (`@kilocode/cli`; the VS Code extension runs the same agent).
+//! The adapter for Kilo Code: its CLI, `@kilocode/cli`, and its VS Code
+//! extension, which runs the same agent.
 //!
-//! Follows `packages/kilo-docs/pages/` of <https://github.com/Kilo-Org/kilocode>
-//! (`automate/extending/plugins.md`, `automate/mcp/using-in-kilo-code.md`,
-//! `customize/agent-permissions.md`, `customize/custom-subagents.md`) and
-//! its source (`config/paths.ts`, `config/plugin.ts`,
-//! `kilocode/config/config.ts`, `session/instruction.ts`, `skill/index.ts`,
-//! `cli/cmd/run.ts`), version 7.8.7 (checked 2026-10-07).
+//! The adapter follows the pages `automate/extending/plugins.md`,
+//! `automate/mcp/using-in-kilo-code.md`, `customize/agent-permissions.md`,
+//! and `customize/custom-subagents.md` under `packages/kilo-docs/pages/` of
+//! <https://github.com/Kilo-Org/kilocode>, and that repository's source
+//! files `config/paths.ts`, `config/plugin.ts`, `kilocode/config/config.ts`,
+//! `session/instruction.ts`, `skill/index.ts`, and `cli/cmd/run.ts`, for
+//! version 7.8.7 (checked 2026-10-07).
 
 use crate::{
     Result,
@@ -21,11 +23,14 @@ pub struct Kilo;
 
 const ID: &str = "kilo";
 
-/// Kilo's paths: the project's `.kilo` and `kilo.json`, or `~/.config/kilo`
-/// and its `kilo.json`; it also reads an `opencode.json` beside them (not
-/// `.opencode`). The instructions file is the first of `AGENTS.md`,
-/// `CLAUDE.md` that exists (`.config/kilo/AGENTS.md`, `.claude/CLAUDE.md` at
-/// user scope), else the first; Kilo loads only that one.
+/// Kilo Code's paths. Its directory and its configuration file are `.kilo`
+/// and `kilo.json` in the project, and `~/.config/kilo` and the `kilo.json`
+/// in that directory at the user scope. Kilo Code also reads an
+/// `opencode.json` beside each `kilo.json`, but not the `.opencode`
+/// directory. The instructions file is the first of `AGENTS.md` and
+/// `CLAUDE.md` that exists, or of `.config/kilo/AGENTS.md` and
+/// `.claude/CLAUDE.md` at the user scope, else the first of the two. Kilo
+/// Code loads only that file.
 // sokf-implements: HAR-12_AC-1
 // sokf-implements: HAR-12_AC-2
 const LAYOUT: plugin::Layout = plugin::Layout {
@@ -43,17 +48,12 @@ impl Harness for Kilo {
         ID
     }
 
-    /// Every event but one: no session end.
+    /// Every event but the session end and a sub-agent's start and stop,
+    /// because Kilo Code has no event at the end of a session, and only
+    /// Claude Code and Codex run a sub-agent's hooks.
     // sokf-implements: HAR-12_AC-3
     fn hook_events(&self) -> &[Event] {
-        &[
-            Event::SessionStart,
-            Event::PromptSubmit,
-            Event::PreTool,
-            Event::PostTool,
-            Event::Stop,
-            Event::PreCompact,
-        ]
+        &plugin::EVENTS
     }
 
     // sokf-implements: HAR-15_AC-1

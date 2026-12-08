@@ -1,13 +1,13 @@
 ---
 title: Hooks
-description: Write hooks once, in .agents/hooks.json in Claude Code's format; one script runs in every agent.
+description: Write hooks once, in .agents/hooks.json in Claude Code's format. One script runs in every agent.
 ---
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
 **What it is.** A command an agent runs at a point in its loop: when a session
 starts, before a tool runs, when it is about to stop. The command can block
-the tool, keep the agent going or add to its context.
+the tool, keep the agent going, or add to its context.
 
 **Where it goes.** `.agents/hooks.json` (`~/.agents/hooks.json` at user scope),
 in [Claude Code's hooks format](https://docs.claude.com/en/docs/claude-code/hooks):
@@ -36,7 +36,7 @@ fi
 
 The script gets Claude Code's hook input as JSON on stdin (this one just
 searches it for `rm -rf`) and answers the way Claude Code reads an answer:
-here `exit 2` with a reason blocks the tool. It does so in every agent; see
+here `exit 2` with a reason blocks the tool, in every agent. See
 [the hook contract](/agent-harness-adapter/reference/hook-contract/) for the
 input and the answers.
 
@@ -49,42 +49,52 @@ Each agent gets one entry per event in its own hooks file, for example in
 agent-harness-adapter hook --hooks .agents/hooks.json codex pre-tool
 ```
 
-At hook time, that dispatcher:
+At hook time, this command, the dispatcher, takes these steps:
 
-1. reads the agent's input and turns it into Claude Code's (`shell` with
-   `["bash", "-lc", "rm -rf build"]` becomes `Bash` with `"rm -rf build"`);
-2. runs the matching entries of `.agents/hooks.json` in order, through the
+1. It reads the agent's input and turns it into Claude Code's (`shell` with
+   `["bash", "-lc", "rm -rf build"]` becomes `Bash` with `"rm -rf build"`).
+2. It runs the matching entries of `.agents/hooks.json` in order, through the
    shell, with `CLAUDE_PROJECT_DIR` set and each entry's `timeout` (60 seconds
-   by default);
-3. combines the answers: if a hook blocks, the agent is blocked with that
-   hook's reason (later hooks do not run); otherwise any context the hooks
-   add is joined. It then gives the agent the answer in its own form.
-
-The dispatcher reads `.agents/hooks.json` each time, so an edit applies at
-once. Run `install` again only when you use an event for the first time.
+   by default).
+3. It combines the answers. If a hook blocks, the dispatcher blocks with that
+   hook's reason, and later hooks don't run. Otherwise, it joins any context
+   added by the hooks. It then gives the agent the answer in its own form.
 
 `matcher` is a regular expression that must match Claude Code's whole tool
-name (`Bash`, `Read`, `Edit|Write`, `mcp__.*`); empty or `*` matches every
-tool.
+name (`Bash`, `Read`, `Edit|Write`, `mcp__.*`). An empty `matcher` or `*`
+matches every tool. On `SubagentStart` and `SubagentStop`, the `matcher`
+matches the sub-agent's type instead (`Explore`, `Plan`, or a custom agent's
+name), and on `SessionStart`, `SessionEnd`, and `PreCompact` the session's
+`source`, the end's `reason`, or the compaction's `trigger`, when the agent
+sends one of Claude Code's values for it. Otherwise a group of those three
+events runs whatever its `matcher`.
+
+The dispatcher reads `.agents/hooks.json` each time a hook runs, so an edit
+applies from the next hook. Run `install` again when you use an event for the
+first time, add an entry, or raise a `timeout`, as
+[the hooks file's reference](/agent-harness-adapter/reference/hooks-file/)
+explains.
 
 ### On Windows
 
-Hook commands run through `cmd /C`, so `sh` scripts need Git Bash or WSL.
-For a hooks file shared by Windows and other machines, run a script in a
-language every machine has, with no shell-specific syntax, for example
-`node scripts/guard.mjs`. Hooks run in the agent's working directory, usually
-the project's root.
+Hook commands run through `cmd /C`, so `sh` scripts need Git Bash or Windows
+Subsystem for Linux (WSL). For a hooks file shared by Windows and other
+machines, run a script in a language every machine has, with no
+shell-specific syntax, for example `node scripts/guard.mjs`. Hooks run in the
+agent's working directory, usually the project's root.
 
 ## What each agent can do
 
-The seven events, and what a hook's answer can do in each agent. "Filters"
-means the agent cannot match tools itself: the hook runs for every tool and
-the dispatcher skips entries whose matcher does not match.
+This table gives, for each agent, its events and what a hook's answer can do.
+Only Claude Code and Codex run the two sub-agent events, a sub-agent's start
+and stop, so "all 7" means every event but those two. "Filters" means the
+agent cannot match tools itself: the hook runs for every tool and the
+dispatcher skips entries whose matcher does not match.
 
 | Agent | Events | Tool matching | Block a tool | Block a prompt | Continue at stop | Add context |
 | --- | --- | --- | --- | --- | --- | --- |
-| Claude Code | all 7 | native | yes | yes | yes | yes |
-| Codex | all 7 | native for shell, else filters | yes | yes | yes | yes |
+| Claude Code | all 7, and a sub-agent's start and stop | native | yes | yes | yes | yes |
+| Codex | all 7, and a sub-agent's start and stop | native for shell, else filters | yes | yes | yes | yes |
 | Factory Droid | all 7 | native | yes | yes | yes | yes |
 | Gemini CLI | all 7 | native | yes | yes | yes | yes |
 | Qwen Code | all 7 | native | yes | yes | yes | yes |
@@ -96,8 +106,9 @@ the dispatcher skips entries whose matcher does not match.
 | any `AGENTS.md` agent | none | – | – | – | – | – |
 
 A hook on an event an agent does not have is noted at install
-(`<agent> has no <event> event: those hooks do not run there`). What an agent cannot do is left out of the
-answer, with a note on stderr; the tool call or prompt is then allowed.
+(`<agent> runs no <event> hooks: they are left out of its files`). What an
+agent cannot do is left out of the answer, with a note on stderr. The tool
+call or prompt is then allowed.
 
 ## Failure allows
 
@@ -107,7 +118,7 @@ Your hook failing never blocks the agent.
 
 ## As a tool
 
-A tool declares its hooks; each runs a command of the tool's.
+A tool declares its hooks, and each hook runs one of the tool's commands.
 
 <Tabs syncKey="lang">
   <TabItem label="Command">
@@ -140,7 +151,7 @@ A tool declares its hooks; each runs a command of the tool's.
   </TabItem>
 </Tabs>
 
-Two ways to run a tool's hook:
+A tool's hook runs in either of these ways:
 
 | | `run` (bridged) | `command` |
 | --- | --- | --- |
@@ -149,8 +160,10 @@ Two ways to run a tool's hook:
 | Needs on the user's machine | the `agent-harness-adapter` command | only your tool |
 | Pick it when | your tool is a script, or you use the command | you use a library and ship one binary |
 
-Both work from a manifest and from the Node and Python libraries (they take
-the same keys); in Rust, write the command template.
+Both work from a manifest and from the Node and Python libraries, which take
+the same keys. In Rust, write the command template.
 
 The events are `session-start`, `session-end`, `prompt-submit`, `pre-tool`,
-`post-tool`, `stop` and `pre-compact`.
+`post-tool`, `stop`, and `pre-compact`, and, in Claude Code and Codex only,
+`subagent-start` and `subagent-stop`. `tools` limits only a `pre-tool` or
+`post-tool` hook, so a sub-agent's hook runs for every type of sub-agent.

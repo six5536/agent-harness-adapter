@@ -1,5 +1,5 @@
-//! The items of an integration and the standard renderings several
-//! harnesses share.
+//! The items of an integration, and the standard renderings shared by
+//! several harnesses.
 
 use std::{fmt::Write as _, time::Duration};
 
@@ -10,9 +10,9 @@ use crate::{
     hook::{Event, ToolKind},
 };
 
-/// `text` double-quoted: JSON's escapes, and those of the characters that a
-/// YAML 1.1 reader reads as a line break inside quotes, NEL and the line and
-/// paragraph separators.
+/// `text` in double quotes, with JSON's escapes, and with escapes for the
+/// characters that a YAML 1.1 reader reads as a line break inside quotes:
+/// NEL and the line and paragraph separators.
 fn quote(text: &str) -> String {
     Value::String(text.to_string())
         .to_string()
@@ -21,9 +21,9 @@ fn quote(text: &str) -> String {
         .replace('\u{2029}', "\\u2029")
 }
 
-/// A frontmatter value: as is when plain YAML reads it back unchanged, as
-/// the same text under YAML 1.2 and for a YAML 1.1 reader, else
-/// double-quoted (as JSON, which YAML reads).
+/// `text` as a frontmatter value: as it is when a YAML 1.2 reader and a
+/// YAML 1.1 reader both read the plain value back as the same text, else in
+/// double quotes, as JSON, which YAML reads.
 // sokf-implements: KIT-17_AC-11
 pub(super) fn yaml_scalar(text: &str) -> String {
     let plain = !text.is_empty()
@@ -40,11 +40,12 @@ pub(super) fn yaml_scalar(text: &str) -> String {
     }
 }
 
-/// A hook: an event and the command a harness runs for it.
+/// A hook: an event, and the command run by a harness for it.
 ///
-/// The command is any command line: `{harness}` and `{event}` anywhere in
-/// it, in any order, or not at all, are replaced by the harness id and the
-/// event's name; `{{` and `}}` give literal braces.
+/// The command is any command line. The harness id replaces each
+/// `{harness}` in it, and the event's name replaces each `{event}`. Both
+/// placeholders can appear anywhere, in any order, or not at all. `{{` and
+/// `}}` give literal braces.
 // sokf-implements: KIT-11_AC-2
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hook {
@@ -57,7 +58,7 @@ pub struct Hook {
 }
 
 impl Hook {
-    /// Run `command` (a template) on `event`.
+    /// A hook that runs the command template `command` on `event`.
     pub fn new(event: Event, command: impl Into<String>) -> Self {
         Hook {
             event,
@@ -69,8 +70,10 @@ impl Hook {
         }
     }
 
-    /// Run `command` (a template) instead for the harness `harness`, e.g. a
-    /// path through an environment variable only that harness sets.
+    /// The hook with the command template `command` for the harness
+    /// `harness` instead of the hook's template, such as a template with a
+    /// path through an environment variable that only that harness sets. It
+    /// replaces any earlier template for the same harness.
     #[must_use]
     pub fn command_for(mut self, harness: impl Into<String>, command: impl Into<String>) -> Self {
         let harness = harness.into();
@@ -79,25 +82,26 @@ impl Hook {
         self
     }
 
-    /// Only for tool calls of `kind` (pre tool, post tool). A harness that
-    /// can match tool names installs it as the matcher; another runs the
-    /// hook for every tool, and the hook filters on
-    /// [`HookInput::tool`](crate::hook::HookInput::tool).
+    /// The hook, limited to tool calls of `kind`, at pre tool and post tool.
+    /// A harness that can match tool names installs the kind as the hook's
+    /// matcher. Any other harness runs the hook for every tool, and the hook
+    /// checks [`HookInput::tool`](crate::hook::HookInput::tool).
     #[must_use]
     pub fn tools(mut self, kind: ToolKind) -> Self {
         self.kind = Some(kind);
         self
     }
 
-    /// With a timeout.
+    /// The hook with a timeout.
     #[must_use]
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = Some(timeout);
         self
     }
 
-    /// The hook entries that are this hook's in a harness's file: those
-    /// whose command `owned` matches, instead of the default (see
+    /// The hook with `owned` as the match of its entries in a harness's
+    /// file, instead of the default: an entry is the hook's when `owned`
+    /// matches its command (see
     /// [`Integration::hook_owner`](crate::integration::Integration::hook_owner)).
     #[must_use]
     pub fn owned(mut self, owned: EntryMatch) -> Self {
@@ -115,7 +119,7 @@ impl Hook {
         &self.template
     }
 
-    /// The template `harness` runs: its own, else the hook's.
+    /// The template run by `harness`: the harness's own, else the hook's.
     pub fn template_for(&self, harness: &str) -> &str {
         self.overrides
             .iter()
@@ -123,12 +127,13 @@ impl Hook {
             .map_or(&self.template, |(_, t)| t)
     }
 
-    /// The command a harness runs: placeholders filled, braces unescaped.
+    /// The command run by `harness`, with its placeholders filled and its
+    /// braces unescaped.
     pub fn command(&self, harness: &str) -> String {
         fill(self.template_for(harness), harness, self.event.as_str())
     }
 
-    /// The tool kind the hook is limited to.
+    /// The kind of tool call to which the hook is limited.
     pub fn tool_kind(&self) -> Option<ToolKind> {
         self.kind
     }
@@ -143,8 +148,8 @@ impl Hook {
         self.owned.as_ref()
     }
 
-    /// For each template (the hook's, then each harness's own), its text
-    /// before its first placeholder, unescaped; the whole template when it
+    /// For each template, the hook's and then each harness's own, its text
+    /// before its first placeholder, unescaped, or the whole template when it
     /// has none.
     pub(crate) fn prefixes(&self) -> Vec<String> {
         std::iter::once(self.template.as_str())
@@ -176,8 +181,8 @@ fn prefix(template: &str) -> String {
     out
 }
 
-/// `template` with `{harness}` and `{event}` replaced and `{{` / `}}`
-/// unescaped; any other brace is kept as written.
+/// `template` with `{harness}` and `{event}` replaced, and `{{` and `}}`
+/// unescaped. Any other brace stays as written.
 fn fill(template: &str, harness: &str, event: &str) -> String {
     let mut out = String::new();
     let mut rest = template;
@@ -203,29 +208,29 @@ fn fill(template: &str, harness: &str, event: &str) -> String {
     out
 }
 
-/// How an MCP server is reached.
+/// How a harness connects to an MCP server.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Transport {
-    /// A local process on stdin / stdout.
+    /// A local process, connected through its standard input and output.
     Stdio {
         /// The program.
         command: String,
-        /// Its arguments.
+        /// The program's arguments.
         args: Vec<String>,
-        /// Environment variables.
+        /// The process's environment variables.
         env: Vec<(String, String)>,
     },
-    /// A remote server over HTTP.
+    /// A remote server, connected over HTTP.
     Http {
         /// The URL.
         url: String,
-        /// HTTP headers.
+        /// The HTTP headers.
         headers: Vec<(String, String)>,
     },
 }
 
-/// An MCP server the tool provides.
+/// An MCP server provided by the tool.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpServer {
     name: String,
@@ -260,7 +265,8 @@ impl McpServer {
         }
     }
 
-    /// With an environment variable (a stdio server; ignored for http).
+    /// The server with an environment variable, for a server on standard
+    /// input and output. An HTTP server ignores it.
     #[must_use]
     pub fn env(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         if let Transport::Stdio { env, .. } = &mut self.transport {
@@ -269,7 +275,8 @@ impl McpServer {
         self
     }
 
-    /// With an HTTP header (an http server; ignored for stdio).
+    /// The server with an HTTP header, for an HTTP server. A server on
+    /// standard input and output ignores it.
     #[must_use]
     pub fn header(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         if let Transport::Http { headers, .. } = &mut self.transport {
@@ -283,13 +290,14 @@ impl McpServer {
         &self.name
     }
 
-    /// How it is reached.
+    /// How a harness connects to the server.
     pub fn transport(&self) -> &Transport {
         &self.transport
     }
 
-    /// The common `mcpServers` entry: `{command, args, env?}` or `{url,
-    /// headers?}`; empty `env` and `headers` are left out.
+    /// The server's entry in the common `mcpServers` object,
+    /// `{command, args, env?}` or `{url, headers?}`, without an empty `env`
+    /// or `headers`.
     pub fn to_json(&self) -> Value {
         match &self.transport {
             Transport::Stdio { command, args, env } => {
@@ -319,18 +327,19 @@ fn pairs(kv: &[(String, String)]) -> Value {
     )
 }
 
-/// A subagent: a name, a description and its system prompt.
+/// A subagent: its name, its description, and its system prompt.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Agent {
     name: String,
     description: String,
     prompt: String,
-    /// The markdown file it was read from, kept as written (KIT-17_AC-10).
+    /// The Markdown file from which the agent was read, kept as written
+    /// (`KIT-17_AC-10`).
     source_md: Option<String>,
 }
 
 impl Agent {
-    /// An agent.
+    /// An agent with the given name, description, and system prompt.
     pub fn new(
         name: impl Into<String>,
         description: impl Into<String>,
@@ -344,13 +353,15 @@ impl Agent {
         }
     }
 
-    /// The markdown agent `text`, read from `path` (for messages):
-    /// frontmatter `name` (else the file's stem) and `description`, the
-    /// body as the prompt; the text is kept as written.
+    /// The agent in the Markdown agent `text`, read from the file `path`,
+    /// which error messages give. The agent's name is the frontmatter's
+    /// `name`, else the file's stem. Its description is the frontmatter's
+    /// `description`, and its prompt is the body. The agent keeps `text` as
+    /// written.
     ///
     /// # Errors
     ///
-    /// [`Error::File`](crate::Error::File) when it has no frontmatter.
+    /// [`Error::File`](crate::Error::File) when `text` has no frontmatter.
     // sokf-implements: KIT-17_AC-10
     pub fn from_markdown(text: &str, path: &std::path::Path) -> crate::Result<Self> {
         let (front, body) = super::skill::split_frontmatter(text).ok_or_else(|| {
@@ -375,7 +386,8 @@ impl Agent {
         })
     }
 
-    /// The markdown file it was read from, when it was.
+    /// The Markdown file from which the agent was read, if it was read from
+    /// one.
     pub fn source_markdown(&self) -> Option<&str> {
         self.source_md.as_deref()
     }
@@ -395,17 +407,19 @@ impl Agent {
         &self.prompt
     }
 
-    /// The common Markdown agent: frontmatter `name`, `description`, then
-    /// `extra` (key, value), then the prompt as the body. An agent read from
-    /// a file is that file, with each `extra` key it lacks added at the end
-    /// of its frontmatter (HAR-14_AC-5).
+    /// The agent as the common Markdown agent: the frontmatter keys `name`
+    /// and `description`, then the `extra` pairs of key and value, then the
+    /// prompt as the body. For an agent read from a file, the result is that
+    /// file, with each `extra` key that its frontmatter lacks added at the
+    /// end of the frontmatter (`HAR-14_AC-5`).
     // sokf-implements: HAR-14_AC-5
     pub fn to_markdown(&self, extra: &[(&str, &str)]) -> String {
         let source = self.source_md.as_deref();
         if let Some((text, (front, _))) =
             source.and_then(|t| super::skill::split_frontmatter(t).map(|f| (t, f)))
         {
-            // `front` is a slice of `text`: the frontmatter ends where it does.
+            // `front` is a slice of `text`, so the frontmatter ends in `text`
+            // where `front` ends.
             let end = front.as_ptr() as usize - text.as_ptr() as usize + front.len();
             let mut out = text[..end].to_string();
             if !out.ends_with('\n') {
@@ -433,8 +447,8 @@ impl Agent {
     }
 }
 
-/// A slash command: a name, a description and its prompt, where
-/// `$ARGUMENTS` stands for what the user typed after it.
+/// A slash command: its name, its description, and its prompt, in which
+/// `$ARGUMENTS` means the text typed by the user after the command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Command {
     name: String,
@@ -443,7 +457,7 @@ pub struct Command {
 }
 
 impl Command {
-    /// A command.
+    /// A command with the given name, description, and prompt.
     pub fn new(
         name: impl Into<String>,
         description: impl Into<String>,
@@ -471,8 +485,8 @@ impl Command {
         &self.prompt
     }
 
-    /// The common Markdown command: frontmatter `description`, then the
-    /// prompt as the body.
+    /// The command as the common Markdown command: the frontmatter key
+    /// `description`, then the prompt as the body.
     pub fn to_markdown(&self) -> String {
         format!(
             "---\ndescription: {}\n---\n\n{}",
@@ -532,7 +546,7 @@ mod tests {
         // A line break of YAML 1.1 inside quotes is escaped.
         assert_eq!(yaml_scalar("a\u{2028}b"), "\"a\\u2028b\"");
         assert_eq!(yaml_scalar("a\u{85}b"), "\"a\\u0085b\"");
-        // Names too.
+        // A name is quoted too.
         let agent = Agent::new("no", "Reviews.", "Review.");
         assert!(
             agent.to_markdown(&[]).starts_with("---\nname: \"no\"\n"),
@@ -595,9 +609,9 @@ mod tests {
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(512))]
 
-        // The front matter that the adapter writes reads back as the text
-        // under YAML 1.2, and draws no named thing, `yaml11-value` among them,
-        // against the text quoted.
+        // The frontmatter written by the library reads back as the text
+        // under YAML 1.2, and compares as `Same` with the text in quotes,
+        // with no named thing, not even `yaml11-value`.
         // sokf-tests: KIT-17_AC-11
         #[test]
         fn a_value_of_front_matter_reads_back_as_its_text(text in arb_text()) {
@@ -607,8 +621,8 @@ mod tests {
                 .build()
                 .unwrap();
             let written = yaml_scalar(&text);
-            // A quoted value holds no character that a YAML 1.1 reader reads
-            // as a line break.
+            // A quoted value contains no character that a YAML 1.1 reader
+            // reads as a line break.
             proptest::prop_assert!(
                 written == text || !written.contains(['\u{85}', '\u{2028}', '\u{2029}']),
                 "{written:?}"
@@ -623,7 +637,8 @@ mod tests {
                 Detail::Verdict,
             );
             proptest::prop_assert_eq!(answer.verdict, Verdict::Same, "{}", ours);
-            // Equal texts answer by their bytes; any other pair by meaning.
+            // The comparer compares equal texts by their bytes, and any other
+            // pair by their meaning.
             proptest::prop_assert!(ours == quoted || matches!(answer.method, Method::Meaning { .. }), "{:?}", answer.method);
         }
     }

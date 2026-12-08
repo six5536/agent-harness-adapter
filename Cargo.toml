@@ -1,7 +1,7 @@
 [workspace]
 resolver = "3"
-# An explicit list, because a glob takes any folder under crates/, such as one
-# that a branch left behind, for a crate.
+# An explicit list, because with a glob, Cargo would take every folder under
+# `crates/` as a crate, such as a folder left behind by a branch.
 members = [
   "crates/lib/agent-harness-adapter-core",
   "crates/app/agent-harness-adapter",
@@ -11,32 +11,33 @@ members = [
 ]
 
 [workspace.package]
-version = "0.5.0"
+version = "0.6.0"
 authors = ["six5536 <10079653+six5536@users.noreply.github.com>"]
 edition = "2024"
-# The oldest toolchain that the published crates support, which the task
-# release:check:msrv checks. It stays below the pack's toolchain, because the
-# library's users build it with their own. 1.98 is the need of oxc, the parser of
-# JavaScript and TypeScript that same-same builds with its feature `javascript`.
+# The oldest toolchain supported by the published crates, checked by the task
+# `release:check:msrv`. It stays below the pack's toolchain, because the
+# library's users build the library with their own toolchain. The version is the
+# one needed by oxc, the parser of JavaScript and TypeScript added by the feature
+# `javascript` of same-same.
 rust-version = "1.98"
 license = "MIT"
 repository = "https://github.com/six5536/agent-harness-adapter"
 homepage = "https://six5536.github.io/agent-harness-adapter/"
 
 [workspace.dependencies]
-# External dependencies (alphabetical)
+# External dependencies
 clap = { version = "4.6", features = ["derive"] }
 dialoguer = { version = "0.12", default-features = false }
-# The syntax tree of JSON, whose spans let the JSON merge edit only the
-# tool's entries of a file. The same 0.x minor as same-same's, so that Cargo
-# builds one copy.
+# The JSON parser, whose syntax tree has the spans that let the JSON merge edit
+# only the tool's entries of a file. Its 0.x minor version matches same-same's,
+# so that Cargo builds one copy.
 jsonc-parser = { version = "0.34", default-features = false }
 napi = { version = "3", default-features = false, features = ["napi4"] }
 napi-build = "2"
 napi-derive = "3"
 pyo3 = { version = "0.29", features = ["abi3-py39"] }
 pyo3-build-config = "0.29"
-# The comparison by meaning and the fingerprints of the record.
+# The comparison of contents by meaning, and the fingerprints in the record.
 same-same = { version = "0.1.0", default-features = false, features = [
   "markdown",
   "json",
@@ -57,14 +58,14 @@ insta = "1.47"
 proptest = "1.11"
 
 # Internal crates
-agent-harness-adapter-bind = { path = "crates/bind/agent-harness-adapter-bind", version = "0.5.0" }
-agent-harness-adapter-core = { path = "crates/lib/agent-harness-adapter-core", version = "0.5.0" }
+agent-harness-adapter-bind = { path = "crates/bind/agent-harness-adapter-bind", version = "0.6.0" }
+agent-harness-adapter-core = { path = "crates/lib/agent-harness-adapter-core", version = "0.6.0" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
-# cargo-llvm-cov sets the `coverage_nightly` cfg in the task coverage:report:rust,
-# which runs on nightly. Declare it as expected, so that no toolchain warns that
-# it is unknown.
+# cargo-llvm-cov sets the `coverage_nightly` cfg when a test task runs with
+# --coverage, on nightly. This setting declares the cfg as expected, so that no
+# toolchain warns that it is unknown.
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage_nightly)"] }
 
 [workspace.lints.clippy]
@@ -77,39 +78,26 @@ missing_panics_doc = "allow"
 must_use_candidate = "allow"
 similar_names = "allow"
 
-# Optimise release builds for size
+# The release profile optimises the build for speed.
 [profile.release]
-opt-level = "z" # optimise for size rather than speed
+opt-level = 2 # level 3 adds little speed for a longer build, and "z" suits only a WASM build
 strip = true # strip the debug information and symbols
 lto = true # optimise at link time across all the crates
-# No `panic = "abort"`: the Python and Node bindings turn a panic into an
-# exception of their language, which needs the panic to unwind.
+# The release profile doesn't set `panic = "abort"`, because the Python and
+# Node.js bindings turn a panic into an exception of their language, which needs
+# the panic to unwind.
 codegen-units = 1 # build one code generation unit, so the compiler can optimise across the whole crate
-
-# The bindings' own crates optimise for speed, because a tool calls them in
-# its own process, where the command's size matters to no one. Cargo sets LTO
-# for the whole profile, not for one package, so the bindings keep it, and it
-# lets the compiler inline the shared library across the crates. The core
-# library keeps the size profile, because the command links it too.
-[profile.release.package.agent-harness-adapter-bind]
-opt-level = 3
-
-[profile.release.package.agent-harness-adapter-node]
-opt-level = 3
-
-[profile.release.package.agent-harness-adapter-py]
-opt-level = 3
 
 [profile.test]
 opt-level = 0
 debug = 0
 split-debuginfo = "unpacked" # on macOS, the linker skips dsymutil, which makes linking faster
 
-# Optimise the dependencies of the tests, but not the workspace crates.
-# The tests and property tests call the dependencies, such as the parsers and
+# The test profile optimises the dependencies of the tests, but not the workspace
+# crates. The tests and property tests call the dependencies, such as the parsers and
 # the regular expression engine, hundreds of times, so the dependencies build at
 # opt-level 2 instead of 0. Cargo builds them only once, and after a change to a
-# workspace crate it rebuilds only that crate, which stays quick because it is
-# not optimised.
+# workspace crate it rebuilds only that crate, which stays quick because it is not
+# optimised.
 [profile.test.package."*"]
 opt-level = 2

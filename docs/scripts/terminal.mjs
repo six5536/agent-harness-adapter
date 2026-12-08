@@ -1,11 +1,12 @@
-// The landing page's terminal: runs the built command in a
-// temporary repository with a Claude Code setup and records each scene's real
-// output in src/data/terminal.json.
+// Records the terminal output shown on the landing page. The script runs the
+// built command in a temporary repository set up for Claude Code, and writes
+// the real output of each scene to src/data/terminal.json.
 //
 //   node docs/scripts/terminal.mjs <agent-harness-adapter> [--check]
 //
-// With --check it writes nothing and fails when the recorded file is out of
-// date, so the page never shows output the command no longer gives.
+// With --check, the script writes nothing, and fails if the recorded file is
+// out of date, so that the page never shows output that the command no longer
+// prints.
 
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -28,7 +29,8 @@ const env = {
   HOME: tmp,
   PATH: `${path.dirname(bin)}${path.delimiter}${process.env.PATH}`,
   GIT_CONFIG_NOSYSTEM: "1",
-  // `ls` sorts by the locale, so one locale gives the same output everywhere.
+  // `ls` sorts by the locale, so a fixed locale gives the same order on every
+  // machine.
   LC_ALL: "C",
 };
 delete env.USERPROFILE;
@@ -47,15 +49,18 @@ function git(...args) {
   );
 }
 
-// Runs `command` (shell text) in the repository: its output, stdout and
-// stderr together as a terminal shows them, and its exit code.
+// Runs the shell text `command` in the repository, and returns its output,
+// with standard output and standard error together as a terminal shows them,
+// and its exit code.
 function sh(command, input) {
   const r = spawnSync("sh", ["-c", `exec 2>&1\n${command}`], { cwd: repo, env, input, encoding: "utf8" });
   const text = r.stdout.replaceAll(`${repo}${path.sep}`, "").replaceAll(repo, ".");
   return { text: text.trimEnd(), code: r.status };
 }
 
-// A scene line: a prompt with a command, the output, or a comment.
+// A scene's lines: a command after a prompt, a line of its output, its exit
+// code, or a comment. `run` adds a command with its output, and its exit code
+// when `exit` is set. `note` adds a comment.
 function run(lines, command, { shown = command, input, exit = false } = {}) {
   lines.push({ kind: "cmd", text: shown });
   const r = sh(command, input);
@@ -150,8 +155,9 @@ const scenes = [];
 
 {
   const lines = [];
-  // Back to what install wrote. The scene doesn't show this run, so a failure
-  // would pass unseen: stop on one.
+  // `install --force all` restores the files written by install. The scene
+  // doesn't show this run, so the script stops if it fails, because nobody
+  // would see the failure otherwise.
   const reset = run([], "agent-harness-adapter install --force all");
   if (reset.code !== 0) throw new Error(`install --force all failed:\n${reset.text}`);
   run(lines, "agent-harness-adapter uninstall");

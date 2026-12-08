@@ -1,5 +1,5 @@
-// Runs the action cache-restore: with the input phase `restore`, it restores the caches
-// before mise installs the tools, and with `build`, it turns sccache on after it.
+// Runs the action cache-restore. With the input phase `restore`, it restores the caches
+// before mise installs the tools. With `build`, it turns on sccache after mise installs them.
 
 import { homedir } from "node:os";
 import process from "node:process";

@@ -34,7 +34,7 @@ export function writeStamp(dir: string): void {
 }
 
 // Returns what is wrong with the install in `dir`, or undefined when it is up
-// to date or `dir` holds no tools.
+// to date or `dir` has no package.json.
 export function checkInstall(dir: string): string | undefined {
   if (!existsSync(join(dir, "package.json"))) {
     return undefined;

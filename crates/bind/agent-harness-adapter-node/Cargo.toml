@@ -9,14 +9,16 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
-# Tested from Node, so the Rust coverage leaves it out.
+# The crate's tests run from Node, so the Rust coverage report leaves the crate
+# out.
 [package.metadata.coverage]
 skip = true
 
 [lib]
 crate-type = ["cdylib"]
-# The addon's symbols come from Node at load time: a test binary could not
-# link them. Tested from Node (bindings/packages/agent-harness-adapter-node/test).
+# Node supplies the addon's symbols when it loads the addon, so a Rust test
+# binary can't link them. The tests are in
+# bindings/packages/agent-harness-adapter-node/test.
 test = false
 doctest = false
 

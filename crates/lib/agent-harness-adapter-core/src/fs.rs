@@ -1,5 +1,7 @@
-//! Whole-file reads and atomic writes that respect what the user set up:
-//! a symlink stays a symlink, a file keeps its permissions.
+//! Whole-file reads and atomic writes that respect what the user set up, so
+//! that a symlink stays a symlink and a file keeps its permissions. The
+//! module also finds the home directory, and gives the rules for showing
+//! and comparing paths on every system.
 
 use std::{
     fs::{self, File},
@@ -10,12 +12,12 @@ use std::{
 
 use crate::{Error, Result};
 
-/// Symlinks followed before giving up (the kernel's own limit is 40).
+/// The most symlinks that `resolve` follows. Linux's limit is also 40.
 const MAX_LINKS: usize = 40;
 
 static NEXT_TMP: AtomicU64 = AtomicU64::new(0);
 
-/// The text of `path`; `None` when absent.
+/// The text of `path`, or `None` when the file is absent.
 // sokf-implements: KIT-15_AC-1
 pub fn read_text(path: &Path) -> Result<Option<String>> {
     match fs::read_to_string(path) {
@@ -25,16 +27,17 @@ pub fn read_text(path: &Path) -> Result<Option<String>> {
     }
 }
 
-/// The user's home directory: `HOME`, else `USERPROFILE` (Windows); `None`
-/// when neither is set.
+/// The user's home directory: `HOME`, else `USERPROFILE` (Windows), skipping
+/// a variable that is empty. `None` when neither is set to a value.
 // sokf-implements: KIT-15_AC-3
 pub fn home_dir() -> Option<PathBuf> {
     home_from(|k| std::env::var_os(k))
 }
 
-/// Whether `a` and `b` name the same directory: equal, or equal once each is
-/// resolved, so a path through a symlink (macOS's `/var` is `/private/var`)
-/// or a Windows short name matches the path it stands for.
+/// Whether `a` and `b` refer to the same directory: whether they're equal,
+/// or equal after each is resolved, so that a path through a symlink, such
+/// as macOS's `/var` for `/private/var`, or a Windows short name matches the
+/// path that it refers to.
 pub fn same_dir(a: &Path, b: &Path) -> bool {
     a == b
         || matches!(
@@ -43,15 +46,17 @@ pub fn same_dir(a: &Path, b: &Path) -> bool {
         )
 }
 
-/// `path` relative to `root`, `/`-separated on every system, when it lies
-/// under `root` (and is not `root` itself). Built from the path's
-/// components, so a path that mixes `\` and `/`, as `root.join("a/b")` does on
-/// Windows, still gives `a/b`, and a `\` in a Unix file name stays. When the
-/// paths differ only through a symlink or a Windows short name, the resolved
-/// paths decide.
+/// `path` relative to `root`, with `/` between its components on every
+/// system, when `path` is under `root` and is not `root` itself. The
+/// function builds the result from the path's components, so that a path
+/// that mixes `\` and `/`, as `root.join("a/b")` does on Windows, still
+/// gives `a/b`, and a `\` in a Unix file name stays. When the paths differ
+/// only through a symlink or a Windows short name, the function compares
+/// the resolved paths.
 ///
-/// Every path shown to a user or stored in a file, relative to a root, comes
-/// from here or from [`shown`], never from `Path::display`.
+/// Every path relative to a root, shown to a user or stored in a file by the
+/// library, comes from this function or from [`shown`], never from
+/// `Path::display`.
 pub fn relative(root: &Path, path: &Path) -> Option<String> {
     let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
     let (path, root) = (abs(path), abs(root));
@@ -70,8 +75,8 @@ pub fn relative(root: &Path, path: &Path) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
-/// `path` as a user reads it: [`relative`] to `root` when it lies under it,
-/// else the whole path in the system's form.
+/// `path` as a user reads it: [`relative`] to `root` when `path` is under
+/// it, else the whole path in the system's form.
 pub fn shown(root: &Path, path: &Path) -> String {
     relative(root, path).unwrap_or_else(|| path.display().to_string())
 }
@@ -84,11 +89,12 @@ fn home_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf
         .map(PathBuf::from)
 }
 
-/// Write `contents` to `path` through a temp file and a rename, so a reader
-/// never sees half a file, creating the parent directories. When `path` is a
-/// symlink the file it points to is replaced, not the link; an existing
-/// file's permissions carry over. The temp name is unique per write, so
-/// concurrent writers never share one.
+/// Writes `contents` to `path` through a temporary file and a rename, so
+/// that a reader never sees half a file, and creates the parent
+/// directories. When `path` is a symlink, the function replaces the file
+/// that the link points to, not the link. The new file keeps the
+/// permissions of the replaced file. The name of the temporary file
+/// is unique to each write, so that concurrent writers never share one.
 // sokf-implements: KIT-15_AC-2
 pub fn write_atomic(path: &Path, contents: impl AsRef<[u8]>) -> Result<()> {
     let target = resolve(path);
@@ -109,8 +115,8 @@ pub fn write_atomic(path: &Path, contents: impl AsRef<[u8]>) -> Result<()> {
     written
 }
 
-/// Create `tmp` with `target`'s permissions (before any byte lands in it),
-/// then write `contents`.
+/// Creates `tmp` and, when `target` exists, gives `tmp` the permissions of
+/// `target`, before it writes `contents` to `tmp`.
 fn fill(tmp: &Path, target: &Path, contents: &[u8]) -> Result<()> {
     let mut f = File::create(tmp).map_err(|e| Error::io(tmp, e))?;
     if let Ok(meta) = fs::metadata(target) {
@@ -120,14 +126,14 @@ fn fill(tmp: &Path, target: &Path, contents: &[u8]) -> Result<()> {
     f.write_all(contents).map_err(|e| Error::io(tmp, e))
 }
 
-/// `path` with its symlinks followed, dangling ones included (the write then
-/// creates the file the link names).
+/// `path` after the symlinks at it are followed, dangling ones included, so
+/// that the write creates the file that a dangling link points to.
 fn resolve(path: &Path) -> PathBuf {
     let mut p = path.to_path_buf();
     for _ in 0..MAX_LINKS {
         let Ok(link) = fs::read_link(&p) else { break };
-        // A relative link is relative to the link's directory; `join` keeps
-        // an absolute one as is.
+        // A relative link is relative to the link's directory. `join` keeps
+        // an absolute link as it is.
         p = match p.parent() {
             Some(dir) => dir.join(link),
             None => link,
@@ -191,7 +197,7 @@ mod tests {
             .map(|e| e.file_name())
             .collect();
         assert_eq!(names, ["f"]);
-        // A failed rename (onto a directory) removes its temp file.
+        // After a failed rename onto a directory, no temporary file stays.
         fs::create_dir(dir.join("d")).unwrap();
         fs::write(dir.join("d/x"), "").unwrap();
         assert!(write_atomic(&dir.join("d"), "3").is_err());
@@ -214,7 +220,7 @@ mod tests {
                 .is_symlink()
         );
         assert_eq!(fs::read_to_string(dir.join("AGENTS.md")).unwrap(), "b\n");
-        // A dangling link gets its file created.
+        // A write through a dangling link creates the file that it points to.
         symlink(dir.join("sub/new.toml"), dir.join("cfg.toml")).unwrap();
         write_atomic(&dir.join("cfg.toml"), "c\n").unwrap();
         assert!(
@@ -240,7 +246,8 @@ mod tests {
             relative(root, &root.join(".tool/h.toml")).as_deref(),
             Some(".tool/h.toml")
         );
-        // Joined a component at a time, as the system separates them.
+        // A path joined one component at a time, with the system's
+        // separator.
         let nested = root.join(".claude").join("skills").join("review");
         assert_eq!(
             relative(root, &nested).as_deref(),
@@ -255,7 +262,7 @@ mod tests {
         );
     }
 
-    // On Unix `\` is a character of a file name, not a separator.
+    // On Unix, `\` is a character of a file name, not a separator.
     #[cfg(unix)]
     #[test]
     fn a_backslash_in_a_unix_name_stays() {

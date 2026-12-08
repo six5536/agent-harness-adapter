@@ -1,5 +1,5 @@
-//! `agent-harness-adapter diff`: a unified diff of each part edited by hand,
-//! from the text `install` would write to the text found.
+//! `agent-harness-adapter diff` prints a unified diff of each part edited by
+//! hand, from the text that `install` would write to the text found.
 
 use agent_harness_adapter_core::{Edit, cli, edits, harness::expand, installed};
 use clap::Args;

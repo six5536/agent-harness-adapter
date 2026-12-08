@@ -20,7 +20,7 @@ inputs:
 runs:
   using: composite
   steps:
-    # A job that names its tools uses only those, because mise refuses to install a tool
+    # A job that lists its tools uses only those, because mise refuses to install a tool
     # while a tool that its backend uses and the mise files pin is missing, such as the
     # sccache of the Rust pack for a cargo: tool.
     - name: Keep the tools in one folder
@@ -36,9 +36,9 @@ runs:
           # npm writes a log of each run into its cache by default, which would change the
           # cache of the tools in every job.
           echo "npm_config_logs_dir=$RUNNER_TEMP/npm-logs"
-          echo "MISE_DISABLE_TOOLS=${MISE_DISABLE_TOOLS:+$MISE_DISABLE_TOOLS,}npm:@anthropic-ai/claude-code"
+          echo "MISE_DISABLE_TOOLS=${MISE_DISABLE_TOOLS:+$MISE_DISABLE_TOOLS,}claude"
           set -f
-          # MISE_ENABLE_TOOLS names each tool without its version, such as node of
+          # MISE_ENABLE_TOOLS lists each tool without its version, such as node for
           # node@22, but keeps the scope of a package, such as npm:@scope/name.
           # shellcheck disable=SC2086 # Each word of the list is a tool.
           set -- $JOB_TOOLS

@@ -1,5 +1,6 @@
-// Tests how store.mts calls the AWS CLI: the environment and the settings of every call,
-// and the upload that the store refuses, which it tries again.
+// Tests how store.mts calls the AWS CLI: the environment and the settings of every call, an
+// upload refused by the store, which store.mts tries again, and a restore that couldn't
+// read the key's ETag or time of writing.
 
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -39,7 +40,7 @@ test("every call of the AWS CLI gets the store's keys, checksums only where requ
   }
 });
 
-// A double of the store that refuses the first uploads, as R2 can.
+// A double of the store that refuses the first `times` uploads, as R2 can.
 function refuse(times: number): (call: Call) => Partial<Result> {
   let refused = 0;
   return (call: Call) => {
@@ -79,7 +80,8 @@ test("a restore that couldn't read the key's ETag or time takes no later save fo
   let restored = false;
   const run = scratch((call) => {
     if (call.args[1] === "head-object") {
-      // The restore's HEAD prints what doesn't parse, and the save's a full answer.
+      // The restore's HEAD prints output that doesn't parse, and the save's HEAD prints a
+      // full answer.
       return restored
         ? { stdout: JSON.stringify({ ETag: '"e"', LastModified: "2026-01-01T00:00:00+00:00" }) }
         : { stdout: "not JSON" };

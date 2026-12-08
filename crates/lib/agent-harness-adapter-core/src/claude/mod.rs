@@ -1,5 +1,5 @@
-//! Claude Code: [`Claude`], the harness, and [`instructions_file`], its
-//! rule for the instructions file it reads.
+//! Claude Code: [`Claude`], the harness, and [`instructions_file`], which
+//! chooses the instructions file read by Claude Code.
 
 mod adapter;
 

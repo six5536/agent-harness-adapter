@@ -1,5 +1,5 @@
 //! Migration from Claude Code (AHA-9): when the first install writes the
-//! CONFIG, Claude Code's setup moves into the standard places, so every
+//! CONFIG, Claude Code's setup moves into the standard sources, so every
 //! agent gets it; the install that follows points or copies it back.
 
 use std::{
@@ -46,7 +46,7 @@ impl Plan {
     /// shown as `kit_fs::shown` gives it, as the rest of the output.
     pub fn describe(&self, base: &Path) -> String {
         let rel = |p: &Path| kit_fs::shown(base, p);
-        let mut out = String::from("Claude Code's setup to move into the standard places:\n");
+        let mut out = String::from("Claude Code's setup to move into the standard sources:\n");
         for m in &self.moves {
             let _ = writeln!(out, "  {}: {} -> {}", m.what, rel(&m.from), rel(&m.to));
         }
@@ -65,7 +65,7 @@ impl Plan {
     }
 }
 
-/// Where Claude Code's setup and the standard places are at `scope`.
+/// Where Claude Code's setup and the standard sources are at `scope`.
 struct Places {
     claude_md: PathBuf,
     settings: PathBuf,
@@ -120,7 +120,7 @@ pub fn plan(scope: Scope, root: &Path) -> Result<Plan> {
         ),
         (
             root.join(".mcp.json"),
-            ".mcp.json (already a standard place)",
+            ".mcp.json (already a standard source)",
         ),
     ] {
         if path.exists() {
@@ -282,8 +282,8 @@ fn kit_fs_error(path: &Path, e: std::io::Error) -> Error {
     agent_harness_adapter_core::Error::io(path, e).into()
 }
 
-/// The groups of `hooks` in `.claude/settings.json` under the seven events,
-/// made only of command entries, into the hooks file; the rest stay.
+/// The groups of `hooks` in `.claude/settings.json` under the hook events,
+/// made only of command entries, into the hooks file. The other groups stay.
 fn hooks(p: &Places, plan: &mut Plan) -> Result<()> {
     let Some(text) = read(&p.settings)? else {
         return Ok(());

@@ -1,16 +1,17 @@
-//! `agent-harness-adapter`'s errors: the library's, IO on its own streams, and usage
-//! mistakes clap cannot see.
+//! The errors of `agent-harness-adapter`: the library's errors, IO errors on
+//! the standard streams, and mistakes in the arguments that clap can't detect.
 
 use std::{fmt, io};
 
 /// What can make an `agent-harness-adapter` command fail.
 #[derive(Debug)]
 pub enum Error {
-    /// From the library: a refusal, a manifest mistake, file IO.
+    /// An error from the library, such as a refusal, a mistake in a
+    /// manifest, or a failed file operation.
     Core(agent_harness_adapter_core::Error),
-    /// Reading stdin or writing stdout.
+    /// Reading stdin, or writing stdout or stderr.
     Io(io::Error),
-    /// A mistake in the arguments, e.g. no home directory for user scope.
+    /// A mistake in the arguments, such as user scope with no home directory.
     Usage(String),
 }
 

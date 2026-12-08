@@ -5,19 +5,18 @@ use std::{fmt, io, path::PathBuf};
 use crate::harness::Scope;
 
 // sokf:begin error
-/// Everything that can go wrong in the library. Every variant but [`Error::Io`]
-/// and [`Error::Internal`] is a refusal: `install` returns it before any
-/// write.
+/// The errors of the library. Every variant but [`Error::Io`] and
+/// [`Error::Internal`] is a refusal: `install` returns it before any write.
 // sokf-implements: KIT-16_AC-1
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
-    /// A scope name that is not `project` or `user`.
+    /// A scope name that is not `project`, `user`, or `local`.
     UnknownScope {
         /// The name given.
         name: String,
     },
-    /// A hook event name that is not one of [`Event`](crate::hook::Event)'s.
+    /// A hook event name that no [`Event`](crate::hook::Event) has.
     UnknownEvent {
         /// The name given.
         name: String,
@@ -34,24 +33,26 @@ pub enum Error {
         /// The scope given.
         scope: Scope,
     },
-    /// A part name (e.g. in `--force`) no named harness's profile has.
+    /// A part name, such as one given to `--force`, that the profile of no
+    /// named harness has.
     UnknownPart {
-        /// The harness, or the harnesses named, comma-separated.
+        /// The harness, or the named harnesses separated by commas.
         harness: String,
         /// The part name given.
         part: String,
     },
-    /// A forced part that a harness declines in the tool's config.
+    /// A forced part that the user declined for a harness in the tool's
+    /// configuration.
     DeclinedPart {
-        /// The harness that declines it.
+        /// The harness for which the user declined the part.
         harness: String,
         /// The part name given.
         part: String,
-        /// Where the part is declined, e.g. `.tool/config.toml`.
+        /// Where the user declined the part, such as `.tool/config.toml`.
         store: String,
     },
-    /// No file holds the tool's block at a scope where the tool's kept text
-    /// has no standard file to go to ([`keep_instructions`]).
+    /// No file contains the tool's block, at a scope where
+    /// [`keep_instructions`] has no standard file for the kept text.
     ///
     /// [`keep_instructions`]: crate::harness::keep_instructions
     NoBlock {
@@ -60,37 +61,56 @@ pub enum Error {
         /// The scope given.
         scope: Scope,
     },
-    /// A text to keep that holds a line of a block's markers, which would
-    /// make it a block ([`keep_instructions`]).
+    /// A text to keep that contains a marker line of a block, which would
+    /// make the text a block ([`keep_instructions`]).
     ///
     /// [`keep_instructions`]: crate::harness::keep_instructions
     MarkedText {
         /// The marker line.
         line: String,
     },
-    /// Something a harness cannot do, e.g. an answer it cannot express for
-    /// an event.
+    /// Instructions handed over by a tool, not read from a source, that
+    /// contain a marker line of a block, which would end the tool's block
+    /// early or start another block (`KIT-17_AC-12`).
+    MarkedInstructions {
+        /// The marker line.
+        line: String,
+    },
+    /// A text handed over by a tool, its instructions or a text to keep,
+    /// that leaves a code fence open, which would hide the blocks after it
+    /// (`KIT-17_AC-12`, `KIT-27_AC-7`).
+    OpenFence {
+        /// Which text: `the instructions` or `the text to keep`.
+        text: String,
+        /// The line that opens the fence.
+        line: String,
+    },
+    /// Something that a harness cannot do, such as an answer that it cannot
+    /// give at an event.
     Unsupported {
         /// The harness id.
         harness: String,
-        /// What it cannot do, e.g. `answer deny at stop`.
+        /// What the harness cannot do, such as `answer deny at stop`.
         what: String,
     },
-    /// A file the library must read does not parse or has the wrong shape.
+    /// A file that the library must read, and that does not parse or has the
+    /// wrong shape.
     File {
         /// The file, as the tool shows it.
         file: String,
         /// What is wrong with it.
         message: String,
     },
-    /// A refusal from the tool's own [`ExternalPart`] or [`DeclinedStore`].
+    /// A refusal from the tool's own [`ExternalPart`] or [`DeclinedStore`],
+    /// or a refusal by [`follow`] of a request that it cannot serve.
     ///
     /// [`ExternalPart`]: crate::harness::ExternalPart
     /// [`DeclinedStore`]: crate::harness::DeclinedStore
+    /// [`follow`]: crate::follow()
     Refused(String),
     /// An I/O failure on `path`.
     Io {
-        /// The path being operated on.
+        /// The path of the failed operation.
         path: PathBuf,
         /// The underlying I/O error.
         source: io::Error,
@@ -109,7 +129,8 @@ impl Error {
         }
     }
 
-    /// An [`Error::File`]: `file` (as the tool shows it) and what is wrong.
+    /// An [`Error::File`] for `file`, as the tool shows it, with `message`,
+    /// what is wrong with the file.
     pub fn file(file: impl Into<String>, message: impl Into<String>) -> Self {
         Error::File {
             file: file.into(),
@@ -143,6 +164,15 @@ impl fmt::Display for Error {
             }
             Error::MarkedText { line } => {
                 write!(f, "the text to keep holds a block's marker: `{line}`")
+            }
+            Error::MarkedInstructions { line } => {
+                write!(f, "the instructions hold a block's marker: `{line}`")
+            }
+            Error::OpenFence { text, line } => {
+                write!(
+                    f,
+                    "{text}: the code fence opened by the line {line:?} never closes"
+                )
             }
             Error::Unsupported { harness, what } => {
                 write!(f, "harness `{harness}` cannot {what}")
@@ -216,6 +246,19 @@ mod tests {
                     what: "answer context at stop".into(),
                 },
                 "harness `copilot` cannot answer context at stop",
+            ),
+            (
+                Error::MarkedInstructions {
+                    line: "<!-- /x:harness -->".into(),
+                },
+                "the instructions hold a block's marker: `<!-- /x:harness -->`",
+            ),
+            (
+                Error::OpenFence {
+                    text: "the instructions".into(),
+                    line: "```text".into(),
+                },
+                "the instructions: the code fence opened by the line \"```text\" never closes",
             ),
             (
                 Error::file("a.json", "is not a JSON object"),

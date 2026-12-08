@@ -1,5 +1,5 @@
-// The runner of the tests of cache-s3.mts and bound.mts: a scratch job whose commands a
-// function answers, and doubles of the store.
+// The runner of the tests of cache-s3.mts and bound.mts: a scratch job whose commands are
+// answered by a function, and doubles of the store.
 
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,7 +19,7 @@ export const settingsEnv: Env = {
   RUNNER_ARCH: "X64",
 };
 
-// The size of each archive that the double of zstd writes, which a test can change.
+// The size of each archive written by the double of zstd, which a test can change.
 export const sizes = { archive: 1000 };
 
 export interface Call {
@@ -29,7 +29,7 @@ export interface Call {
 
 const roots: string[] = [];
 
-// A new folder of its own, which the tests delete when they end.
+// A new temporary folder, which is deleted after the tests end.
 export function scratchFolder(prefix: string): string {
   const folder = mkdtempSync(join(tmpdir(), prefix));
   roots.push(folder);
@@ -41,8 +41,8 @@ after(() => {
   }
 });
 
-// A scratch runner with a home, a workspace, and a temporary folder, whose commands a
-// function answers, and which records each call and each line of the log.
+// A scratch runner with a home, a workspace, and a temporary folder. A function answers its
+// commands, and the runner records each call and each line of the log.
 export function scratch(
   answer: (call: Call) => Partial<Result> = () => ({}),
   env: Env = settingsEnv,
@@ -70,8 +70,8 @@ export function scratch(
       calls.push(call);
       return { status: 0, stdout: "", stderr: "", ...answer(call) };
     },
-    // The double runs each program of a pipe as a call of its own, and a zstd that writes an
-    // archive writes one of `archiveSize` bytes.
+    // The double runs each program of a pipe as a separate call, and a zstd that writes an
+    // archive writes one of `sizes.archive` bytes.
     pipe: (from, to) => {
       const results: [Result, Result] = [
         context.run(from.command, from.args, from),
@@ -86,7 +86,7 @@ export function scratch(
     log: (line) => {
       lines.push(line);
     },
-    // A try again of an upload waits for nothing.
+    // A new try of an upload doesn't wait.
     wait: () => Promise.resolve(),
   };
   return { context, calls, lines, envFile, dirs };
@@ -98,7 +98,7 @@ export const missing: Partial<Result> = {
     'fatal error: An error occurred (404) when calling the HeadObject operation: Key "x" does not exist',
 };
 
-// The double of a store that holds the keys that `held` matches.
+// The double of a store that has each key matched by `held`.
 export function store(held: (key: string) => boolean): (call: Call) => Partial<Result> {
   return (call) => {
     if (call.command !== "aws") {
@@ -120,9 +120,9 @@ function key(url: string): string {
   return url.replace("s3://ci-cache/", "");
 }
 
-// A double of the store that keeps the baseline of each key that a save wrote, which a
-// test can fill, and its ETag, which each upload changes, as a test can, and that answers a
-// HEAD with both.
+// A double of the store. It keeps the baseline of each key written by a save, in `objects`,
+// which a test can fill, and the key's ETag, in `etags`, which each upload changes and a
+// test can set. It answers a HEAD with both.
 export function memoryStore(
   objects: Map<string, string>,
   etags = new Map<string, string>(),

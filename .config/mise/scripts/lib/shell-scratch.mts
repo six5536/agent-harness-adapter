@@ -1,5 +1,6 @@
-// A scratch git repository in a temporary folder for the tests of the shell scripts,
-// format-shell.mts and lint-shell.mts, which run the real git, shfmt, and shellcheck.
+// A scratch git repository in a temporary folder for the tests of format-shell.mts,
+// lint-shell.mts, and lib/shell-files.mts, which run the real git, shfmt, and
+// shellcheck.
 
 import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
@@ -26,13 +27,13 @@ function scratchEnv(base: string): NodeJS.ProcessEnv {
   };
 }
 
-// Runs `body` in a new folder that holds `files`, each path relative to the folder,
-// an empty .shellcheckrc, which shellcheck reads in place of any in a folder above or
-// in the home folder, and an .editorconfig with `root = true`, which keeps shfmt from
-// reading one in a folder above, so that no setting of the machine changes a finding
-// or a format. A test's own .editorconfig starts with `root = true` too. The
-// folder is a git repository with no commit, unless `git` is false. `body` gets the
-// folder and the environment to run git and the scripts in.
+// Runs `body` in a new folder that contains `files`, each path relative to the folder,
+// an empty .shellcheckrc, which shellcheck reads instead of any in a folder above or in
+// the home folder, and an .editorconfig with `root = true`, which keeps shfmt from
+// reading one in a folder above. No setting of the machine then changes a finding or a
+// format. A test's own .editorconfig starts with `root = true` too. The folder is a git
+// repository with no commit, unless `git` is false. `body` gets the folder and the
+// environment to run git and the scripts in.
 export function inScratch<T>(
   files: Record<string, string>,
   body: (dir: string, env: NodeJS.ProcessEnv) => T,

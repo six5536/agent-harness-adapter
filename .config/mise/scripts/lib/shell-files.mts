@@ -1,10 +1,10 @@
 // Lists the shell scripts of the project for format-shell.mts and lint-shell.mts: the
 // files that git tracks or would add, which shfmt finds to be shell scripts. git lists
 // the files, so that a file that git ignores, such as a clone in an ignored folder,
-// stays out, and `shfmt -f` keeps the shell scripts among them, by their extension or
-// their shebang, and leaves out each whose path a section of EditorConfig with
-// `ignore = true` matches, such as `[vendor/**]`. A section that names only a folder,
-// such as `[vendor]`, matches no path that shfmt gets, as it matches a folder only in
+// stays out. `shfmt -f` keeps the shell scripts among them, by their extension or their
+// shebang. It leaves out each file whose path matches a section of EditorConfig with
+// `ignore = true`, such as `[vendor/**]`. A section that gives only a folder, such as
+// `[vendor]`, matches no path that shfmt gets, because it matches a folder only in
 // shfmt's walk.
 
 import { spawnSync } from "node:child_process";
@@ -12,7 +12,7 @@ import { lstatSync } from "node:fs";
 
 // The longest list of paths in one run of a tool: half of the 32,767 characters of a
 // Windows command line, which leaves room for the path of the tool and the quotes
-// around each path that holds a space.
+// around each path that contains a space.
 export const MAX_CHARS = 16_000;
 
 export interface Outcome {
@@ -29,7 +29,7 @@ export interface Listing {
   files: string[];
 }
 
-// The lines of `output`, without the empty ones. A line can hold spaces.
+// The lines of `output`, without the empty ones. A line can contain spaces.
 export function lines(output: string): string[] {
   return output.split(/\r?\n/u).filter((line) => line !== "");
 }
@@ -40,7 +40,7 @@ export function nulFields(output: string): string[] {
 }
 
 // `files` split into batches whose paths add up to at most `maxChars` characters, with
-// a space between each pair. A path longer than `maxChars` is a batch of its own.
+// a space between each pair. A path longer than `maxChars` is a batch by itself.
 export function batches(files: string[], maxChars: number = MAX_CHARS): string[][] {
   const result: string[][] = [];
   let batch: string[] = [];
@@ -62,9 +62,9 @@ export function batches(files: string[], maxChars: number = MAX_CHARS): string[]
   return result;
 }
 
-// Whether `path` is a regular file. A symbolic link isn't, as shfmt's walk skips it,
-// and neither is a folder, such as a submodule, a nested repository, or a tracked file
-// that the working tree has deleted.
+// Whether `path` is a regular file. A symbolic link isn't, because shfmt's walk skips
+// it. Neither is a folder, such as a submodule or a nested repository, nor a missing
+// path, such as a tracked file that the working tree has deleted.
 export function isRegularFile(path: string): boolean {
   try {
     return lstatSync(path).isFile();
@@ -76,9 +76,9 @@ export function isRegularFile(path: string): boolean {
 // The shell scripts below the current folder that git tracks or would add, with a
 // failing status where git or a run of shfmt fails. A run of shfmt that fails, such as
 // on a file that it can't read, still gives the scripts that it found, and the other
-// batches still run, so that the task reads every other script. `isFile` keeps the
-// paths that shfmt reads, because shfmt fails on a path that doesn't exist and walks a
-// folder.
+// batches still run, so that the task reads every other script. `isFile` keeps only
+// the regular files for shfmt, because shfmt fails on a path that doesn't exist and
+// walks a folder.
 export function listShellFiles(
   run: Runner,
   maxChars: number = MAX_CHARS,
@@ -116,7 +116,7 @@ export function listShellFiles(
 }
 
 // Lists the shell scripts, and runs `command` with `flags` on each batch of them,
-// after `--`, so that it reads every script that the listing found. It returns the
+// after `--`, so that it reads every script found by the listing. It returns the
 // status of the listing when the listing fails, and otherwise the status of the first
 // run of `command` that fails, or 0. It runs `command` only when there is a script.
 export function runOnShellFiles(
@@ -142,7 +142,7 @@ export function runOnShellFiles(
 export function spawnRunner(command: string, args: string[], capture: boolean): Outcome {
   const result = spawnSync(command, args, {
     encoding: "utf8",
-    // git lists every file of a large repository.
+    // The buffer fits git's list of every file of a large repository.
     maxBuffer: 2 ** 30,
     stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit",
   });

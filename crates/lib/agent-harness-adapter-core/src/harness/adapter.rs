@@ -1,4 +1,5 @@
-//! The contract every harness implements, and the built-in harnesses.
+//! The trait implemented by every harness, the context in which a harness
+//! renders and reads, and the built-in harnesses.
 
 use std::{
     collections::BTreeSet,
@@ -15,68 +16,109 @@ use crate::{
 };
 
 // sokf:begin harness
-/// An agent harness: where it reads a tool's integration and how it talks
-/// to hooks. The library's own harnesses are in [`builtin`]; a tool may add its
-/// own, and [`install`](crate::harness::install), [`status`](crate::harness::status)
-/// and the hook functions work with it unchanged.
+/// An agent harness: where it reads each item of a tool's integration, and
+/// the form of the input that it sends a hook and of the answer that it
+/// reads back. The library's harnesses are in [`builtin`]. A tool can add
+/// another harness, and [`install`](crate::harness::install),
+/// [`status`](crate::harness::status), and the hook functions work with it
+/// unchanged.
 // sokf-implements: KIT-18_AC-1
 // sokf-implements: KIT-18_AC-3
 pub trait Harness: Debug + Send + Sync {
-    /// The harness's id, e.g. `claude`: the name users give, and `{harness}`
-    /// in a hook command.
+    /// The harness's id, such as `claude`: the name that users give the
+    /// harness, and the value of `{harness}` in a hook command.
     fn id(&self) -> &str;
 
-    /// The scopes it has files at.
+    /// The scopes at which the harness has files.
     fn scopes(&self) -> &[Scope];
 
-    /// The parts for `integration`'s items at `cx`, at most one per item,
-    /// each named by its item ([`Item::as_str`]). An item the harness
-    /// cannot take at the scope has no part.
+    /// The parts for the items of `integration` at `cx`: at most one part
+    /// for each item, with the item's name ([`Item::as_str`]). An item that
+    /// the harness doesn't support at the scope has no part.
     // sokf-implements: KIT-18_AC-4
     fn render(&self, integration: &Integration, cx: &Context) -> Result<Vec<Part>>;
 
-    /// The locations it loads for `item` at `cx`: those it always loads
-    /// (which must include where it renders the item) and those it may
-    /// load.
+    /// The locations from which the harness loads `item` at `cx`: those
+    /// that it always loads, which must include the location where it
+    /// renders the item, and those that it might load.
     fn reads(&self, item: Item, cx: &Context) -> Result<Reads>;
 
-    /// The hook events it runs commands for: every [`Event`] unless it says
-    /// otherwise.
+    /// The hook events for which the harness runs commands. By default,
+    /// every [`Event`] but a sub-agent's start and stop, which a harness
+    /// that runs them lists itself.
     fn hook_events(&self) -> &[Event] {
-        &Event::ALL
+        &crate::common::MAIN_EVENTS
     }
 
-    /// `text`, the input it sent a hook for `event`, as a [`HookInput`].
+    /// `text`, the input sent by the harness to a hook for `event`, as a
+    /// [`HookInput`].
     fn parse_hook(&self, event: Event, text: &str) -> serde_json::Result<HookInput>;
 
-    /// `answer` to `event` in its form; [`Error::Unsupported`](crate::Error::Unsupported)
-    /// when it cannot express it.
+    /// `answer` to `event`, in the harness's form, or
+    /// [`Error::Unsupported`](crate::Error::Unsupported) when the harness
+    /// can't express the answer.
     fn answer(&self, event: Event, answer: &Answer) -> Result<Output>;
 
-    /// What the user still has to do after an install, from its parts'
-    /// results, e.g. trust the folder.
+    /// What the user still has to do after an install, such as trust the
+    /// folder, found from the results of the harness's parts.
     // sokf-implements: KIT-20_AC-1
     fn notes(&self, cx: &Context, parts: &[PartResult]) -> Vec<String> {
         let _ = (cx, parts);
         Vec::new()
     }
 
-    /// The program that runs the harness, e.g. `claude`, looked for on
-    /// `PATH` to tell whether the user has it; `None` when it has none.
+    /// The files needed by the harness to load `parts`, which an install at
+    /// `cx` creates if they are absent. `parts` are the parts of the
+    /// harness's profile not declined by the user. For example, Claude
+    /// Code needs a `CLAUDE.md` that imports `AGENTS.md` to load the
+    /// instructions in `AGENTS.md`. No record lists
+    /// these files, so no tool owns them, and an uninstall leaves them.
+    /// In this call, `cx.rendered` is empty, because each part already gives
+    /// the location where the harness renders its item. By default, none.
+    // sokf-implements: HAR-1_AC-9
+    fn companions(&self, cx: &Context, parts: &[Part]) -> Vec<Companion> {
+        let _ = (cx, parts);
+        Vec::new()
+    }
+
+    /// The companion files kept by an uninstall at `cx`, so that the harness
+    /// still loads what the uninstall leaves for other tools. For example,
+    /// Claude Code needs a `CLAUDE.md` that imports `AGENTS.md` when
+    /// `AGENTS.md` still contains another tool's block. Given a path relative
+    /// to the root, `before` returns the file's text before the uninstall,
+    /// and `after` the text planned for the file by the uninstall. Each
+    /// returns `None` when the file is absent at that point. By default,
+    /// none.
+    // sokf-implements: HAR-1_AC-10
+    fn kept_companions(
+        &self,
+        cx: &Context,
+        before: &dyn Fn(&str) -> Option<String>,
+        after: &dyn Fn(&str) -> Option<String>,
+    ) -> Vec<Companion> {
+        let _ = (cx, before, after);
+        Vec::new()
+    }
+
+    /// The program that runs the harness, such as `claude`, or `None` when
+    /// the harness has no program. The library looks for the program on
+    /// `PATH` to tell whether the user has the harness.
     // sokf-implements: KIT-18_AC-1
     fn program(&self) -> Option<&str> {
         None
     }
 
-    /// `call`, one of its tool calls, as Claude Code would name it and give
-    /// its input (KIT-11_AC-9). By default, named by its kind.
+    /// `call`, one of the harness's tool calls, with the name and the input
+    /// that Claude Code would give it (`KIT-11_AC-9`). By default, the call is
+    /// named after its kind.
     fn claude_tool(&self, call: &ToolCall) -> ToolCall {
         claude_names::by_kind(call)
     }
 
-    /// Whether the files under `cx`'s root show the harness in use (its own
-    /// directory or instructions file), so a tool that follows the project
-    /// reaches it (HAR-16, KIT-28). By default, not in use.
+    /// Whether the files under the root of `cx`, such as the harness's own
+    /// directory or instructions file, show that the project uses the
+    /// harness, so that `follow` includes it (`HAR-16`, `KIT-28`). By
+    /// default, `false`.
     // sokf-implements: HAR-16_AC-1
     fn used(&self, cx: &Context) -> bool {
         let _ = cx;
@@ -86,8 +128,8 @@ pub trait Harness: Debug + Send + Sync {
 // sokf:end harness
 
 // sokf:begin context
-/// What a harness renders for and reads at: the tool, the scope and its
-/// root, and the user's home.
+/// What a harness renders for and reads from: the tool, the scope and its
+/// root, and the user's home directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Context {
@@ -95,21 +137,23 @@ pub struct Context {
     pub tool: String,
     /// The scope.
     pub scope: Scope,
-    /// The scope's root: the project, or the home directory.
+    /// The scope's root: the project's directory, or the home directory.
     pub root: PathBuf,
-    /// The home directory, when known (a project setting may live there).
+    /// The home directory, when known. A setting of a project can be in a
+    /// file there.
     pub user_root: Option<PathBuf>,
     /// The locations, relative to the root, where the other harnesses of
-    /// the run render the parts they do not decline, at a context without
-    /// this set: what an install may create beside the harness's own parts.
-    /// A harness's choice made from this set is not in it. Empty outside a
-    /// run.
+    /// the run render their parts that the user didn't decline, as they
+    /// render them at a context with this set empty. These are the locations
+    /// that an install can create besides the harness's own parts. A
+    /// location that a harness chooses because of this set isn't in it.
+    /// Empty outside a run.
     pub rendered: BTreeSet<String>,
 }
 // sokf:end context
 
 impl Context {
-    /// A context.
+    /// A context with no rendered locations.
     pub fn new(
         tool: impl Into<String>,
         scope: Scope,
@@ -125,13 +169,14 @@ impl Context {
         }
     }
 
-    /// `rel` (relative to the root, `/`-separated) as a path.
+    /// `rel`, a `/`-separated path relative to the root, as a path under
+    /// the root.
     pub fn path(&self, rel: &str) -> PathBuf {
         self.root.join(rel)
     }
 
-    /// `path` relative to the root, `/`-separated, when it is under it (and
-    /// not the root itself).
+    /// `path` relative to the root and `/`-separated, when the path is
+    /// under the root and isn't the root itself.
     pub fn relative(&self, path: &Path) -> Option<String> {
         crate::fs::relative(&self.root, path)
     }
@@ -142,32 +187,35 @@ impl Context {
     }
 
     /// Whether `rel` is a file under the root, or a location where another
-    /// harness of the run renders a part, so a file once the run installs.
+    /// harness of the run renders a part, and so a file after the run
+    /// installs.
     // sokf-implements: KIT-19_AC-9
     pub fn is_file_or_rendered(&self, rel: &str) -> bool {
         self.is_file(rel) || self.rendered.contains(rel)
     }
 
-    /// The home directory joined with `rel`, when the home is known.
+    /// The home directory joined with `rel`, when the home directory is
+    /// known.
     pub fn user_path(&self, rel: &str) -> Option<PathBuf> {
         self.user_root.as_deref().map(|h: &Path| h.join(rel))
     }
 }
 
 // sokf:begin reads
-/// The locations a harness loads for an item, relative to the root.
+/// The locations from which a harness loads an item, relative to the root.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Reads {
-    /// Loaded whenever they exist.
+    /// The locations loaded whenever they exist.
     pub always: Vec<String>,
-    /// Loaded in some setups (a setting, one of the harness's front ends).
+    /// The locations loaded only in some setups, such as with a setting or
+    /// in one of the harness's front ends.
     pub maybe: Vec<String>,
 }
 // sokf:end reads
 
 impl Reads {
-    /// Always loads `locations`.
+    /// A `Reads` with `locations` in `always`, and nothing in `maybe`.
     pub fn always<I: IntoIterator<Item = S>, S: Into<String>>(locations: I) -> Self {
         Reads {
             always: locations.into_iter().map(Into::into).collect(),
@@ -175,7 +223,7 @@ impl Reads {
         }
     }
 
-    /// Also may load `locations`.
+    /// The `Reads` with `locations` added to `maybe`.
     #[must_use]
     pub fn maybe<I: IntoIterator<Item = S>, S: Into<String>>(mut self, locations: I) -> Self {
         self.maybe.extend(locations.into_iter().map(Into::into));
@@ -187,15 +235,40 @@ impl Reads {
         self.always.iter().any(|l| l == location)
     }
 
-    /// Whether `location` is loaded, always or maybe.
+    /// Whether `location` is always loaded or might be loaded.
     pub fn may_load(&self, location: &str) -> bool {
         self.loads(location) || self.maybe.iter().any(|l| l == location)
     }
 }
 
-/// Every built-in harness, in a stable order: the most specific first, the
-/// generic `agents` last, so a shared location is written by a harness of
-/// its own.
+/// A file needed by a harness in addition to its parts, which an install
+/// creates if the file is absent ([`Harness::companions`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Companion {
+    /// The file's path, relative to the root.
+    pub path: String,
+    /// The file's text.
+    pub text: String,
+    /// The note given by an install when it creates the file.
+    pub note: String,
+}
+
+impl Companion {
+    /// A companion file at `path` with `text`, whose creation an install
+    /// reports with `note`.
+    pub fn new(path: impl Into<String>, text: impl Into<String>, note: impl Into<String>) -> Self {
+        Companion {
+            path: path.into(),
+            text: text.into(),
+            note: note.into(),
+        }
+    }
+}
+
+/// Every built-in harness, in a stable order: the most specific first and
+/// the generic `agents` last, so that a shared location is written by the
+/// harness to which the location belongs.
 // sokf-implements: KIT-18_AC-2
 pub fn builtin() -> Vec<Arc<dyn Harness>> {
     vec![
@@ -250,6 +323,42 @@ mod tests {
         }
         assert!(find("nope").is_none());
     }
+
+    // sokf-tests: KIT-11_AC-1
+    #[test]
+    fn each_harness_leaves_out_the_events_that_it_lacks() {
+        use crate::integration::Hook;
+        let dir = crate::test_support::temp_dir("har-lacks");
+        let base = || Integration::new().hook(Hook::new(Event::Stop, "t hook {harness} {event}"));
+        for scope in [Scope::Project, Scope::User] {
+            let cx = Context::new("t", scope, &dir, Some(dir.clone()));
+            for h in builtin() {
+                if !h.scopes().contains(&scope) {
+                    continue;
+                }
+                let want = h.render(&base(), &cx).unwrap();
+                for e in Event::ALL
+                    .into_iter()
+                    .filter(|e| !h.hook_events().contains(e))
+                {
+                    let got = h
+                        .render(&base().hook(Hook::new(e, "t hook {harness} {event}")), &cx)
+                        .unwrap();
+                    assert_eq!(got.len(), want.len(), "{} at {e}", h.id());
+                    for (g, w) in got.iter().zip(&want) {
+                        assert!(g.same_content(w), "{} writes a hook at {e}", h.id());
+                    }
+                }
+            }
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        // Only Claude Code and Codex run a sub-agent's hooks.
+        for h in builtin() {
+            let runs = h.hook_events().contains(&Event::SubagentStart);
+            assert_eq!(runs, ["claude", "codex"].contains(&h.id()), "{}", h.id());
+            assert_eq!(h.hook_events().contains(&Event::SubagentStop), runs);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -267,7 +376,7 @@ mod properties {
         (
             prop::option::of("[a-z ]{1,12}"),
             prop::collection::vec("[a-z]{1,6}", 0..3),
-            prop::collection::vec(0usize..7, 0..3),
+            prop::collection::vec(0..Event::ALL.len(), 0..3),
             prop::bool::ANY,
             prop::bool::ANY,
         )
@@ -324,6 +433,8 @@ mod properties {
             "conversation_id",
             "event",
             "continuing",
+            "agent_id",
+            "agent_type",
             "x",
         ]);
         prop::collection::btree_map(keys, leaf, 0..6)
@@ -335,7 +446,7 @@ mod properties {
 
         // sokf-tests: HAR_P-1
         #[test]
-        fn answers_are_well_formed(event in 0usize..7, answer in arb_answer()) {
+        fn answers_are_well_formed(event in 0..Event::ALL.len(), answer in arb_answer()) {
             for h in builtin() {
                 let event = Event::ALL[event];
                 match h.answer(event, &answer) {
@@ -351,7 +462,7 @@ mod properties {
 
         // sokf-tests: HAR_P-3
         #[test]
-        fn any_object_parses(event in 0usize..7, raw in arb_object()) {
+        fn any_object_parses(event in 0..Event::ALL.len(), raw in arb_object()) {
             for h in builtin() {
                 let input = h.parse_hook(Event::ALL[event], &raw.to_string()).unwrap();
                 prop_assert_eq!(input.event, Some(Event::ALL[event]));

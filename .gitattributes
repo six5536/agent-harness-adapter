@@ -1,4 +1,8 @@
 # Every text file is checked out with LF line endings on every system, so the
-# fixtures and the generated files that the tests compare are the same bytes on
+# fixtures and the generated files compared by the tests are the same bytes on
 # Windows as on Linux and macOS, whatever the user's core.autocrlf.
 * text=auto eol=lf
+
+# A merge of the record of the writing review keeps the lines of both sides, so two
+# branches that each record a review merge without a conflict.
+/.config/writing-review/reviewed.txt merge=union

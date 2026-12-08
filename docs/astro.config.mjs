@@ -1,4 +1,5 @@
-// The docs site: Astro Starlight, deployed to GitHub Pages.
+// The configuration of the documentation site, built with Astro Starlight and
+// deployed to GitHub Pages.
 import starlight from "@astrojs/starlight";
 import { defineConfig } from "astro/config";
 import starlightLinksValidator from "starlight-links-validator";

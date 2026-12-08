@@ -1,5 +1,5 @@
-//! Devin CLI and Devin Local (Devin Desktop's agent; Windsurf's successor):
-//! [`Devin`], the harness.
+//! Devin CLI and Devin Local: [`Devin`], the harness. Devin Local is the
+//! agent of Devin Desktop, the successor of Windsurf.
 
 mod adapter;
 

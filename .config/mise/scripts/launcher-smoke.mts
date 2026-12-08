@@ -87,7 +87,8 @@ function checkLauncher(
     const destination = destinations[index] ?? fail("npm pack wrote too few tarballs");
     const scratch = `extract-${String(index)}`;
     mkdirSync(join(base, scratch));
-    // A relative path, because GNU tar reads the colon of C:\ as a remote host.
+    // tar gets a relative path, because GNU tar takes the colon in C:\ for the mark of
+    // a remote host.
     const extracted = run("tar", ["-xzf", tarball, "-C", scratch], base);
     if (extracted.status !== 0) {
       fail(`tar failed on ${tarball}: ${extracted.stderr}`);

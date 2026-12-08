@@ -1,5 +1,6 @@
-//! The Node addon: the bindings' glue with strings across the boundary;
-//! `bindings/packages/agent-harness-adapter-node/index.js` makes it idiomatic.
+//! The Node.js addon: the bindings' glue, which passes strings across the
+//! boundary. `bindings/packages/agent-harness-adapter-node/index.js` wraps it
+//! in an idiomatic JavaScript API.
 #![expect(
     clippy::needless_pass_by_value,
     reason = "napi converts JavaScript strings into owned values and rejects `&str`; the \
@@ -24,7 +25,8 @@ fn source(path: Option<String>, json: Option<String>) -> Result<Source> {
     }
 }
 
-/// Install: `options` is JSON; returns the result as JSON.
+/// Install the manifest's integration, with `options` as JSON, and return
+/// the result as JSON.
 // sokf-implements: BND-1_AC-3
 #[napi]
 pub fn install(path: Option<String>, json: Option<String>, options: String) -> Result<String> {
@@ -34,7 +36,8 @@ pub fn install(path: Option<String>, json: Option<String>, options: String) -> R
         .map_err(err)
 }
 
-/// Uninstall: `options` is JSON; returns the result as JSON.
+/// Uninstall the manifest's integration, with `options` as JSON, and return
+/// the result as JSON.
 #[napi]
 pub fn uninstall(path: Option<String>, json: Option<String>, options: String) -> Result<String> {
     let o = Options::parse(&options).map_err(err)?;
@@ -43,7 +46,7 @@ pub fn uninstall(path: Option<String>, json: Option<String>, options: String) ->
         .map_err(err)
 }
 
-/// Status: `options` is JSON; returns the result as JSON.
+/// Read the status, with `options` as JSON, and return the result as JSON.
 #[napi]
 pub fn status(path: Option<String>, json: Option<String>, options: String) -> Result<String> {
     let o = Options::parse(&options).map_err(err)?;
@@ -52,7 +55,8 @@ pub fn status(path: Option<String>, json: Option<String>, options: String) -> Re
         .map_err(err)
 }
 
-/// Edits: `options` is JSON; returns each edited file's texts as JSON.
+/// Find the edits, with `options` as JSON, and return each edited file's
+/// texts as JSON.
 #[napi]
 pub fn edits(path: Option<String>, json: Option<String>, options: String) -> Result<String> {
     let o = Options::parse(&options).map_err(err)?;
@@ -61,8 +65,8 @@ pub fn edits(path: Option<String>, json: Option<String>, options: String) -> Res
         .map_err(err)
 }
 
-/// Keep `text` as the project's own beside the tool's block: `options` is
-/// JSON; returns `{report}`, the report of what it kept, as JSON.
+/// Keep `text` as the project's own beside the tool's block, with `options`
+/// as JSON, and return `{report}`, the report of what it kept, as JSON.
 // sokf-implements: BND-1_AC-6
 #[napi]
 pub fn keep_instructions(
@@ -77,8 +81,8 @@ pub fn keep_instructions(
         .map_err(err)
 }
 
-/// Follow the project (KIT-28): `options` is JSON; returns `{report, exit}`
-/// as JSON.
+/// Follow the project (KIT-28), with `options` as JSON, and return
+/// `{report, exit}` as JSON.
 // sokf-implements: BND-1_AC-7
 #[napi]
 pub fn follow(tool: String, options: String) -> String {

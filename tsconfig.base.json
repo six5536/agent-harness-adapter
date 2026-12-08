@@ -13,5 +13,5 @@
     "typeRoots": [".config/typescript/node_modules/@types"],
     "types": ["node"]
   },
-  "include": ["**/*", ".config/**/*", ".github/**/*"]
+  "include": ["**/*", ".config/**/*", ".github/**/*", ".smllm/**/*"]
 }

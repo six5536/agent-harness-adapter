@@ -1,13 +1,15 @@
-//! Whether a harness is in use (HAR-16), from its own files.
+//! The check of whether a harness is in use (`HAR-16`), from its own files.
 
 use std::path::Path;
 
 use crate::harness::{Context, Markers, Scope};
 
-/// Whether one of `project` (at project and local scope) or `user` (at
-/// user scope) exists under the context's root: a directory, or a file that
-/// holds text of the project's own beside the tools' blocks, since a file
-/// the adapter wrote for a block alone shows no use.
+/// Whether one of the paths `project`, at the project and the local scope,
+/// or `user`, at the user scope, shows use under the context's root. A file
+/// shows use when it contains text outside the tools' blocks, or can't be
+/// read as text. A directory shows use when it contains a directory or such
+/// a file, or can't be read. A file of the tools' blocks alone shows no use,
+/// because the adapter might have written it for a block.
 // sokf-implements: HAR-16_AC-2
 pub(crate) fn used(cx: &Context, project: &[&str], user: &[&str]) -> bool {
     let paths = if cx.scope == Scope::User {
@@ -25,8 +27,8 @@ pub(crate) fn used(cx: &Context, project: &[&str], user: &[&str]) -> bool {
     })
 }
 
-/// Whether a file shows use: it holds text of its own, or it cannot be
-/// read as text (the user's, then).
+/// Whether a file shows use: it contains text outside the tools' blocks, or
+/// it exists and can't be read as text, and so is the user's.
 fn file_used(path: &Path) -> bool {
     match std::fs::read_to_string(path) {
         Ok(t) => Markers::own_text(&t),
@@ -34,8 +36,9 @@ fn file_used(path: &Path) -> bool {
     }
 }
 
-/// Whether a directory shows use: it holds a directory, or a file that
-/// shows use; one the adapter made for a block's file alone shows none.
+/// Whether a directory shows use: it contains a directory or a file that
+/// shows use, or it can't be read. A directory made by the adapter for the
+/// file of a block alone shows no use.
 fn dir_used(dir: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return true;
@@ -57,7 +60,8 @@ mod tests {
         let dir = temp_dir("used");
         let cx = |scope| Context::new("t", scope, dir.clone(), None);
         assert!(!used(&cx(Scope::Project), &["A.md"], &[".a"]));
-        // A file of tools' blocks alone shows no use; text of its own does.
+        // A file of the tools' blocks alone shows no use, and a file with
+        // text outside the blocks does.
         std::fs::write(
             dir.join("A.md"),
             "<!-- t:harness -->\nx\n<!-- /t:harness -->\n",
@@ -68,7 +72,8 @@ mod tests {
         assert!(used(&cx(Scope::Project), &["A.md"], &[".a"]));
         assert!(used(&cx(Scope::Local), &["A.md"], &[".a"]));
         assert!(!used(&cx(Scope::User), &["A.md"], &[".a"]));
-        // A directory of a block's file alone shows none; with more, it does.
+        // A directory with only the file of a block shows no use, and one
+        // that also contains a file with text outside the blocks does.
         std::fs::create_dir(dir.join(".a")).unwrap();
         std::fs::write(
             dir.join(".a/AGENTS.md"),

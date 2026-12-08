@@ -1,4 +1,6 @@
-// Builds the release binary for one Rust target, and puts it in dist/<platform>.
+// Builds the release binary for one Rust target, and copies it to dist/<platform> and
+// to the bin/ folder of the platform's package under packages/. On the host's
+// platform, it then runs the smoke tests.
 //
 // Usage: launcher-build.mts <rust-target> <platform>
 

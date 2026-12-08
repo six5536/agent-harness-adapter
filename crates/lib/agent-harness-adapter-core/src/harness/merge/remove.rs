@@ -1,6 +1,9 @@
-//! The inverse of a merge (KIT-22_AC-1): the tool's entries taken back out
-//! of a JSON or TOML file, then every container on an operation's path the
-//! removal left empty. The rest of the file, its order and its style stay.
+//! The inverse of a merge (`KIT-22_AC-1`): the removal of the tool's entries
+//! from a JSON or TOML file, and then of each container on an operation's
+//! path left empty by the removal. The rest of the file, its order, and
+//! its style stay, except in a JSON file that the writer of text spans can't
+//! patch, such as a file with a duplicate key, which is written whole in its
+//! own indent.
 
 use serde_json::Value;
 use toml_edit::Item;
@@ -30,7 +33,8 @@ fn is_empty_container(v: &Value) -> bool {
     }
 }
 
-/// Remove the tool's part of `op` from `doc`.
+/// Remove what `op` writes from `doc`, and then each container on the op's
+/// path left empty by the removal.
 fn remove_json(doc: &mut Value, op: &MergeOp) {
     let Some(target) = get_mut(doc, op.path()) else {
         return;
@@ -58,7 +62,7 @@ fn remove_json(doc: &mut Value, op: &MergeOp) {
             ..
         } => {
             if let Some(groups) = target.as_array_mut() {
-                // A group that held the tool's entries and is left with none
+                // A group that had the tool's entries and is left with none
                 // goes, as on install.
                 groups.retain_mut(|g| {
                     let Some(es) = g[entries.as_str()].as_array_mut() else {
@@ -74,7 +78,8 @@ fn remove_json(doc: &mut Value, op: &MergeOp) {
     prune_json(doc, op.path());
 }
 
-/// Remove each container on `path` the removal left empty, deepest first.
+/// Remove each container on `path` left empty by the removal, deepest
+/// first.
 fn prune_json(doc: &mut Value, path: &[String]) {
     for depth in (1..=path.len()).rev() {
         let Some(parent) = get_mut(doc, &path[..depth - 1]).and_then(Value::as_object_mut) else {
@@ -88,9 +93,10 @@ fn prune_json(doc: &mut Value, path: &[String]) {
     }
 }
 
-/// `existing` with `ops` taken out, only their text and that of each
-/// container left empty removed. `None` when nothing
-/// changes; an empty string when the file is left empty (an empty object).
+/// `existing` with `ops` taken out, with only their text and the text of
+/// each container left empty removed, unless the writer of text spans can't
+/// patch the file. `None` when nothing changes, and an empty string when the
+/// file is left as an empty object.
 fn render_json_unmerge(existing: &str, ops: &[MergeOp], display: &str) -> Result<Option<String>> {
     let mut doc = parse_json(display, existing)?;
     let before = doc.clone();
@@ -110,9 +116,9 @@ fn render_json_unmerge(existing: &str, ops: &[MergeOp], display: &str) -> Result
     Ok((out != existing).then_some(out))
 }
 
-/// `existing` with `ops`' members taken out, comments and order kept.
-/// `None` when nothing changes; an empty string when nothing is left but
-/// whitespace.
+/// `existing` with the members of `ops` taken out, and its comments and
+/// order kept. `None` when nothing changes, and an empty string when nothing
+/// is left but whitespace.
 fn render_toml_unmerge(existing: &str, ops: &[MergeOp], display: &str) -> Result<Option<String>> {
     let mut doc = parse_toml(display, existing)?;
     for op in ops {
@@ -130,8 +136,8 @@ fn render_toml_unmerge(existing: &str, ops: &[MergeOp], display: &str) -> Result
     }))
 }
 
-/// Remove `key` from the table at `path` under `table`, then the tables on
-/// the path it left empty.
+/// Remove `key` from the table at `path` under `table`, and then each table
+/// on the path left empty by the removal.
 fn remove_toml(table: &mut toml_edit::Table, path: &[String], key: &str) {
     let Some((first, rest)) = path.split_first() else {
         table.remove(key);
@@ -146,9 +152,9 @@ fn remove_toml(table: &mut toml_edit::Table, path: &[String], key: &str) {
     }
 }
 
-/// The file with `ops` taken out of `existing`: `None` when nothing
-/// changes, an empty string when the file is left empty. `file` picks the
-/// format and names the file in a refusal.
+/// The file with `ops` taken out of `existing`, or `None` when nothing
+/// changes. The file is an empty string when nothing is left in it. `file`
+/// chooses the format, and a refusal gives it as the file's name.
 // sokf-implements: KIT-22_AC-1
 pub(crate) fn render_unmerge(
     file: &str,

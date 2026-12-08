@@ -1,15 +1,16 @@
 //! The record: for each installed harness, the fingerprint of each part
-//! the tool wrote, in `same-same`'s text form. A TOML file whose path and
-//! header line the tool supplies.
+//! that the tool wrote, in the text form of `same-same`. The record is a
+//! TOML file, and the tool gives its path and its header line.
 
 use std::{collections::BTreeMap, fmt::Write as _, path::Path};
 
 use crate::{Error, Result, fs::read_text, harness::parse_toml};
 
-/// The record: harness name to part name to the part's recorded value.
+/// The record: the recorded value of each part, by harness name and part
+/// name.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Record {
-    /// One table per installed harness.
+    /// One table for each installed harness.
     pub(crate) harnesses: BTreeMap<String, BTreeMap<String, Recorded>>,
 }
 
@@ -24,9 +25,10 @@ pub(crate) enum Recorded {
     Files(BTreeMap<String, String>),
 }
 
-/// Read the record at `path`; empty when absent, a refusal naming
-/// `display` when it does not parse or holds for a part anything but a
-/// string or a table of strings.
+/// Reads the record at `path`. Returns an empty record when the file is
+/// absent. Returns a refusal about the file, shown as `display`, when the
+/// file doesn't parse, when a top-level item isn't a table, or when the
+/// value of a part is neither a string nor a table of strings.
 // sokf-implements: KIT-7_AC-2
 pub(crate) fn read_record(path: &Path, display: &str) -> Result<Record> {
     let Some(text) = read_text(path)? else {
@@ -64,7 +66,7 @@ pub(crate) fn read_record(path: &Path, display: &str) -> Result<Record> {
     Ok(Record { harnesses })
 }
 
-/// A TOML key: bare when it can be, else a basic string.
+/// `key` as a TOML key: bare when possible, else a basic string.
 fn key(key: &str) -> String {
     let bare = !key.is_empty()
         && key
@@ -77,11 +79,13 @@ fn key(key: &str) -> String {
     }
 }
 
-/// The record file's text: `header`, then one table per harness in name
-/// order, with the values of its region, merge, and external parts in name
-/// order, then a table under it for each file part, with its files' values
-/// in path order; LF. A harness with no value (every part shared or
-/// declined) keeps an empty table: it is installed, and stays in the set.
+/// The text of the record file, with LF line endings: `header`, then one
+/// table for each harness in name order. Each table contains the values of
+/// the harness's region, merge, and external parts in name order, and is
+/// followed by a subtable for each file part, with the values of the
+/// part's files in path order. A harness with no value, because every part
+/// is shared or declined, still has an empty table, which keeps the
+/// installed harness in the set.
 // sokf-implements: KIT-19_AC-1
 // sokf-implements: KIT-7_AC-2
 pub(crate) fn render_record(record: &Record, header: &str) -> String {
@@ -175,7 +179,7 @@ mod tests {
         assert!(with_empty.contains("\n[aider.skills]\n"), "{with_empty}");
         fs::write(&path, &with_empty).unwrap();
         assert_eq!(read_record(&path, "harness.toml").unwrap(), record);
-        // A record of 0.4.0 reads, its values kept as they are.
+        // A record written by 0.4.0 reads, with its values kept as they are.
         fs::write(&path, "[claude]\nskills = \"fnv1a64:0123456789abcdef\"\n").unwrap();
         assert_eq!(
             read_record(&path, "harness.toml").unwrap().harnesses["claude"]["skills"],

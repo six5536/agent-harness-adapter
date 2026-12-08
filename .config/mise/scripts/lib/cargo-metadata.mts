@@ -18,7 +18,7 @@ export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-// Returns the package that the entry `p` of `cargo metadata` describes, or
+// Returns the package described by the entry `p` of `cargo metadata`, or
 // undefined when the entry lacks a field.
 function toPackage(p: unknown): Package | undefined {
   if (
@@ -36,7 +36,7 @@ function toPackage(p: unknown): Package | undefined {
 
 // Returns each crate of the workspace. `flags` go to `cargo metadata`, such as
 // `--locked`. When cargo fails, or lists a crate without a name, a version, or
-// a manifest, the process exits with the cause.
+// a manifest, the process prints the cause and exits with 1.
 export function workspacePackages(...flags: string[]): Package[] {
   const result = spawnSync("cargo", ["metadata", "--no-deps", "--format-version", "1", ...flags], {
     encoding: "utf8",

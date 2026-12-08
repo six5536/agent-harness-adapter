@@ -4,35 +4,44 @@
 [![docs.rs](https://img.shields.io/docsrs/agent-harness-adapter-core)](https://docs.rs/agent-harness-adapter-core)
 
 One agent setup, every coding agent: the library behind
-`agent-harness-adapter`. Write instructions, skills and hooks once, or read
-them from the standard places (`AGENTS.md`, `.agents/skills`,
-`.agents/hooks.json`, `.mcp.json`, `.agents/agents`), and install them into
+`agent-harness-adapter`. Write instructions, skills, and hooks once, or read
+them from the standard sources (`AGENTS.md`, `.agents/skills`,
+`.agents/hooks.json`, `.mcp.json`, and `.agents/agents`), and install them into
 Claude Code, OpenAI Codex, Gemini CLI, GitHub Copilot, Cursor, Factory Droid,
-Pi, OpenCode, Kilo Code, Qwen Code, Devin and any agent that reads
-`AGENTS.md`. Shared content is written once, sources are left where agents
-read them, and what the user changed is never overwritten. Hooks speak one
-contract in every agent: Claude Code's.
+Pi, OpenCode, Kilo Code, Qwen Code, Devin, and any agent that reads
+`AGENTS.md`.
 
-**Documentation:** <https://six5536.github.io/agent-harness-adapter/>: the
-[Rust guide](https://six5536.github.io/agent-harness-adapter/use/rust/), what
-[each harness](https://six5536.github.io/agent-harness-adapter/reference/harnesses/)
+The library writes shared content once, leaves each source where the agents
+read it, and never overwrites a change made by the user. In every agent, a
+hook uses one contract: Claude Code's.
+
+**Documentation:** <https://six5536.github.io/agent-harness-adapter/>, with
+the [Rust guide](https://six5536.github.io/agent-harness-adapter/use/rust/),
+what [each harness](https://six5536.github.io/agent-harness-adapter/reference/harnesses/)
 gets, and [the hook contract](https://six5536.github.io/agent-harness-adapter/reference/hook-contract/).
 
-Tools in other languages use the same library through the
+A tool in another language uses the same library through the
 [`agent-harness-adapter`](https://crates.io/crates/agent-harness-adapter)
-command, or the Node and Python bindings.
+command, or through the Node and Python bindings.
+
+- [Status](#status)
+- [Install](#install)
+- [Usage](#usage)
+- [Modules](#modules)
+- [Notes](#notes)
+- [Contributing](#contributing)
+- [License](#license)
 
 ## Status
 
 **Unstable.** The library is at a 0.x version, and its interface can change in any release.
 
-## Installation
+## Install
 
-### Prerequisites
-
-- Rust 1.98 or newer
-
-### Install
+The library needs Rust 1.98 or newer. This minimum supported Rust version
+(MSRV) is the one that oxc needs, and `same-same` uses oxc to compare the
+generated JavaScript and TypeScript. The project raises the MSRV only when it
+needs to, and only in a minor release.
 
 ```bash
 cargo add agent-harness-adapter-core
@@ -40,7 +49,7 @@ cargo add agent-harness-adapter-core
 
 ## Usage
 
-Implement `Tool` for your CLI and call `install` / `status`:
+Implement `Tool` for your CLI, and call `install` and `status`:
 
 ```rust
 use std::{path::PathBuf, sync::Arc};
@@ -125,7 +134,7 @@ for h in &again.harnesses {
 # }
 ```
 
-The hook command answers through the harness that ran it:
+The hook command answers in the form of the harness that ran it:
 
 ```rust,no_run
 use std::io::{self, Read};
@@ -153,33 +162,35 @@ fn main() {
 }
 ```
 
-### Modules
+## Modules
 
-- `integration`: `Integration` and its items (`Skill`, `Hook`, `McpServer`, `Agent`, `Command`)
-- `harness`: the `Harness` contract, the parts, their states, `install` / `uninstall` / `status` / `installed`, the same for every harness
-- `hook`: events, `HookInput`, `Answer`, `emit`, `LoopGuard`; `wire`, the hook contract (Claude Code's protocol); `file`, the hooks file; `claude_names`, tool calls in Claude Code's terms
-- `manifest`: an integration declared in a TOML or JSON file (`Manifest`, `ManifestTool`), as the `agent-harness-adapter` command reads it; `find_config`, the config `.agents/agent-harness-adapter.toml`
+- `integration`: `Integration` and its items (`Skill`, `Hook`, `McpServer`, `Agent`, and `Command`)
+- `harness`: the `Harness` contract, the parts, their states, and `install`, `uninstall`, `status`, and `installed`, which work the same for every harness
+- `hook`: the events, `HookInput`, `Answer`, `emit`, and `LoopGuard`, with these submodules:
+  - `wire`: the hook contract (Claude Code's protocol)
+  - `file`: the hooks file
+  - `claude_names`: tool calls in Claude Code's terms
+- `manifest`: an integration declared in a TOML or JSON file (`Manifest`, `ManifestTool`), as the `agent-harness-adapter` command reads it, and `find_config`, which finds the config `.agents/agent-harness-adapter.toml`
 - `claude`, `codex`, `factory`, `gemini`, `copilot`, `cursor`, `pi`, `opencode`, `kilo`, `qwen`, `devin`, `agents_md`: one harness each
-- `report`: `Finding`, `Report`, text and JSON forms
-- `cli`: exit codes (0 ok, 1 errors found, 2 usage or internal error), stdout, broken pipes, `finish`
+- `report`: `Finding` and `Report`, with their text and JSON forms
+- `cli`: exit codes (0 ok, 1 errors found, 2 usage or internal error), stdout, broken pipes, and `finish`
 - `fs`: `read_text` and `write_atomic`
 
-### Notes
+## Notes
 
-- The library enables `serde_json`'s `preserve_order` feature, so a merge keeps the
-  user's key order. Cargo turns features on for the whole build: every crate
-  using `serde_json` beside the library gets insertion-ordered maps.
-- MSRV is 1.98, the need of oxc, through which `same-same` compares the
-  generated JavaScript and TypeScript. Raising it is a minor release, made
-  only when needed.
-- Each part is compared by its meaning through `same-same`, so a part that a
-  formatter re-laid stays current. The record holds `same-same`'s
-  fingerprints: after an upgrade from 0.4, a part that differs from the tool's
-  content reads as edited, with a warning, until one `install --force <part>`.
-  An adapter of 0.4 refuses a record of 0.5 that holds a file part, and reads
-  any other as a record of parts that it can't vouch for, so every tool that
-  installs into the same project moves to 0.5 together.
-- Pre-1.0: minor versions may contain breaking changes.
+- The library turns on the `preserve_order` feature of `serde_json`, so that a
+  merge keeps the user's key order. Cargo turns a feature on for the whole
+  build, so every other crate in the build that uses `serde_json` also gets
+  maps that keep the insertion order.
+- The library compares each part by its meaning, through `same-same`, so a part
+  laid out again by a formatter stays current.
+- The record, the TOML file at the tool's `record_path`, contains the
+  fingerprints of `same-same`. After an upgrade from
+  0.4, a part that differs from the tool's content therefore shows as edited,
+  with a warning, until you run `install --force <part>` once.
+- Version 0.4 of agent-harness-adapter refuses a record of 0.5 that contains a file part,
+  and reads any other record of 0.5 as a record whose values it can't check. So
+  every tool that installs into the same project moves to 0.5 at the same time.
 
 ## Contributing
 

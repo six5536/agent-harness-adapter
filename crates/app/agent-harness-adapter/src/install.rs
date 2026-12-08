@@ -59,11 +59,11 @@ pub struct InstallArgs {
     /// (`[harness.<id>] without = [...]`) is refused.
     #[arg(long, value_name = "PART", value_delimiter = ',')]
     pub force: Vec<String>,
-    /// Migrate files git has uncommitted changes in.
+    /// Migrate files with changes that git hasn't committed.
     #[arg(long)]
     pub allow_dirty: bool,
-    /// Move Claude Code's setup into the standard places without asking
-    /// (also once the config exists).
+    /// Move Claude Code's setup into the standard sources without asking
+    /// (also after the config exists).
     #[arg(long)]
     pub migrate: bool,
 }

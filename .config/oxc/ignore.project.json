@@ -4,12 +4,8 @@
   "coverage/",
   "*.lock",
   ".github/",
-  ".claude/skills/",
-  "AGENTS.md",
   "/schema/",
   "/crates/",
   "/docs/",
-  "/tests/agents/",
-  "/bindings/",
-  "/knowledge/contracts/contract-cli.md"
+  "/tests/agents/"
 ]

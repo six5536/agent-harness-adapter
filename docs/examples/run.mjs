@@ -1,13 +1,15 @@
-// Runs the site's examples: each form installs mytool into a
-// temporary project, then the hooks it installed for Claude Code and Codex
-// must refuse `rm -rf` and allow `ls`.
+// Runs the site's examples. For each form of the example, the script installs
+// mytool into a temporary project, and then checks that the hooks installed
+// for Claude Code and Codex block `rm -rf` and allow `ls`.
 //
 //   node docs/examples/run.mjs <form>...     forms: command, rust, node, python
 //
+// Each form reads an environment variable:
+//
 // command: AHA, the agent-harness-adapter binary.
 // rust:    RUST_EXAMPLE, the built `mytool` example of agent-harness-adapter-core.
-// node:    AHA_NODE_ADDON, a built addon.
-// python:  PYTHON, a Python with the binding installed (default python3).
+// node:    AHA_NODE_ADDON, the built addon of the Node binding.
+// python:  PYTHON, a Python interpreter with the binding installed (default python3).
 
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -23,8 +25,9 @@ const need = (name) => {
   return path.resolve(v);
 };
 
-// Per form: copy what it needs into `proj`, install, and say what `mytool`
-// on PATH runs (`mytool hook ...`).
+// For each form, a function copies the form's files into `proj`, installs
+// mytool, and returns the shell code run by the `mytool` script on PATH for
+// `mytool hook ...`.
 const FORMS = {
   command(proj, env) {
     fs.copyFileSync(path.join(here, "mytool.harness.toml"), path.join(proj, "mytool.harness.toml"));
@@ -53,7 +56,8 @@ const FORMS = {
   },
 };
 
-// A shell call, in Claude Code's and Codex's words.
+// The hook input in which Claude Code or Codex asks to run the shell command
+// `cmd`.
 const CALLS = {
   claude: (cmd) => ({ hook_event_name: "PreToolUse", tool_name: "Bash", tool_input: { command: cmd } }),
   codex: (cmd) => ({ hook_event_name: "PreToolUse", tool_name: "shell", tool_input: { command: ["bash", "-lc", cmd] } }),

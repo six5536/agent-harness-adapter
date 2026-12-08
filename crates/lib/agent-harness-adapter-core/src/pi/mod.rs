@@ -1,5 +1,5 @@
-//! Pi: [`Pi`], the harness. Its hooks are a TypeScript extension the library
-//! writes, which runs the tool's hook commands.
+//! Pi: [`Pi`], the harness. Its hooks are a TypeScript extension, written by
+//! the library, that runs the tool's hook commands.
 
 mod adapter;
 

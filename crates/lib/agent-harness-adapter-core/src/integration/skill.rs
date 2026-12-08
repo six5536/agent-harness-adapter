@@ -8,21 +8,22 @@ use std::{
 use super::items::yaml_scalar;
 use crate::{Error, Result};
 
-/// An agent skill: `<name>/SKILL.md` with frontmatter `name` and
-/// `description`, plus extra files beside it.
+/// An agent skill: `<name>/SKILL.md`, whose frontmatter has the keys `name`
+/// and `description`, and extra files beside it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Skill {
     name: String,
     description: String,
     body: String,
     files: Vec<(String, String)>,
-    /// `SKILL.md` as read from a skill directory, written unchanged.
+    /// `SKILL.md` as read from a skill directory, written unchanged by the
+    /// library.
     original: Option<String>,
 }
 
 impl Skill {
-    /// A skill named `name` (lowercase, digits and `-`), described by
-    /// `description`, with `body` after the frontmatter.
+    /// A skill named `name`, of lowercase letters, digits, and `-`, with the
+    /// description `description`, and with `body` after the frontmatter.
     pub fn new(
         name: impl Into<String>,
         description: impl Into<String>,
@@ -37,15 +38,17 @@ impl Skill {
         }
     }
 
-    /// The skill in directory `dir`: its `SKILL.md`, written unchanged, with
-    /// the name and description of its frontmatter, and every other file
-    /// under `dir` (hidden ones aside) as an extra file.
+    /// The skill in the directory `dir`: its `SKILL.md`, written unchanged,
+    /// with the name and the description from its frontmatter, and every
+    /// other file under `dir`, except hidden ones, as an extra file.
     ///
     /// # Errors
     ///
-    /// [`Error::File`] when `SKILL.md` is missing, its frontmatter has no
-    /// `name` of lowercase letters, digits and `-`, or a file is not UTF-8
-    /// text; [`Error::Io`] when a file cannot be read.
+    /// [`Error::File`] when `SKILL.md` is missing or has no frontmatter, when
+    /// its frontmatter has no `name` of lowercase letters, digits, and `-`,
+    /// when a file isn't UTF-8 text, or when a symbolic link leads back to a
+    /// directory above it. [`Error::Io`] when a file or a directory can't be
+    /// read.
     // sokf-implements: KIT-17_AC-5
     // sokf-implements: KIT-17_AC-6
     pub fn from_dir(dir: impl AsRef<Path>) -> Result<Self> {
@@ -82,7 +85,8 @@ impl Skill {
         })
     }
 
-    /// With an extra file at `path` (relative to the skill's directory).
+    /// The skill with an extra file at `path`, relative to the skill's
+    /// directory.
     #[must_use]
     pub fn file(mut self, path: impl Into<String>, text: impl Into<String>) -> Self {
         self.files.push((path.into(), text.into()));
@@ -104,13 +108,14 @@ impl Skill {
         &self.body
     }
 
-    /// The extra files: (path relative to the skill's directory, text).
+    /// The extra files, as pairs of a path relative to the skill's directory
+    /// and a text.
     pub fn files(&self) -> &[(String, String)] {
         &self.files
     }
 
-    /// The skill's files under a skills directory: `<name>/SKILL.md` (as
-    /// read from a skill directory, else rendered), then `<name>/<path>` for
+    /// The skill's files under a skills directory: `<name>/SKILL.md`, as
+    /// read from a skill directory or else rendered, then `<name>/<path>` for
     /// each extra file.
     pub fn dir_files(&self) -> Vec<(String, String)> {
         let skill_md = self.original.clone().unwrap_or_else(|| {
@@ -131,16 +136,18 @@ impl Skill {
     }
 }
 
-/// The text of `path`, refused when it is not UTF-8.
+/// The text of the file `path`, or an error when the file can't be read or
+/// isn't UTF-8 text.
 pub(super) fn read(path: &Path) -> Result<String> {
     let bytes = fs::read(path).map_err(|e| Error::io(path, e))?;
     String::from_utf8(bytes).map_err(|_| Error::file(path.display().to_string(), "not UTF-8 text"))
 }
 
-/// Every file under `dir` but its top `SKILL.md` and hidden entries, in
-/// path order, as (`rel`-prefixed path with `/`, text). `above` holds the
-/// directories being read, so a symlink back into one is refused, not
-/// followed forever.
+/// Every file under `dir`, except its top `SKILL.md` and hidden entries, in
+/// path order, as pairs of a path, with `rel` before it and `/` between its
+/// parts, and a text. `above` lists the directories being read, so that the
+/// function refuses a symbolic link back into one of them instead of
+/// following it forever.
 fn collect(
     dir: &Path,
     rel: &str,
@@ -177,8 +184,8 @@ fn collect(
     Ok(())
 }
 
-/// The frontmatter of `text` (between a first line `---` and the next
-/// `---` line) and the text after it.
+/// The frontmatter of `text`, between a first line `---` and the next line
+/// `---`, and the text after it.
 pub(super) fn split_frontmatter(text: &str) -> Option<(&str, &str)> {
     let rest = text
         .strip_prefix("---\n")
@@ -193,9 +200,9 @@ pub(super) fn split_frontmatter(text: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// The value of the top-level frontmatter key `key`: a plain or quoted
-/// scalar, or a `|` / `>` block (its lines joined by a line break or a
-/// space).
+/// The value of the top-level key `key` of the frontmatter `front`: a plain
+/// or quoted scalar, or a `|` or `>` block, whose lines are joined by a line
+/// break or by a space.
 pub(super) fn field(front: &str, key: &str) -> Option<String> {
     let mut lines = front.lines();
     while let Some(line) = lines.next() {
@@ -227,7 +234,7 @@ fn unquote(value: &str) -> String {
     }
 }
 
-/// A skill name: lowercase letters, digits and `-`.
+/// Whether `name` is a skill name, of lowercase letters, digits, and `-`.
 fn is_name(name: &str) -> bool {
     !name.is_empty()
         && name

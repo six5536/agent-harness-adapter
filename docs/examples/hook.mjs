@@ -1,6 +1,8 @@
 // region: hook
-// mytool hook <harness> <event>: Claude Code's input in, its answer out,
-// translated for whichever agent ran the hook.
+// `mytool hook <harness> <event>`: `runHook` translates the input of the
+// harness that ran the hook into Claude Code's input for the callback, and
+// translates the callback's answer, in Claude Code's form, back into that
+// harness's form.
 import aha from "@six5536/agent-harness-adapter-node";
 
 const [harness, event] = process.argv.slice(2);

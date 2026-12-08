@@ -9,15 +9,16 @@ license.workspace = true
 repository.workspace = true
 publish = false
 
-# Tested from Python, so the Rust coverage leaves it out.
+# The crate's tests run from Python, so the Rust coverage report leaves the
+# crate out.
 [package.metadata.coverage]
 skip = true
 
 [lib]
 name = "_native"
 crate-type = ["cdylib", "rlib"]
-# No Rust test: the tests are in Python (tests/), and a test binary would
-# need libpython at run time.
+# The crate has no Rust tests, because its tests are in Python, in tests/, and a
+# Rust test binary would need libpython at run time.
 test = false
 doctest = false
 
@@ -29,7 +30,7 @@ pyo3 = { workspace = true }
 pyo3-build-config = { workspace = true }
 
 [features]
-# maturin turns it on for wheels.
+# maturin turns on this feature when it builds a wheel.
 extension-module = ["pyo3/extension-module"]
 
 [lints]

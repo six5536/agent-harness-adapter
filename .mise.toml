@@ -7,20 +7,19 @@ maturin = "1.15.0"
 uv = "0.13.7"
 
 [env]
-# The publish of the Python binding stays off until PyPI confirms the
-# account that holds the pending trusted publisher of the public mirror's
-# publish.yml; then set this to "true".
+# The task publish:python publishes nothing to PyPI while this is "false".
 PUBLISH_PYPI = "false"
 
-# After the launcher's smoke test, which builds the host's binary when no
-# release build has staged one.
+# Runs the smoke test of the command's binary after the launcher's smoke test,
+# which builds the host's binary when no release build has staged one.
 [tasks."test:smoke:aha"]
 hide = true
 depends = ["test:smoke:launcher"]
 run = "node scripts/release-smoke.mts"
 
-# The npm packages of the Node binding share the version of the rest. The
-# rust-cli-npm pack's script reads the packages/ of its working directory.
+# The npm packages of the Node binding have the same version as the rest of the
+# project. The script of the pack rust-cli-npm reads the directory packages/ in
+# its working directory, so these tasks run in bindings/.
 [tasks."version:set:node-binding"]
 hide = true
 dir = "bindings"
@@ -40,8 +39,9 @@ run = "node scripts/build-node.mts"
 description = "Build the documentation site into docs/dist"
 run = "node scripts/site-build.mts"
 
-# The release artefacts of the bindings, which build.yml builds and uploads, and
-# the publish reads from dist/.
+# These tasks build the release artefacts of the bindings into dist/. build.yml
+# runs them and uploads the artefacts, and the publish tasks read them from
+# dist/.
 [tasks."build:release:ubuntu:node-linux-x64-gnu"]
 hide = true
 run = "node scripts/build-release-bindings.mts node x86_64-unknown-linux-gnu linux-x64-gnu"

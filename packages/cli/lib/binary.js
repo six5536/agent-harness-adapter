@@ -1,14 +1,15 @@
 "use strict";
 
-// Maps the host platform to its prebuilt binary package. The names come from
-// this package's own package.json, so this file names no project. Its functions
-// take their inputs as parameters, so the tests run without the platform packages.
+// Maps the host platform to its prebuilt binary package. The package names come
+// from the package.json of this package, so this file contains no project's name.
+// The functions of this file take their inputs as parameters, so the tests run
+// without the platform packages.
 
 const manifest = require("../package.json");
 
 const PLATFORM_SUFFIX = /-(linux|darwin|win32)-(x64|arm64)$/u;
 
-/** Maps "<platform> <arch>" to the name of the package that holds that binary. */
+/** Maps "<platform> <arch>" to the name of the package that contains its binary. */
 function packagesFrom(optionalDependencies) {
   const packages = {};
   for (const name of Object.keys(optionalDependencies ?? {})) {

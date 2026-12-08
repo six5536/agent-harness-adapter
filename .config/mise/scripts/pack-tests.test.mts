@@ -1,5 +1,5 @@
-// Tests the choice of pack-tests.mts, whether a pack's tests run by pakf's report and
-// PACK_TESTS, and its runs with a double of pakf on the PATH.
+// Tests how pack-tests.mts decides from pakf's report and PACK_TESTS whether a pack's
+// tests run, and runs the script with a double of pakf on the PATH.
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
@@ -195,7 +195,7 @@ test("a report that isn't pakf's is refused", () => {
 });
 
 // A folder with a double of pakf, which prints PAKF_OUTPUT and PAKF_ERROR and exits with
-// PAKF_EXIT, and the test files that a run passes to `node --test`. On Windows, the
+// PAKF_EXIT, and the test files passed by a run to `node --test`. On Windows, the
 // script runs pakf through a shell, which finds the double's .cmd file.
 const scratch = mkdtempSync(join(tmpdir(), "pack-tests-"));
 after(() => {

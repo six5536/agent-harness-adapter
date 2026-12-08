@@ -1,17 +1,18 @@
-// Publishes the bindings, with the artefacts that the builds left in dist/:
+// Publishes the bindings, with the artefacts left in dist/ by the builds:
 //
 //   publish-bindings.mts node
-//     the Node addon's platform packages, each with the index.node that
-//     dist/node-<platform>.node holds, and then the Node binding, which names them as
-//     optional dependencies, to npm, leaving out any version already
-//     published. NPM_TOKEN is a fallback for trusted publishing.
+//     Each platform package of the Node addon to npm, with
+//     dist/node-<platform>.node copied in as index.node, and then the Node
+//     binding, which lists the platform packages as optional dependencies. It
+//     skips each version already published. NPM_TOKEN is a fallback for
+//     trusted publishing.
 //   publish-bindings.mts python
-//     the wheels and the source distribution in dist/ to PyPI, through
-//     its trusted publishing, when PUBLISH_PYPI is true, leaving out any file
+//     When PUBLISH_PYPI is true, the wheels and the source distribution in
+//     dist/ to PyPI, through PyPI's trusted publishing. It skips each file
 //     already published.
 //
-// PUBLISH_DRY_RUN=true makes each publish a dry run, and PUBLISH_DISABLED, with
-// its reason as its value, refuses every publish.
+// PUBLISH_DRY_RUN=true makes each publish a dry run. When PUBLISH_DISABLED is
+// set to a reason, the script prints the reason and refuses every publish.
 
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, readFileSync, readdirSync } from "node:fs";
@@ -42,8 +43,9 @@ function read(directory: string): Manifest {
   return parsed;
 }
 
-// The token goes to npm in its environment, where no other process and no log
-// of npm's arguments sees it.
+// The function passes the token to npm in npm's environment, not in its
+// arguments, so that neither a listing of processes nor a log of npm's
+// arguments shows it.
 function npm(args: string[], inherit: boolean, token = ""): number | null {
   const env =
     token === ""

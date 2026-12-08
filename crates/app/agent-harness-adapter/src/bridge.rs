@@ -1,7 +1,8 @@
-//! `agent-harness-adapter hook`: a harness's hook, bridged to a command that
-//! speaks the hook contract (AHA-2), Claude Code's protocol: Claude Code's
-//! input on stdin, its answer as exit code, stdout and stderr. With
-//! `--hooks`, the hooks file's entries are dispatched instead (dispatch.rs).
+//! `agent-harness-adapter hook` bridges a harness's hook to a command that
+//! follows the hook contract (`AHA-2`). The contract is Claude Code's
+//! protocol: the command reads Claude Code's input on stdin, and answers with
+//! its exit code, stdout, and stderr. With `--hooks`, the matching entries of
+//! a hooks file run instead of a command (`dispatch.rs`).
 
 use std::{
     ffi::{OsStr, OsString},
@@ -31,17 +32,17 @@ pub struct HookArgs {
     #[arg(long, value_name = "NAME")]
     pub tool: Option<String>,
     /// Run the command only for tool calls of this kind (shell, read,
-    /// write, mcp, other); allow the others without running it.
+    /// write, mcp, other). Allow the other calls without running it.
     #[arg(long, value_name = "KIND", value_parser = parse_kind)]
     pub tools: Option<ToolKind>,
-    /// Run the matching entries of this hooks file (Claude Code's format)
-    /// instead of a command: relative paths are looked for upwards from the
-    /// hook's working directory, `~/` is the home directory.
+    /// Run the matching entries of this hooks file, in Claude Code's format,
+    /// instead of a command. A relative path is looked for from the hook's
+    /// working directory upwards, and `~/` is the home directory.
     #[arg(long, value_name = "PATH", conflicts_with_all = ["tool", "tools"])]
     pub hooks: Option<String>,
-    /// The harness that runs the hook, e.g. claude.
+    /// The harness that runs the hook, for example claude.
     pub harness: String,
-    /// The event, e.g. pre-tool.
+    /// The event, for example pre-tool.
     pub event: String,
     /// The command and its arguments, after `--`.
     #[arg(last = true, required_unless_present = "hooks", value_name = "COMMAND")]
@@ -49,12 +50,14 @@ pub struct HookArgs {
 }
 // sokf:end args
 
-/// Bridge or dispatch one hook run: the process's stdin to the command(s)
-/// and the answer back through the harness. Returns the exit code.
+/// Run one hook: pass the process's stdin to the command or to the entries
+/// of the hooks file, and give their answer back in the harness's form.
+/// Returns the exit code.
 pub fn run(args: &HookArgs) -> io::Result<u8> {
     let mut input = String::new();
-    // A harness that sends nothing, or something unreadable, gets the
-    // input with no fields from it (AHA-4_AC-3).
+    // If the harness sends nothing, or something that can't be read or
+    // parsed, the command gets an input with only the harness and the event
+    // (`AHA-4_AC-3`).
     let _ = io::stdin().read_to_string(&mut input);
     let (mut out, mut err) = (io::stdout().lock(), io::stderr().lock());
     let Some((h, event)) = target(args, &mut err)? else {
@@ -66,8 +69,8 @@ pub fn run(args: &HookArgs) -> io::Result<u8> {
     }
 }
 
-/// The harness and event named, or `error:` on stderr when either is
-/// unknown.
+/// The harness and the event given in `args`. If either is unknown, write an
+/// `error:` line on stderr and return `None`.
 // sokf-implements: AHA-4_AC-4
 fn target(
     args: &HookArgs,
@@ -145,8 +148,10 @@ pub(crate) fn stdin_text(h: &dyn Harness, input: &HookInput) -> String {
     json
 }
 
-/// A command's answer as the contract reads it; a failing command with
-/// nothing on stderr is named, so the user sees why it allowed.
+/// A command's answer, read by the rules of the contract. If the command
+/// exits with a code other than 0 or 2 and writes nothing on stderr, an
+/// allowing answer gets a note with the tool's name and the exit code, so
+/// that the user sees why the hook allowed.
 pub(crate) fn read(event: Event, tool: &str, ran: &Ran) -> wire::Reply {
     let mut reply = wire::parse_answer(event, ran.exit, &ran.stdout, &ran.stderr);
     if !matches!(ran.exit, 0 | 2)
@@ -158,7 +163,8 @@ pub(crate) fn read(event: Event, tool: &str, ran: &Ran) -> wire::Reply {
     reply
 }
 
-/// The command's output as it wrote it, for Claude Code (AHA-2_AC-5).
+/// Pass the command's stderr, stdout, and exit code to Claude Code unchanged
+/// (`AHA-2_AC-5`). An exit code outside 0 to 255 becomes 1.
 // sokf-implements: AHA-2_AC-5
 pub(crate) fn pass_through(
     ran: &Ran,
@@ -171,8 +177,9 @@ pub(crate) fn pass_through(
     Ok(u8::try_from(ran.exit).unwrap_or(1))
 }
 
-/// `answer` emitted through the harness; one it cannot express for the
-/// event is left out, with a note, and allows (AHA-2_AC-4).
+/// Emit `answer` in the harness's form. If the harness can't express the
+/// answer at `event`, write a note on stderr and allow instead
+/// (`AHA-2_AC-4`).
 // sokf-implements: AHA-2_AC-4
 pub(crate) fn answer(
     h: &dyn Harness,
@@ -202,19 +209,20 @@ pub(crate) fn answer(
     )
 }
 
-/// Whether `input` is a tool call of another kind than `tools`.
+/// Whether `input` is a tool call of a kind other than `tools`.
 // sokf-implements: AHA-4_AC-5
 fn other_kind(tools: Option<ToolKind>, input: &HookInput) -> bool {
     matches!((tools, &input.tool), (Some(k), Some(t)) if t.kind != k)
 }
 
-/// `--tools`'s value: a tool kind's name.
+/// Parse the value of `--tools`, the name of a tool kind.
 fn parse_kind(s: &str) -> Result<ToolKind, String> {
     serde_json::from_value(Value::String(s.into()))
         .map_err(|_| format!("no tool kind `{s}`: shell, read, write, mcp or other"))
 }
 
-/// The harness's input; with only `harness` and `event` when it is not JSON.
+/// The harness's input `text`, parsed. If it doesn't parse, an input with
+/// only the harness and `event`.
 // sokf-implements: AHA-4_AC-3
 pub(crate) fn parse(h: &dyn Harness, event: Event, text: &str) -> HookInput {
     HookInput::parse(h, event, text).unwrap_or_else(|_| HookInput::new(h.id(), event, Value::Null))
@@ -230,7 +238,8 @@ pub(crate) struct Ran {
 }
 // sokf:end ran
 
-/// Run `cmd` with `input` on its stdin; past `timeout`, kill it.
+/// Run `cmd` with `input` on its stdin. If it runs past `timeout`, kill it
+/// and return an error.
 // sokf-implements: AHA-4_AC-2
 pub(crate) fn run_child(
     cmd: &mut Command,
@@ -245,8 +254,9 @@ pub(crate) fn run_child(
         .map_err(|e| e.to_string())?;
     let mut stdin = child.stdin.take().expect("piped");
     let input = input.to_string();
-    // Written and read beside each other, so a command that answers before
-    // it reads all its input cannot dead-lock on a full pipe.
+    // Write stdin, and read stdout and stderr, on separate threads, so that a
+    // command that answers before it reads all its input can't deadlock on a
+    // full pipe.
     let writer = thread::spawn(move || {
         let _ = stdin.write_all(input.as_bytes());
     });
@@ -290,16 +300,18 @@ fn name(program: &OsString) -> String {
         .into_owned()
 }
 
-/// The program to start. On Windows a bare name is looked up on `PATH` with
-/// each `PATHEXT` extension, so an npm `.cmd` shim runs (`Command` alone
-/// finds only `.exe`); elsewhere it is used as given.
+/// The program to start. On Windows, a bare name is looked up on `PATH` with
+/// each `PATHEXT` extension, so that an npm `.cmd` shim runs. `Command`
+/// alone finds only `.exe`. A name with an extension or a directory, a name
+/// not found, and any name on another system are used as given.
 fn resolve(program: &OsString) -> PathBuf {
     let exts = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
     let path = std::env::var_os("PATH").unwrap_or_default();
     resolve_in(program, cfg!(windows), &path, &exts)
 }
 
-/// [`resolve`] with its environment given.
+/// [`resolve`], with the operating system, `PATH`, and `PATHEXT` given as
+/// arguments.
 fn resolve_in(program: &OsString, windows: bool, path: &OsStr, exts: &str) -> PathBuf {
     let given = PathBuf::from(program);
     if !windows || given.extension().is_some() || given.components().count() > 1 {

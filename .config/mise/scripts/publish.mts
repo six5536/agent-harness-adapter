@@ -36,7 +36,7 @@ function runAll(tasks: string[], dryRun: boolean): void {
   }
 }
 
-// A pack or a project sets PUBLISH_DISABLED where nothing may be published, and
+// A pack or a project sets PUBLISH_DISABLED where publishing isn't allowed, and
 // gives the reason as its value.
 const disabled = process.env.PUBLISH_DISABLED ?? "";
 if (disabled !== "") {

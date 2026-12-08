@@ -20,7 +20,7 @@ pub enum Contract {
     HookInput,
     /// The answer JSON a hook command writes (Claude Code's).
     HookAnswer,
-    /// `install` / `status --json`.
+    /// The output of `install --json` and `status --json`.
     Result,
 }
 // sokf:end contract
@@ -38,8 +38,8 @@ impl Contract {
     }
 }
 
-/// Print the schema of `contract`, pretty, with a final newline: the text
-/// kept in `schema/`.
+/// Print the schema of `contract` as pretty-printed JSON with a final
+/// newline, which is the text of its file in `schema/`.
 // sokf-implements: AHA-5_AC-1
 // sokf-implements: AHA-5_AC-2
 pub fn run(contract: Contract) -> std::io::Result<u8> {

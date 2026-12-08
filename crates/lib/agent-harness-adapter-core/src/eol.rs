@@ -1,6 +1,7 @@
-//! Line endings: the writers and the regions module read and write LF.
+//! Line endings: the modules of file parts and of regions read and write
+//! text with LF line endings, and the loop guard hashes text with them.
 
-/// CRLF to LF.
+/// `text` with each CRLF replaced by LF.
 pub(crate) fn normalise(text: &str) -> String {
     text.replace("\r\n", "\n")
 }

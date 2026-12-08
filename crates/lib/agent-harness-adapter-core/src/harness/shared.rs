@@ -1,5 +1,6 @@
-//! The shared-location choice: per item, the fewest locations every
-//! harness in the set loads, so shared content is written once.
+//! The choice of shared locations: for each item, the fewest locations such
+//! that every harness in the set loads one of them, so that the library
+//! writes shared content once.
 
 use std::collections::BTreeSet;
 
@@ -14,28 +15,30 @@ use crate::{
 pub(crate) struct Candidate<'a> {
     /// The harness's id.
     pub(crate) harness: &'a str,
-    /// Whether the user named the harness (else it is in the set through the
-    /// record): a named harness writes a location before one that is not.
+    /// Whether the user named the harness. A harness that isn't named is in
+    /// the set because of the record. A named harness writes a location in
+    /// preference to one that isn't named.
     pub(crate) named: bool,
-    /// Its part for the item.
+    /// The harness's part for the item.
     pub(crate) part: &'a Part,
-    /// Where it loads the item.
+    /// Where the harness loads the item.
     pub(crate) reads: &'a Reads,
 }
 
 /// What a candidate does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Role {
-    /// It writes its part.
+    /// The harness writes its part.
     Write,
-    /// Its content is in `location`, which `by` writes.
+    /// The part's content is in `location`, which the harness `by` writes.
     Shared { location: String, by: String },
-    /// It loads the item's SOURCE, `location`, where it is: nothing to write.
+    /// The harness loads the item's source, `location`, where it is, so
+    /// nothing is written for it.
     InPlace { location: String },
 }
 
-/// The choice for one item: a role per candidate (in input order) and the
-/// double-load warnings.
+/// The choice for one item: a role for each candidate, in the order of the
+/// input, and the warnings about content loaded twice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Choice {
     pub(crate) roles: Vec<Role>,
@@ -43,16 +46,17 @@ pub(crate) struct Choice {
 }
 // sokf:end roles
 
-/// At most this many distinct locations are searched for the smallest
-/// cover; more (never the case for the built-in harnesses) keep every
-/// harness's own location.
+/// The largest number of distinct locations that the search for the
+/// smallest cover takes. With more, which never happens for the built-in
+/// harnesses, every harness keeps its own location.
 const MAX_SEARCH: usize = 16;
 
-/// Choose the locations for `item` among `candidates`, given in the tool's
-/// harness order, when the item was read from `source` (its root-relative
-/// location): the SOURCE is chosen already and written by nobody, a
-/// REFERENCE part is always written, and the rest are covered as without
-/// one. The design of the sources describes it.
+/// Chooses the locations for `item` among `candidates`, which are in the
+/// tool's order of harnesses. When the item was read from `source`, its
+/// location relative to the root, the source counts as a chosen location
+/// that no part writes, a reference part is always written, and the other
+/// candidates are covered as when there is no source. The design of the
+/// sources describes the choice.
 // sokf-implements: KIT-19_AC-8
 // sokf-implements: KIT-23_AC-1
 pub(crate) fn choose(
@@ -67,7 +71,8 @@ pub(crate) fn choose(
     let mut rest = Vec::new();
     for (i, c) in candidates.iter().enumerate() {
         if c.part.is_reference() {
-            // A REFERENCE or a copy is a file the core writes: never a link.
+            // The library writes a reference or a copy as a file, never as
+            // a symbolic link.
             // sokf-implements: KIT-23_AC-3
             roles[i] = Some(Role::Write);
         } else if c.reads.loads(src) || c.part.location() == src {
@@ -92,8 +97,9 @@ pub(crate) fn choose(
         .filter(|(_, r)| matches!(r, Role::Write))
         .map(|(c, _)| c.part.location())
         .collect();
-    // A harness IN PLACE that may also load a written copy, or one covered
-    // elsewhere that may also load the SOURCE, loads the item twice.
+    // A harness in place that might also load a written copy, or a harness
+    // covered elsewhere that might also load the source, loads the item
+    // twice.
     for (i, c) in candidates.iter().enumerate() {
         if !c.named || c.part.is_reference() {
             continue;
@@ -125,21 +131,23 @@ pub(crate) fn choose(
     })
 }
 
-/// The roles of the candidates at `idx`.
+/// The roles of the candidates at the indexes `idx`.
 fn roles_of(idx: &[usize], roles: &[Option<Role>]) -> Vec<Role> {
     idx.iter()
         .map(|&i| roles[i].clone().expect("covered"))
         .collect()
 }
 
-/// The set cover that the design of the harness core describes.
+/// Chooses the locations by the set cover that the design of the harness
+/// core describes.
 // sokf-implements: KIT-19_AC-2
 // sokf-implements: KIT-19_AC-3
 // sokf-implements: KIT-19_AC-4
 // sokf-implements: KIT-19_AC-5
 // sokf-implements: KIT-19_AC-7
 fn cover(item: &str, candidates: &[Candidate<'_>]) -> Result<Choice> {
-    // Distinct locations in first-seen order; equal locations, equal parts.
+    // The distinct locations, in the order first seen. Parts at the same
+    // location must have the same content.
     let mut locations: Vec<String> = Vec::new();
     for (i, c) in candidates.iter().enumerate() {
         let at = c.part.location();
@@ -154,7 +162,8 @@ fn cover(item: &str, candidates: &[Candidate<'_>]) -> Result<Choice> {
             locations.push(at);
         }
     }
-    // A harness is covered by a location it always loads, and by its own.
+    // A location covers a harness when the harness always loads it, or when
+    // it is the harness's own location.
     let covers = |c: &Candidate<'_>, l: &str| c.reads.loads(l) || c.part.location() == l;
     let may = |c: &Candidate<'_>, l: &str| c.reads.may_load(l) || c.part.location() == l;
     let n = locations.len();
@@ -187,8 +196,9 @@ fn cover(item: &str, candidates: &[Candidate<'_>]) -> Result<Choice> {
         }
         best.map(|(_, _, s)| s).unwrap_or_default()
     };
-    // Each chosen location's writer: the earliest named harness rendering
-    // it, else the earliest.
+    // The writer of each chosen location: the earliest named harness whose
+    // part is at the location, or else the earliest harness whose part is
+    // there.
     let writer = |l: &str| -> usize {
         let at = |c: &&Candidate<'_>| c.part.location() == l;
         candidates
@@ -219,7 +229,8 @@ fn cover(item: &str, candidates: &[Candidate<'_>]) -> Result<Choice> {
             .map(|&l| locations[l].as_str())
             .filter(|l| may(c, l))
             .collect();
-        // Only for the harnesses named: the others are not this run's concern.
+        // Warn only about the harnesses named, because the run is only for
+        // them.
         if c.named && loaded.len() > 1 {
             let list: Vec<&str> = chosen
                 .iter()
@@ -377,7 +388,8 @@ mod tests {
         assert!(c.warnings.is_empty(), "{:?}", c.warnings);
     }
 
-    // A named harness writes a location before one only in the record.
+    // A named harness writes a location in preference to a harness that is
+    // only in the record.
     #[test]
     fn a_named_harness_writes() {
         let agents = region("AGENTS.md");
@@ -415,8 +427,8 @@ mod tests {
 
     const FILES: [&str; 4] = ["A", "B", "C", "D"];
 
-    /// Per harness: its own location, and the other locations it always or
-    /// maybe loads.
+    /// For each harness: its own location, and the other locations that it
+    /// always loads or might load.
     fn arb_world() -> impl Strategy<Value = Vec<(usize, Vec<usize>, Vec<usize>)>> {
         prop::collection::vec(
             (
@@ -473,7 +485,8 @@ mod tests {
                 let covers = cands.iter().all(|cd| set.iter().any(|l| cd.reads.loads(l)));
                 prop_assert!(!(offered && covers), "{set:?} is smaller than {chosen:?}");
             }
-            // A warning exactly for a harness that may load two chosen locations.
+            // A warning for exactly each harness that might load two chosen
+            // locations.
             for cd in &cands {
                 let n = chosen.iter().filter(|l| cd.reads.may_load(l)).count();
                 let warned = c.warnings.iter().any(|w| w.starts_with(&format!("{} ", cd.harness)));

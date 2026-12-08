@@ -1,5 +1,6 @@
-//! The tool a harness integration belongs to: its name, its integration,
-//! the harnesses it supports and where it keeps things.
+//! The tool to which a harness integration belongs: its name, its
+//! integration, the harnesses that it supports, and where it keeps its
+//! files.
 
 use std::{fmt, path::PathBuf, str::FromStr, sync::Arc};
 
@@ -22,11 +23,11 @@ pub enum Scope {
     /// The project: files beside the project's own files.
     #[default]
     Project,
-    /// The user: files under the home directory, in each harness's own
+    /// The user: files under the home directory, in each harness's
     /// configuration directory.
     User,
-    /// The project's local, git-ignored files (e.g.
-    /// `.claude/settings.local.json`), under the project root.
+    /// The project's local files that git ignores, such as
+    /// `.claude/settings.local.json`, under the project's root.
     Local,
 }
 // sokf:end scope
@@ -63,8 +64,9 @@ impl FromStr for Scope {
     }
 }
 
-/// Whether `name` can name a tool: letters, digits, `-`, `_` and `.`, not
-/// only dots, since it names the directory `.<name>` of its record.
+/// Whether `name` is valid as a tool's name: ASCII letters, digits, `-`,
+/// `_`, and `.`, but not only dots, because the name gives the directory
+/// `.<name>` of the tool's record.
 pub(crate) fn is_tool_name(name: &str) -> bool {
     !name.is_empty()
         && !name.chars().all(|c| c == '.')
@@ -78,29 +80,30 @@ pub(crate) fn is_tool_name(name: &str) -> bool {
 /// and [`status`](crate::harness::status) are generic over it.
 // sokf-implements: KIT-1_AC-1
 pub trait Tool {
-    /// The tool's name, e.g. `mytool`: the region markers are
-    /// `<!-- mytool:harness -->` and `<!-- /mytool:harness -->`, the opening
-    /// one `<!-- mytool:harness last -->` when the integration's blocks come
-    /// last ([`BlockOrder::Last`](crate::BlockOrder::Last)).
+    /// The tool's name, such as `mytool`, which its harness markers contain:
+    /// `<!-- mytool:harness -->` and `<!-- /mytool:harness -->`, with the
+    /// opening marker `<!-- mytool:harness last -->` when the integration's
+    /// blocks come last ([`BlockOrder::Last`](crate::BlockOrder::Last)).
     fn name(&self) -> &str;
 
-    /// The harnesses the tool supports, in the order it prefers them: the
-    /// earliest writes a location several share.
-    /// [`harness::builtin()`](crate::harness::builtin) for all the library's.
+    /// The harnesses that the tool supports, in the order that the tool
+    /// prefers. Of several harnesses that share a location, the earliest
+    /// writes it. [`harness::builtin()`](crate::harness::builtin) gives all
+    /// the library's harnesses.
     fn harnesses(&self) -> Vec<Arc<dyn Harness>>;
 
     /// What the tool installs at `scope`.
     fn integration(&self, scope: Scope) -> Integration;
 
-    /// The directory the parts' relative paths resolve against: the project
-    /// directory (project and local scope) or the home directory (user
-    /// scope).
+    /// The directory against which the parts' relative paths resolve: the
+    /// project directory at the project and local scopes, or the home
+    /// directory at the user scope.
     fn root(&self, scope: Scope) -> Result<PathBuf>;
 
-    /// The record file of `scope`.
+    /// The path of the record file at `scope`.
     fn record_path(&self, scope: Scope) -> Result<PathBuf>;
 
-    /// The store of the declined parts of `scope`.
+    /// The store of the declined parts at `scope`.
     fn declined_store(&self, scope: Scope) -> Result<Box<dyn DeclinedStore + '_>>;
 
     /// The record file's first line.

@@ -1,9 +1,13 @@
-"""mytool: an example tool in Python, plugged into agent harnesses by `agent-harness-adapter`.
+"""mytool: an example tool in Python, which `agent-harness-adapter` installs into harnesses.
 
-`python3 mytool.py hook` is a hook in Claude Code's format: it reads Claude
-Code's hook input on stdin and answers as Claude Code reads an answer (exit 2
-with the reason on stderr blocks; plain stdout at session start is context).
-`agent-harness-adapter hook` translates both for whichever harness ran it.
+`python3 mytool.py hook` is a hook that follows the hook contract, Claude Code's
+hook protocol. It reads Claude Code's hook input on standard input, and answers
+in the form read by Claude Code. To block a tool call, it exits with code 2
+and writes the reason to standard error. At session start, its plain standard
+output becomes context for the agent. `agent-harness-adapter hook` translates
+the input and the answer for the harness that runs the hook.
+
+`python3 mytool.py check <command>` prints `refused` or `allowed` for the command.
 """
 
 import json
@@ -13,7 +17,7 @@ REFUSED = ("rm -rf /", "git push --force")
 
 
 def hook(event):
-    """Answer one hook input: (exit code, stdout, stderr)."""
+    """Answer one hook input, as a tuple (exit code, standard output, standard error)."""
     name = event.get("hook_event_name")
     if name == "SessionStart":
         return 0, "mytool is watching shell commands.", ""

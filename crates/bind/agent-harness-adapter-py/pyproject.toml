@@ -25,7 +25,8 @@ Homepage = "https://six5536.github.io/agent-harness-adapter/"
 Documentation = "https://six5536.github.io/agent-harness-adapter/use/python/"
 Repository = "https://github.com/six5536/agent-harness-adapter"
 
-# Abi3-py39 wheels and an sdist; release.yml builds them per platform.
+# maturin builds the abi3-py39 wheels and the source distribution (sdist), and
+# build.yml runs it for each platform.
 # sokf-implements: BND-4_AC-1
 [tool.maturin]
 python-source = "python"

@@ -1,6 +1,7 @@
-//! The JSON glue the language bindings share: manifests in,
-//! results out, the hook contract, the schemas. Errors are the library's
-//! messages, for the binding to raise.
+//! The JSON glue shared by the language bindings. It takes a manifest and
+//! returns each result as JSON, parses a hook's input and writes its answer
+//! by the hook contract, and gives the schemas. Each error is the library's
+//! message, which the binding raises.
 
 use std::path::PathBuf;
 
@@ -18,7 +19,7 @@ use serde::Deserialize;
 pub use serde_json::Value;
 use serde_json::json;
 
-/// The manifest format's version the bindings read.
+/// The version of the manifest format read by the bindings.
 pub const MANIFEST_VERSION: u64 = manifest::VERSION;
 
 // sokf:begin source-options
@@ -27,22 +28,24 @@ pub const MANIFEST_VERSION: u64 = manifest::VERSION;
 pub enum Source {
     /// A file: TOML, or JSON when it ends in `.json`.
     Path(PathBuf),
-    /// A manifest as JSON; its TEXT files and SOURCES resolve against the
-    /// working directory.
+    /// A manifest as JSON. The paths of its TEXT files and SOURCES are
+    /// relative to the working directory.
     Json(Value),
     /// The CONFIG, found as `agent-harness-adapter` finds it (AHA-7).
     Config,
 }
 
-/// The options of [`install`] and [`status`], as the bindings pass them.
+/// The options of [`install`], [`uninstall`], [`status`], [`edits`], and
+/// [`keep_instructions`], as the bindings pass them.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Options {
     /// Harness ids, or `all`.
     pub harnesses: Vec<String>,
-    /// `project` (default), `user` or `local`.
+    /// `project` (default), `user`, or `local`.
     pub scope: Option<String>,
-    /// The project directory (default: the working directory).
+    /// The project directory (default: the CONFIG's project for
+    /// [`Source::Config`] outside user scope, else the working directory).
     pub root: Option<PathBuf>,
     /// The home directory (default: `HOME`, else `USERPROFILE`).
     pub home: Option<PathBuf>,
@@ -55,7 +58,7 @@ pub struct Options {
 #[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(untagged)]
 pub enum ForceOption {
-    /// `true`: every part not declined; `false`: none.
+    /// `true` for every part not declined, `false` for none.
     Switch(bool),
     /// The parts named.
     Parts(Vec<String>),
@@ -150,8 +153,8 @@ pub fn uninstall(source: Source, options: &Options) -> Result<Value> {
     to_json(&kit_uninstall(&tool, &opts).map_err(msg)?)
 }
 
-/// The state of `options.harnesses`, or of the installed ones when none
-/// is named.
+/// The state of `options.harnesses`, or of the installed harnesses when
+/// the options name none.
 // sokf-implements: BND-1_AC-2
 pub fn status(source: Source, options: &Options) -> Result<Value> {
     let (tool, scope) = tool(source, options)?;
@@ -163,8 +166,9 @@ pub fn status(source: Source, options: &Options) -> Result<Value> {
     to_json(&kit_status(&tool, ids, scope).map_err(msg)?)
 }
 
-/// The edits of `options.harnesses`, or of the installed ones when none is
-/// named: each edited file's text `install` would write and the text found.
+/// The edits of `options.harnesses`, or of the installed harnesses when the
+/// options name none: for each file edited by hand, the text that `install`
+/// would write and the text found.
 // sokf-implements: BND-1_AC-5
 pub fn edits(source: Source, options: &Options) -> Result<Value> {
     let (tool, scope) = tool(source, options)?;
@@ -177,9 +181,9 @@ pub fn edits(source: Source, options: &Options) -> Result<Value> {
 }
 
 /// Write `text` as the project's own beside the tool's block in each file of
-/// an installed harness's instructions (KIT-27): `{report}`, the report the
-/// tool prints as it stands.
-/// It takes the installed harnesses, so `harnesses` and `force` are refused.
+/// an installed harness's instructions (KIT-27), and return `{report}`, a
+/// report for the tool to print unchanged. It acts on the installed
+/// harnesses, so it refuses options that give `harnesses` or `force`.
 // sokf-implements: BND-1_AC-6
 pub fn keep_instructions(source: Source, text: &str, options: &Options) -> Result<Value> {
     if !options.harnesses.is_empty() {
@@ -201,13 +205,14 @@ pub fn keep_instructions(source: Source, text: &str, options: &Options) -> Resul
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct FollowOptions {
-    /// The tool's instructions; none takes its block out.
+    /// The tool's instructions. With none, `follow` takes the tool's block
+    /// out.
     pub instructions: Option<String>,
     /// A text the project keeps as its own beside the block.
     pub keep: Option<String>,
     /// `installed` (default) or `last`.
     pub block_order: Option<BlockOrder>,
-    /// `project` (default), `user` or `local`.
+    /// `project` (default), `user`, or `local`.
     pub scope: Option<String>,
     /// The project directory (default: the nearest CONFIG's project above
     /// the working directory, else the git repository's root, else the
@@ -217,8 +222,9 @@ pub struct FollowOptions {
     pub home: Option<PathBuf>,
 }
 
-/// The library's `follow` (KIT-28): `{report, exit}`; a refusal, or options
-/// that do not parse, is a report and exit 2, never an error.
+/// Run the library's `follow` (KIT-28), and return `{report, exit}`. A
+/// refusal, or options that don't parse, gives a report with the exit code
+/// 2, never an error.
 // sokf-implements: BND-1_AC-7
 pub fn follow(tool: &str, options: &str) -> Value {
     let refused =
@@ -257,7 +263,9 @@ fn harness_event(
     Ok((h, e))
 }
 
-/// The hook contract's input for `harness`'s input `text` at `event`.
+/// The hook contract's input for `harness`'s input `text` at `event`. A
+/// `text` that doesn't parse gives an input with only the event and the
+/// harness.
 // sokf-implements: BND-2_AC-1
 pub fn parse_hook(harness: &str, event: &str, text: &str) -> Result<Value> {
     let (h, e) = harness_event(harness, event)?;
@@ -267,9 +275,12 @@ pub fn parse_hook(harness: &str, event: &str, text: &str) -> Result<Value> {
 }
 
 // sokf:begin answer-hook
-/// What a hook command writes for `answer` (Claude Code's answer JSON, as
-/// text, read as exit 0): `{stdout, stderr, exit}`. Claude Code gets it as
-/// it is; another harness its own form, with a note for what it cannot say.
+/// What a hook command writes for `answer`, Claude Code's answer JSON as
+/// text, read as the output of a hook that exits with 0:
+/// `{stdout, stderr, exit}`.
+/// Claude Code gets the answer unchanged. Another harness gets the answer
+/// in its own form, with a note on `stderr` for each part that the harness
+/// can't express.
 // sokf-implements: BND-2_AC-2
 // sokf-implements: BND-2_AC-3
 pub fn answer_hook(harness: &str, event: &str, answer: &str) -> Result<Value> {

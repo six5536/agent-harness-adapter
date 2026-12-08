@@ -1,12 +1,13 @@
-//! OpenAI Codex CLI.
+//! The adapter for the OpenAI Codex CLI.
 //!
-//! Follows <https://learn.chatgpt.com/docs/agent-configuration/agents-md>,
+//! The adapter follows <https://learn.chatgpt.com/docs/agent-configuration/agents-md>,
 //! <https://learn.chatgpt.com/docs/hooks>,
 //! <https://learn.chatgpt.com/docs/config-file/config-basic>,
 //! <https://learn.chatgpt.com/docs/extend/mcp>,
-//! <https://learn.chatgpt.com/docs/build-skills> and
+//! <https://learn.chatgpt.com/docs/build-skills>, and
 //! <https://learn.chatgpt.com/docs/agent-configuration/subagents>
-//! (checked 2026-10-06).
+//! (checked 2026-10-06, and again on 2026-12-08 for a sub-agent's start and
+//! stop).
 
 use serde_json::{Value, json};
 
@@ -27,7 +28,7 @@ pub struct Codex;
 
 const ID: &str = "codex";
 
-/// Codex's name for `event`: Claude Code's names.
+/// Codex's name for `event`, which is Claude Code's name for it.
 #[expect(
     clippy::unnecessary_wraps,
     reason = "`GroupHooks::event` takes this shape, as some harnesses lack an event"
@@ -42,10 +43,13 @@ fn event_name(event: Event) -> Option<&'static str> {
         Event::PostTool => "PostToolUse",
         Event::Stop => "Stop",
         Event::PreCompact => "PreCompact",
+        Event::SubagentStart => "SubagentStart",
+        Event::SubagentStop => "SubagentStop",
     })
 }
 
-/// Only the shell tool's name is confirmed.
+/// Codex's matcher for a tool kind: `^Bash$` for the shell, and none for the
+/// other kinds, because only the shell tool's name is confirmed.
 fn matcher(kind: ToolKind) -> Option<&'static str> {
     (kind == ToolKind::Shell).then_some("^Bash$")
 }
@@ -91,13 +95,15 @@ fn location(item: Item, cx: &Context) -> Option<&'static str> {
         Item::Hooks => ".codex/hooks.json",
         Item::Mcp => ".codex/config.toml",
         Item::Agents => ".codex/agents",
-        // Allowed commands: rule-file syntax not confirmed. Commands:
-        // deprecated in Codex for skills.
+        // No allowed commands, because the syntax of Codex's rule files isn't
+        // confirmed. No commands, because Codex deprecates them in favour of
+        // skills.
         _ => return None,
     })
 }
 
-/// Claude Code's name for one of its tools (HAR-15_AC-2).
+/// Claude Code's name for a Codex tool (`HAR-15_AC-2`), or `None` for a tool
+/// with no Claude Code name.
 // sokf-implements: HAR-15_AC-2
 fn claude_name(name: &str) -> Option<&'static str> {
     match name {
@@ -110,6 +116,12 @@ fn claude_name(name: &str) -> Option<&'static str> {
 impl Harness for Codex {
     fn id(&self) -> &str {
         ID
+    }
+
+    /// Every event, a sub-agent's start and stop included.
+    // sokf-implements: HAR-2_AC-3
+    fn hook_events(&self) -> &[Event] {
+        &Event::ALL
     }
 
     // sokf-implements: HAR-15_AC-1
@@ -171,7 +183,7 @@ impl Harness for Codex {
     }
 
     fn answer(&self, event: Event, answer: &Answer) -> Result<Output> {
-        protocol::answer(ID, event, event_name(event).unwrap_or_default(), answer)
+        protocol::answer(ID, event, event_name(event), answer)
     }
 
     // sokf-implements: HAR-2_AC-7
@@ -181,7 +193,8 @@ impl Harness for Codex {
         if !parts.iter().any(PartResult::changed) {
             return out;
         }
-        // Trust and approval matter for what was written, not removed.
+        // The notes on trust and approval apply only if the install wrote a
+        // part, not if it only removed parts.
         if cx.scope == Scope::Project && parts.iter().any(PartResult::wrote) {
             out.push(
                 "Codex reads the project's .codex files only once you trust the project".into(),
@@ -257,12 +270,12 @@ mod tests {
         assert_eq!(Codex.scopes(), [Scope::Project, Scope::User]);
         let p = rendered(Scope::Project);
         let hooks = p.part("hooks").unwrap().ops();
-        assert_eq!(hooks.len(), 7);
+        assert_eq!(hooks.len(), 9);
         assert_eq!(
             hooks[3].value(),
             &json!([{ "matcher": "^Bash$", "hooks": [{ "type": "command", "command": "t hook codex pre-tool", "timeout": 9 }] }])
         );
-        // No confirmed matcher for writes: every tool.
+        // Writes have no confirmed matcher, so the hook runs for every tool.
         assert_eq!(
             hooks[4].value(),
             &json!([{ "hooks": [{ "type": "command", "command": "t hook codex post-tool" }] }])
@@ -329,6 +342,66 @@ mod tests {
                 .answer(Event::Stop, &Answer::Continue { reason: "r".into() })
                 .unwrap()
                 .stdout,
+            r#"{"decision":"block","reason":"r"}"#
+        );
+    }
+
+    // sokf-tests: HAR-2_AC-3
+    #[test]
+    fn a_subagents_hooks_are_claudes() {
+        let i = Integration::new()
+            .hook(
+                Hook::new(Event::SubagentStart, "t hook {harness} {event}").tools(ToolKind::Shell),
+            )
+            .hook(
+                Hook::new(Event::SubagentStop, "t hook {harness} {event}").tools(ToolKind::Shell),
+            );
+        let cx = Context::new("t", Scope::Project, "/nowhere", None);
+        let parts = Codex.render(&i, &cx).unwrap();
+        let hooks = parts.iter().find(|p| p.name() == "hooks").unwrap();
+        let at = |event: &str| {
+            hooks
+                .ops()
+                .iter()
+                .find(|o| {
+                    o.value()
+                        .to_string()
+                        .contains(&format!("t hook codex {event}"))
+                })
+                .unwrap()
+                .value()
+                .clone()
+        };
+        // No matcher, so that the hooks run for every type of sub-agent.
+        assert_eq!(
+            at("subagent-start"),
+            serde_json::json!([{ "hooks": [{ "type": "command", "command": "t hook codex subagent-start" }] }])
+        );
+        assert_eq!(
+            at("subagent-stop"),
+            serde_json::json!([{ "hooks": [{ "type": "command", "command": "t hook codex subagent-stop" }] }])
+        );
+        let input = Codex
+            .parse_hook(
+                Event::SubagentStop,
+                r#"{"agent_id":"a1","agent_type":"worker","stop_hook_active":true}"#,
+            )
+            .unwrap();
+        assert_eq!(
+            (
+                input.agent_id.as_deref(),
+                input.agent_type.as_deref(),
+                input.continuing
+            ),
+            (Some("a1"), Some("worker"), true)
+        );
+        let out = |e, a: Answer| Codex.answer(e, &a).unwrap().stdout;
+        assert_eq!(
+            out(Event::SubagentStart, Answer::Context { text: "c".into() }),
+            r#"{"hookSpecificOutput":{"hookEventName":"SubagentStart","additionalContext":"c"}}"#
+        );
+        assert_eq!(
+            out(Event::SubagentStop, Answer::Continue { reason: "r".into() }),
             r#"{"decision":"block","reason":"r"}"#
         );
     }

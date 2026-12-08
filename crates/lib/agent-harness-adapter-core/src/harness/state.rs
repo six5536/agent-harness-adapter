@@ -1,5 +1,5 @@
-//! The state of a part, from its content compared by meaning with the
-//! tool's, and the value that the record keeps of a content.
+//! The state of a part, from a comparison of its content with the tool's by
+//! meaning, and the value that the record keeps for a content.
 
 use std::{collections::BTreeMap, path::Path};
 
@@ -28,17 +28,19 @@ use crate::{
 pub enum State {
     /// Declined by the user.
     Skipped,
-    /// Another harness's part puts the same content in a location this
-    /// harness loads; nothing is written for it.
+    /// Another harness's part puts the same content in a location that this
+    /// harness loads, or the part is in place, shared by the item's source.
+    /// Nothing is written for it.
     Shared,
-    /// The file, the block or the entries are not there.
+    /// The file, the block, or the entries aren't there.
     Absent,
     /// The same as the tool's content, by its meaning.
     Current,
-    /// Differs from the tool's content and is what the record holds: the
-    /// tool wrote it and has changed since.
+    /// Differs from the tool's content and matches the recorded value: the
+    /// tool wrote the content, and the tool's content has changed since.
     Stale,
-    /// Differs from both, or present with no record that can vouch for it.
+    /// Differs from both, or is present without a recorded value that can
+    /// vouch for it.
     Edited,
 }
 // sokf:end state
@@ -58,27 +60,29 @@ impl State {
 }
 
 // sokf:begin found
-/// A part's content in a comparable form: what the tool wants, or what the
-/// tree holds.
+/// A part's content in a form that can be compared: what the tool wants, or
+/// what the files under the root contain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Found {
-    /// A `file` part's files: (relative path, text).
+    /// A `file` part's files, as pairs of a relative path and a text.
     Files(Vec<(String, String)>),
-    /// A `region` part's block, compared as Markdown named as its file.
+    /// A `region` part's block, compared in the format chosen by its file's
+    /// name.
     Block {
-        /// The file that holds the block, relative to the root.
+        /// The file that contains the block, relative to the root.
         file: String,
-        /// The block, LF.
+        /// The block, with LF line endings.
         text: String,
     },
-    /// A `merge` part's entries that are present, in operation order.
+    /// A `merge` part's entries that are present, in the order of the
+    /// operations.
     Entries(Vec<Value>),
     /// An `external` part's text.
     Text(String),
 }
 // sokf:end found
 
-/// What the tree holds for a part.
+/// What the files under the root contain for a part.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Observed {
     /// Nothing the tool could own.
@@ -87,18 +91,20 @@ pub(crate) enum Observed {
     Present(Found),
 }
 
-/// The content the tool wants for `part`.
+/// The content that the tool wants for `part`.
 pub(crate) fn expected(part: &Part) -> Found {
     match &part.kind {
         Kind::Files { files, .. } => Found::Files(files.clone()),
-        // The block as the region holds it, so that a file of no format,
-        // compared by its bytes, finds the block that it wrote.
+        // The block as the region contains it, so that the comparison by
+        // bytes of a file with no known format finds the block that the
+        // tool wrote.
         Kind::Region { file, block } => Found::Block {
             file: file.clone(),
             text: Markers::body(block),
         },
-        // An op that owns entries but has none (e.g. a hook event the tool no
-        // longer uses) expects nothing: its old entries make the part stale.
+        // An operation that owns entries but has none, such as one for a
+        // hook event that the tool no longer uses, expects nothing, so its
+        // old entries make the part stale.
         Kind::Merge { ops, .. } => Found::Entries(
             ops.iter()
                 .filter(|op| !op.expects_nothing())
@@ -109,14 +115,15 @@ pub(crate) fn expected(part: &Part) -> Found {
     }
 }
 
-/// Read a part's content at `path` (relative to `root`), through its kind.
-/// A `merge` file that does not parse is a refusal.
+/// Reads a part's content at `path`, relative to `root`, by the part's
+/// kind. Returns a refusal for a `merge` file that doesn't parse.
 pub(crate) fn observe(root: &Path, part: &Part, path: &str, markers: &Markers) -> Result<Observed> {
     let fs_path = root.join(path);
     Ok(match &part.kind {
-        // The files that exist: a part with some of them missing differs
-        // from the tool's content, so an edited file among the rest is never
-        // rewritten without `--force`; absent only when none exists.
+        // Only the files that exist. A part with some of its files missing
+        // differs from the tool's content, so that an edited file among the
+        // others is never rewritten without `--force`. The part is absent
+        // only when none of its files exists.
         Kind::Files { files, .. } => {
             let mut found = Vec::new();
             for (rel, _) in files {
@@ -169,9 +176,10 @@ fn entries_text(entries: &[Value]) -> String {
     value.to_string()
 }
 
-/// The fingerprints of a content: a file's by its name, a block's as
-/// Markdown of its own, an external text's by its bytes, and the plain hash
-/// of a merge part's entries.
+/// The fingerprints of a content: each file's in the format chosen by its
+/// name, a block's as a fragment in the format chosen by its file's name,
+/// an external text's by its bytes, and the plain hash of a merge part's
+/// entries.
 fn prints(content: &Found) -> Prints {
     match content {
         Found::Files(files) => Prints::Files(
@@ -186,9 +194,9 @@ fn prints(content: &Found) -> Prints {
     }
 }
 
-/// Whether two contents mean the same: each file of a file part by its
-/// path and meaning, a block and an external text by their meaning, and
-/// entries by their value.
+/// Whether two contents mean the same. The files of a file part compare by
+/// their paths and their meanings, a block or an external text by its
+/// meaning, and entries by their values.
 // sokf-implements: KIT-3_AC-2
 fn equal(a: &Found, prints_a: &Prints, b: &Found) -> bool {
     match (a, prints_a, b) {
@@ -213,11 +221,12 @@ fn equal(a: &Found, prints_a: &Prints, b: &Found) -> bool {
     }
 }
 
-/// What the record says of a content found, by its fingerprints: each file
-/// of a file part that the record holds and the tool still wants is found,
-/// each file found is recorded and is what its recorded value holds, and a
-/// recorded file that the tool no longer wants is left out; any other
-/// part's content is what its one value holds.
+/// What the record says of a content found, by its fingerprints. The record
+/// vouches for a file part's content when each recorded file that the tool
+/// still wants is found, and each file found is recorded and matches its
+/// recorded value. A recorded file that the tool no longer wants can be
+/// absent. The record vouches for any other part's content when the
+/// content matches the part's one recorded value.
 fn vouch(recorded: &Recorded, found: &Prints, expected: &Found) -> Vouch {
     match (recorded, found, expected) {
         (Recorded::One(value), Prints::One(print), _) => {
@@ -253,8 +262,9 @@ fn vouch(recorded: &Recorded, found: &Prints, expected: &Found) -> Vouch {
                     .unwrap_or(Vouch::Holds)
             }
         }
-        // A string of 0.4.0's form for a file part is a hash of 0.4.0; any
-        // other value of the wrong shape is one of another form.
+        // For a file part, a string that isn't a fingerprint is a hash in
+        // the form of 0.4.0. Any other value that doesn't fit the part has
+        // the record's form but not the part's shape.
         (Recorded::One(value), Prints::Files(_), _)
             if value.parse::<same_same::Fingerprint>().is_err() =>
         {
@@ -264,9 +274,9 @@ fn vouch(recorded: &Recorded, found: &Prints, expected: &Found) -> Vouch {
     }
 }
 
-/// The state of a part from what the tree holds, the tool's content and the
-/// recorded value, with why the record could not tell an edit from the
-/// tool's earlier content where that made the part edited.
+/// The state of a part, from the content found, the tool's content, and the
+/// recorded value. When the part is edited because the record couldn't
+/// tell an edit from the tool's earlier content, also gives the reason.
 // sokf-implements: KIT-3_AC-10
 pub(crate) fn state(
     observed: &Observed,
@@ -291,10 +301,10 @@ pub(crate) fn state(
     }
 }
 
-/// The value that the record keeps of a content: the fingerprint of a
-/// region's block or an external text, the plain hash of a merge part's
-/// entries, or a table of each file's fingerprint by its path in the part,
-/// each in `same-same`'s text form.
+/// The value that the record keeps for a content, in the text form of
+/// `same-same`: the fingerprint of a region's block or of an external text,
+/// the plain hash of a merge part's entries, or a table of each file's
+/// fingerprint by its path in the part.
 // sokf-implements: KIT-3_AC-9
 pub(crate) fn hash(content: &Found) -> Recorded {
     match prints(content) {

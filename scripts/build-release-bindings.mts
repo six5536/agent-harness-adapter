@@ -1,18 +1,19 @@
 // Builds a release artefact of a binding into dist/, for the build workflow to
-// upload and the publish to read:
+// upload and the publish tasks to read:
 //
 //   build-release-bindings.mts node <rust-target> <platform>
-//     the Node addon, as dist/node-<platform>.node. A Linux target builds
-//     against glibc 2.17 with zig, so that one addon serves every glibc
-//     distribution of the last decade.
+//     The Node addon, as dist/node-<platform>.node. For a Linux target, the
+//     script builds with zig against glibc 2.17, so that one addon runs on
+//     every distribution with glibc 2.17 or later.
 //   build-release-bindings.mts wheel <rust-target>
-//     the Python binding's abi3 wheel, which serves CPython 3.9 and later, in
-//     dist/. A Linux target builds with zig for manylinux2014.
+//     The Python binding's abi3 wheel, which runs on CPython 3.9 and later, in
+//     dist/. For a Linux target, the script builds with zig for manylinux2014.
 //   build-release-bindings.mts sdist
-//     the Python binding's source distribution, in dist/.
+//     The Python binding's source distribution, in dist/.
 //
-// Each artefact is a file at the top of dist/, because the GitHub release
-// packs each folder of dist/ as an archive of the command.
+// The script writes each artefact as a file directly in dist/, because the
+// script that creates the GitHub release packs each folder of dist/ as an
+// archive of the command.
 
 import { join } from "node:path";
 import process from "node:process";

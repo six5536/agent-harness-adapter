@@ -2,7 +2,7 @@
 //! integration and answers its hook.
 //!
 //! ```sh
-//! mytool install <project>             # into Claude Code, Codex and Gemini CLI
+//! mytool install <project>             # into Claude Code, Codex, and Gemini CLI
 //! mytool hook <harness> <event>        # what the installed hooks run
 //! ```
 
@@ -87,10 +87,12 @@ fn main() -> Result<()> {
 }
 
 // region: hook
-/// `mytool hook <harness> <event>`: read the harness's input, answer in its form.
+/// `mytool hook <harness> <event>`: reads the harness's input and answers in
+/// the harness's form.
 fn hook(harness: &str, event: &str) -> i32 {
     let (Some(h), Ok(event)) = (harness::find(harness), event.parse::<Event>()) else {
-        // Exit 2 would block the agent: a hook that cannot work allows.
+        // The exit code 2 would block the agent, so a hook that cannot work
+        // allows the action.
         eprintln!("mytool: unknown harness or event: {harness} {event}");
         return 0;
     };

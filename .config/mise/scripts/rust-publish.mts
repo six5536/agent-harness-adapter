@@ -1,5 +1,6 @@
 // Publishes each crate of the workspace that crates.io doesn't have yet. With
-// `needed`, prints whether any crate is still to publish.
+// `needed`, prints whether the workspace has a crate that can be published, without
+// asking crates.io.
 //
 // Usage: rust-publish.mts [needed]
 

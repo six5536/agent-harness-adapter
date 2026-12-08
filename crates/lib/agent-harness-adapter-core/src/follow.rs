@@ -1,6 +1,6 @@
-//! `follow`: a tool hands over its name, a scope and its instructions, and
-//! gets back a report and an exit code; the library decides every harness
-//! and file (KIT-28).
+//! `follow`: a tool gives its name, a scope, and its instructions, and gets
+//! back a report and an exit code. The library chooses every harness and
+//! file (`KIT-28`).
 
 use std::{
     fmt::Write as _,
@@ -18,10 +18,10 @@ use crate::{
     manifest,
 };
 
-/// What a tool hands [`follow`]: its name, a scope, its instructions or
-/// none, a text to keep, and where its block stands; built with
-/// [`Request::new`] and the methods below. It names no harness, file or
-/// record.
+/// What a tool gives [`follow`]: its name, a scope, its instructions or
+/// none, a text to keep, and the place of its block. Build a request with
+/// [`Request::new`] and the methods below. A request gives no harness,
+/// file, or record.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Request {
@@ -35,8 +35,8 @@ pub struct Request {
 }
 
 impl Request {
-    /// A request of the tool `tool` at `scope`, with no instructions: its
-    /// block goes from every harness ([`follow`]).
+    /// A request of the tool `tool` at `scope`, with no instructions, for
+    /// which [`follow`] removes the tool's block from every harness.
     pub fn new(tool: impl Into<String>, scope: Scope) -> Self {
         Request {
             tool: tool.into(),
@@ -49,40 +49,43 @@ impl Request {
         }
     }
 
-    /// With the tool's instructions, its block in every harness the project
-    /// uses.
+    /// The request with the tool's instructions, which [`follow`] writes as
+    /// the tool's block in every harness used by the project.
     #[must_use]
     pub fn instructions(mut self, text: impl Into<String>) -> Self {
         self.instructions = Some(text.into());
         self
     }
 
-    /// With a text the project keeps as its own beside the tool's block
-    /// (KIT-27), kept before the block changes.
+    /// The request with a text kept by the project as its own beside the
+    /// tool's block (`KIT-27`). [`follow`] keeps the text before it changes
+    /// the block.
     #[must_use]
     pub fn keep(mut self, text: impl Into<String>) -> Self {
         self.keep = Some(text.into());
         self
     }
 
-    /// With the tool's block in the order `order` among other tools'
-    /// (KIT-26).
+    /// The request with `order`, the place of the tool's block among the
+    /// blocks of other tools (`KIT-26`).
     #[must_use]
     pub fn block_order(mut self, order: BlockOrder) -> Self {
         self.order = order;
         self
     }
 
-    /// With the project directory (default: the nearest CONFIG's project
-    /// above the working directory, else the git repository's root, else
-    /// the working directory).
+    /// The request with the project's directory. By default, the directory
+    /// is the project of the nearest config at or above the working
+    /// directory, else the root of the git repository, else the working
+    /// directory.
     #[must_use]
     pub fn root(mut self, dir: impl Into<PathBuf>) -> Self {
         self.root = Some(dir.into());
         self
     }
 
-    /// With the home directory (default: `HOME`, else `USERPROFILE`).
+    /// The request with the home directory. By default, the home directory
+    /// is `HOME`, else `USERPROFILE`.
     #[must_use]
     pub fn home(mut self, dir: impl Into<PathBuf>) -> Self {
         self.home = Some(dir.into());
@@ -90,20 +93,22 @@ impl Request {
     }
 }
 
-/// What [`follow`] gives back: a report to print as it stands, and the
+/// What [`follow`] returns: a report, printed unchanged by the tool, and the
 /// command's exit code.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Outcome {
-    /// The report; `error: <message>` for a refusal.
+    /// The report. After an error, such as a refusal or a failed write, its
+    /// last line is `error: <message>`.
     pub report: String,
-    /// 0 done; 1 a block edited by hand left as found; 2 a refusal.
+    /// The exit code: 0 when the work is done, 1 when the library left a
+    /// block edited by hand as it found it, and 2 after an error.
     pub exit: u8,
 }
 
-/// The tool a [`Request`] stands for: the built-in harnesses, the
-/// instructions alone, and the manifest's default paths under the scope's
-/// root.
+/// The tool described by a [`Request`]: the built-in harnesses, an
+/// integration of the instructions alone, and the default paths of a
+/// manifest under the scope's root.
 struct Follower {
     name: String,
     harnesses: Vec<Arc<dyn Harness>>,
@@ -115,6 +120,17 @@ struct Follower {
 impl Tool for Follower {
     fn name(&self) -> &str {
         &self.name
+    }
+
+    /// A header that mentions no command of the tool, because a tool that
+    /// calls [`follow`] might have no command, and the library, not the
+    /// tool, writes this record.
+    // sokf-implements: KIT-28_AC-9
+    fn record_header(&self) -> String {
+        format!(
+            "# Written by agent-harness-adapter for {}. Do not edit.",
+            self.name
+        )
     }
 
     fn harnesses(&self) -> Vec<Arc<dyn Harness>> {
@@ -157,11 +173,13 @@ impl Tool for Follower {
     }
 }
 
-/// Install, update or take out a tool's instructions in every harness the
-/// project uses, as the library knows them (KIT-28), and keep a text as the
-/// project's own first. Never fails: a refusal is the outcome's report,
-/// `error: <message>`, with the exit code 2, and comes before any write;
-/// a write that fails later reports what was done before it.
+/// Installs, updates, or removes a tool's instructions in every harness used
+/// by the project, as far as the library can tell (`KIT-28`). First, it
+/// keeps the text given by [`Request::keep`] as the project's own.
+///
+/// The function never fails. A refusal comes before any write, and gives
+/// the report `error: <message>` and the exit code 2. A write that fails
+/// later gives a report of the work done before it, then the error.
 // sokf-implements: KIT-28_AC-6
 pub fn follow(request: &Request) -> Outcome {
     let mut report = String::new();
@@ -177,10 +195,11 @@ pub fn follow(request: &Request) -> Outcome {
     }
 }
 
-/// The project directory when none is given: the one the nearest CONFIG
-/// above the working directory belongs to, as `agent-harness-adapter`
-/// finds it (AHA-7); else the git repository's root above the working
-/// directory (never at or above home); else the working directory.
+/// The project's directory when the request gives none: the project of the
+/// nearest config at or above the working directory, found as
+/// `agent-harness-adapter` finds it (`AHA-7`), else the nearest directory
+/// that contains `.git`, searched upwards from the working directory and
+/// stopping before the home directory, else the working directory.
 fn project_root(home: Option<&Path>) -> Result<PathBuf> {
     let cwd = std::env::current_dir().map_err(|e| Error::io(".", e))?;
     // With no home, the search runs up to the file system's root.
@@ -196,10 +215,11 @@ fn project_root(home: Option<&Path>) -> Result<PathBuf> {
     Ok(git.unwrap_or(cwd))
 }
 
-/// The CONFIG of the scope: its name, the harnesses its record holds, and
-/// the record's path. Read as plain data, the record alone: a CONFIG or a
-/// record that cannot be read gives none, since the tool can neither read
-/// nor fix the project's own setup.
+/// The config of the scope: its name, the harnesses in its record, and the
+/// record's path. The library reads the config as plain data, for its name
+/// and its record's path only. A config that can't be read gives none of
+/// them, and a record that can't be read gives no harnesses, because the
+/// tool can neither read nor fix the project's own setup.
 #[derive(Default)]
 struct Configured {
     name: Option<String>,
@@ -207,8 +227,8 @@ struct Configured {
     record: Option<PathBuf>,
 }
 
-/// The CONFIG of `scope` for the project `project`, whose files are under
-/// `base`, the scope's root.
+/// The config of `scope` for the project at `project`. The scope's files
+/// are under `base`, the scope's root.
 fn configured(project: &Path, base: &Path, home: Option<&Path>, scope: Scope) -> Configured {
     let found = manifest::find_config(scope, Some(project), project, home.unwrap_or(base));
     let Ok(Some(found)) = found else {
@@ -260,18 +280,23 @@ fn run(request: &Request, report: &mut String) -> Result<u8> {
             "`{name}` is no tool name: use letters, digits, `-`, `_` and `.`, not dots alone"
         )));
     }
-    if let Some(line) = request.keep.as_deref().and_then(Markers::marker_line) {
-        return Err(Error::MarkedText { line });
+    // `run` checks both texts before any step writes (`KIT-17_AC-12`).
+    if let Some(text) = request.keep.as_deref() {
+        Markers::check_text(text, harness::TextKind::Kept)?;
+    }
+    if let Some(text) = request.instructions.as_deref() {
+        Markers::check_text(text, harness::TextKind::Instructions)?;
     }
     let scope = request.scope;
     let home = request.home.clone().or_else(fs::home_dir);
     let root = match (&request.root, scope, &home) {
         (Some(r), _, _) => r.clone(),
-        // At user scope the project is not used: the home directory is.
+        // At the user scope, the root is the home directory, not the project.
         (None, Scope::User, Some(h)) => h.clone(),
         (None, _, _) => project_root(home.as_deref())?,
     };
-    // Whitespace alone is no instructions: the block goes.
+    // Instructions of whitespace alone count as none, so the block is
+    // removed.
     let instructions = request
         .instructions
         .clone()
@@ -291,9 +316,10 @@ fn run(request: &Request, report: &mut String) -> Result<u8> {
     let config = configured(&tool.root, &base, tool.home.as_deref(), scope);
     let record = tool.record_path(scope)?;
     let shown = fs::shown(&base, &record);
-    // The CONFIG's markers and record, or a record that holds other parts,
-    // belong to a tool with other items: following under them would take
-    // over its blocks, or orphan its parts.
+    // The config's name, which its markers use, and the config's record
+    // belong to a tool with other items, and so does a record that contains
+    // other parts. A tool that followed under that name or record would
+    // rewrite the other tool's blocks as its own, or orphan its parts.
     let setups = config.name.as_deref() == Some(name.as_str())
         || config
             .record
@@ -321,9 +347,10 @@ fn run(request: &Request, report: &mut String) -> Result<u8> {
         .map(|h| h.id().to_string())
         .filter(|id| held.harnesses.contains_key(id))
         .collect();
-    // With instructions, the harnesses in use get the block, and the ones
-    // the tool was in and the project no longer uses lose it; with none,
-    // every recorded one loses it.
+    // With instructions, the library writes the block for each harness in
+    // use, and removes it for each recorded harness that the project no
+    // longer uses. Without instructions, it removes the block for every
+    // recorded harness.
     let wanted = match instructions {
         Some(_) => used(&tool, scope, &base, &config.harnesses),
         None => Vec::new(),
@@ -333,15 +360,16 @@ fn run(request: &Request, report: &mut String) -> Result<u8> {
         .filter(|id| !wanted.contains(id))
         .cloned()
         .collect();
-    // Every refusal of the steps below comes before any write: a status of
-    // the same set reads and checks what they read.
+    // A status of the same set of harnesses reads and checks what the steps
+    // below read, so that each of their refusals comes before any write.
     let all: Vec<&String> = wanted.iter().chain(&gone).collect();
     if !all.is_empty() {
         harness::status(&tool, all, scope)?;
     }
-    // The kept text goes beside the block the tool has now, never into a
-    // file of no block, nor, with instructions, of a harness that leaves,
-    // whose file would then show use by the text.
+    // The kept text goes beside the tool's current block. It never goes
+    // into a file without the block, nor, with instructions, into the file
+    // of a leaving harness, because the text would then make the harness
+    // look in use.
     if let Some(text) = &request.keep {
         let into = if instructions.is_some() {
             &wanted
@@ -364,10 +392,11 @@ fn run(request: &Request, report: &mut String) -> Result<u8> {
         }
     }
     let mut exit = cli::EXIT_OK;
-    // The leaving harnesses lose the block first, also from a file that
-    // only covers a harness that stays (`own_only`), which the install then
-    // writes where it reads it; a file a staying harness writes itself, and
-    // every other block, stays where it is.
+    // First, the library removes the block for each leaving harness, also
+    // from a file read, but not written, by a staying harness (`own_only`).
+    // The install then writes the block where the staying harness reads it.
+    // A file written by a staying harness itself stays, and so does every
+    // other block.
     if !gone.is_empty() {
         let mut opts = UninstallOptions::new(gone.clone(), scope);
         opts.own_only = true;
@@ -397,7 +426,7 @@ fn run(request: &Request, report: &mut String) -> Result<u8> {
     Ok(exit)
 }
 
-/// 1 when a part edited by hand was left as found, else 0.
+/// 1 when the library left a part edited by hand as it found it, else 0.
 fn code(result: &InstallResult) -> u8 {
     if result.edited_left() {
         cli::EXIT_ERRORS
@@ -406,10 +435,11 @@ fn code(result: &InstallResult) -> u8 {
     }
 }
 
-/// The harnesses the project uses at `scope` (KIT-28_AC-2), under `base`,
-/// the scope's root: those the project's own setup installed (`config`,
-/// the CONFIG's record), and those whose own files show use, in the
-/// library's order; only those that take instructions at the scope.
+/// The harnesses used by the project at `scope` (`KIT-28_AC-2`), under
+/// `base`, the scope's root, in the library's order: those installed by the
+/// project's own setup (`config`, the harnesses in the config's record),
+/// and those whose own files show that they're in use. Only the harnesses
+/// that take instructions at the scope count.
 // sokf-implements: KIT-28_AC-2
 fn used(tool: &Follower, scope: Scope, base: &Path, config: &[String]) -> Vec<String> {
     let cx = Context::new(&tool.name, scope, base.to_path_buf(), tool.home.clone());

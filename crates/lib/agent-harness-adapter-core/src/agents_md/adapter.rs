@@ -1,5 +1,5 @@
-//! Any agent that reads `AGENTS.md` (<https://agents.md>) and the shared
-//! skills directory `.agents/skills`.
+//! The adapter for any agent that reads `AGENTS.md` (<https://agents.md>)
+//! and the shared skills directory `.agents/skills`.
 
 use crate::{
     Error, Result,
@@ -9,7 +9,8 @@ use crate::{
     integration::{Integration, Item},
 };
 
-/// The generic `AGENTS.md` agent (`agents`): instructions and skills only.
+/// The generic `AGENTS.md` agent (`agents`). It renders only skills, and the
+/// instructions at the project scope.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AgentsMd;
 
@@ -62,7 +63,9 @@ impl Harness for AgentsMd {
         Ok(Reads::always(location(item, cx)))
     }
 
-    /// It installs no hooks; any input reads as an empty one.
+    /// The harness runs no hooks, so this reads no field of the input. It
+    /// keeps a JSON object as the raw input, reads any other JSON value as an
+    /// empty object, and returns an error for text that isn't JSON.
     fn parse_hook(&self, event: Event, text: &str) -> serde_json::Result<HookInput> {
         Ok(HookInput::new(ID, event, protocol::raw_object(text)?))
     }
@@ -106,7 +109,7 @@ mod tests {
         assert_eq!(AgentsMd.scopes().len(), 2);
         let events = AgentsMd.hook_events();
         assert!(events.is_empty(), "{events:?}");
-        assert_eq!(crate::claude::Claude.hook_events().len(), 7);
+        assert_eq!(crate::claude::Claude.hook_events().len(), 9);
         assert_eq!(
             AgentsMd.parse_hook(Event::Stop, "{}").unwrap().harness,
             "agents"

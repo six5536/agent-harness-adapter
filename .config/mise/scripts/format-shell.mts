@@ -1,11 +1,11 @@
-// Formats the shell scripts of the project with shfmt: `write` rewrites them, as
-// `format:write:shell` does, and `check` prints the diff of each that shfmt would
-// change and fails, as `format:check:shell` does. It reads only the scripts that git
-// tracks or would add, as lib/shell-files.mts lists them, so that a file that git
-// ignores stays as it is. It runs shfmt only when there is a script, because shfmt
-// without a file reads its standard input, and passes the paths as arguments after
-// `--`, so that a path that starts with `-` is no option, in batches that fit on any
-// platform's command line.
+// Formats the shell scripts of the project with shfmt. `write` rewrites them, as
+// `format:write:shell` does, and `check` prints the diff of each script that shfmt
+// would change and fails, as `format:check:shell` does. It reads only the scripts that
+// git tracks or would add, as lib/shell-files.mts lists them, so that it leaves a file
+// that git ignores as it is. It runs shfmt only when there is a script, because shfmt
+// without a file reads its standard input. It passes the paths to shfmt after `--`, so
+// that shfmt doesn't read a path that starts with `-` as an option, in batches that fit
+// on the command line of every platform.
 //
 // Usage: format-shell.mts write|check
 

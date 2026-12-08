@@ -1,8 +1,8 @@
-//! Items read from a SOURCE (KIT-17_AC-7): a file or directory the user
-//! keeps, e.g. `AGENTS.md`, `.agents/skills`, `.mcp.json`. The item keeps
-//! the SOURCE's path, so a harness that loads it where it is gets nothing
-//! written (KIT-19_AC-8) and one that can point at it gets a REFERENCE
-//! (KIT-23).
+//! Items read from a source (`KIT-17_AC-7`), a file or a directory kept by
+//! the user, such as `AGENTS.md`, `.agents/skills`, or `.mcp.json`. The
+//! item keeps the source's path. The library therefore writes nothing for a
+//! harness that loads the source where it is (`KIT-19_AC-8`), and writes a
+//! reference for a harness that can point at the source (`KIT-23`).
 
 use std::{
     fs,
@@ -15,20 +15,20 @@ use super::{Agent, Item, McpServer, Skill, skill};
 use crate::{Error, Result};
 
 // sokf:begin source
-/// Where an item was read from.
+/// The file or the directory from which an item is read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Source {
     /// The item.
     pub item: Item,
-    /// The SOURCE's path, absolute.
+    /// The source's absolute path.
     pub path: PathBuf,
 }
 // sokf:end source
 
 impl Source {
-    /// `item` read from `path` (made absolute against the working
-    /// directory).
+    /// The source of `item` at `path`, made absolute against the working
+    /// directory.
     pub fn new(item: Item, path: impl AsRef<Path>) -> Self {
         let path = path.as_ref();
         Source {
@@ -37,14 +37,14 @@ impl Source {
         }
     }
 
-    /// Whether the SOURCE exists.
+    /// Whether the source exists.
     pub fn exists(&self) -> bool {
         self.path.exists()
     }
 }
 
-/// The skills in `dir`: each directory in it holding a `SKILL.md`, in name
-/// order (hidden ones aside).
+/// The skills in `dir`: each directory in it that contains a `SKILL.md`,
+/// except hidden ones, in name order.
 // sokf-implements: KIT-17_AC-7
 pub(super) fn skills(dir: &Path) -> Result<Vec<Skill>> {
     entries(dir)?
@@ -54,7 +54,7 @@ pub(super) fn skills(dir: &Path) -> Result<Vec<Skill>> {
         .collect()
 }
 
-/// The MCP servers of the MCP JSON file `file`: its `mcpServers`.
+/// The MCP servers in the `mcpServers` object of the MCP JSON file `file`.
 // sokf-implements: KIT-17_AC-9
 pub(super) fn mcp_servers(file: &Path) -> Result<Vec<McpServer>> {
     let display = file.display().to_string();
@@ -114,7 +114,7 @@ pub(super) fn mcp_servers(file: &Path) -> Result<Vec<McpServer>> {
     Ok(out)
 }
 
-/// The agents in `dir`: each `<name>.md`, a markdown agent, in name order.
+/// The agents in `dir`: each Markdown agent `<name>.md`, in name order.
 // sokf-implements: KIT-17_AC-10
 pub(super) fn agents(dir: &Path) -> Result<Vec<Agent>> {
     entries(dir)?
@@ -124,7 +124,7 @@ pub(super) fn agents(dir: &Path) -> Result<Vec<Agent>> {
         .collect()
 }
 
-/// The entries of `dir` in name order, hidden ones aside.
+/// The entries of `dir`, except hidden ones, in name order.
 fn entries(dir: &Path) -> Result<Vec<PathBuf>> {
     let mut out: Vec<PathBuf> = fs::read_dir(dir)
         .map_err(|e| Error::io(dir, e))?

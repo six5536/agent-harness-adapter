@@ -1,7 +1,8 @@
-//! `agent-harness-adapter hook --hooks <path> <harness> <event>`: the hooks
-//! file's matching entries (Claude Code's format) run at hook time, each
-//! through the shell with the hook contract's input, their answers combined
-//! and given back in the harness's form (AHA-4.1).
+//! `agent-harness-adapter hook --hooks PATH HARNESS EVENT` runs the matching
+//! entries of a hooks file, in Claude Code's format, when the hook fires. It
+//! runs each entry through the shell with the hook contract's input, combines
+//! their answers, and gives the result back in the harness's form
+//! (`AHA-4.1`).
 
 use std::{
     fmt::Write as _,
@@ -24,11 +25,12 @@ use regex::Regex;
 
 use crate::bridge::{self, Ran};
 
-/// Who notes are from on stderr.
+/// The name that starts each note of a dispatch on stderr.
 const ME: &str = "agent-harness-adapter";
 
-/// Set for the entries a dispatch runs: a dispatch inside one (a hooks file
-/// whose entry dispatches again) would never end, so it allows instead.
+/// The environment variable set for each entry run by a dispatch. A dispatch
+/// started by such an entry allows without running anything, because a hooks
+/// file whose entry dispatches again would otherwise never end.
 const DISPATCHING: &str = "AGENT_HARNESS_ADAPTER_DISPATCHING";
 
 /// Dispatch one hook: `hooks` is the `--hooks` path, `text` the harness's
@@ -72,14 +74,49 @@ pub fn dispatch(
         Err(e) => return bridge::answer(h, event, ME, allow(e.to_string()), stdout, stderr),
     };
     // sokf-implements: AHA-10_AC-8
-    // Named by the harness that parsed the input (the Cursor CLI runs
-    // Claude Code's hooks with its own).
+    // Take the tool's Claude Code name from the harness that parsed the
+    // input, because the Cursor CLI runs Claude Code's hooks with its own
+    // input.
     let parser = agent_harness_adapter_core::harness::find(&input.harness);
     let named_by = parser.as_deref().unwrap_or(h);
     let tool = input.tool.as_ref().map(|t| named_by.claude_tool(t).name);
+    // At a sub-agent's start and stop, a matcher must match the sub-agent's
+    // type, as in Claude Code, and an absent type counts as an empty one. At
+    // a session's start, at its end, and before a compaction, a matcher must
+    // match the input's `source`, `reason`, or `trigger`, as in Claude Code,
+    // but only when the field's value is one of Claude Code's. Otherwise
+    // every group runs, because another harness can give the field other
+    // values, which a matcher written for Claude Code never matches.
+    let known = |key: &str, values: &[&str]| {
+        input
+            .raw
+            .get(key)
+            .and_then(|v| v.as_str())
+            .filter(|v| values.contains(v))
+            .map(str::to_string)
+    };
+    let subject = match event {
+        Event::SubagentStart | Event::SubagentStop => {
+            Some(input.agent_type.clone().unwrap_or_default())
+        }
+        Event::SessionStart => known("source", &["startup", "resume", "clear", "compact", "fork"]),
+        Event::SessionEnd => known(
+            "reason",
+            &[
+                "clear",
+                "resume",
+                "logout",
+                "prompt_input_exit",
+                "bypass_permissions_disabled",
+                "other",
+            ],
+        ),
+        Event::PreCompact => known("trigger", &["manual", "auto"]),
+        _ => tool,
+    };
     let mut entries = Vec::new();
     for group in parsed.groups(event) {
-        match matches(group.matcher.as_deref(), tool.as_deref()) {
+        match matches(group.matcher.as_deref(), subject.as_deref()) {
             Ok(true) => entries.extend(group.hooks.iter().filter(|e| e.dispatched())),
             Ok(false) => {}
             Err(e) => writeln!(
@@ -115,9 +152,10 @@ pub fn dispatch(
     bridge::answer(h, event, ME, answer, stdout, stderr)
 }
 
-/// The answer of `entries` in order: the first deny or continue ends it;
-/// else their contexts joined by a blank line; else allow, with every
-/// entry's stderr.
+/// Run `entries` in order, and combine their answers. The first deny or
+/// continue stops the run and is the answer. Otherwise, the answer is the
+/// entries' contexts joined by a blank line, or, with no context, an allow
+/// with every entry's stderr.
 // sokf-implements: AHA-10_AC-3
 fn combine(
     event: Event,
@@ -162,21 +200,29 @@ fn combine(
     })
 }
 
-/// Whether a group's `matcher` matches the Claude Code tool name: absent,
-/// empty or `*` match every call, as does any matcher for an event without
-/// a tool call; else a regular expression matching the whole name.
-fn matches(matcher: Option<&str>, tool: Option<&str>) -> Result<bool, regex::Error> {
-    let (Some(m), Some(tool)) = (matcher.filter(|m| !m.is_empty() && *m != "*"), tool) else {
+/// Whether a group's `matcher` matches `subject`: the Claude Code tool name,
+/// a sub-agent's type, or the input's `source` at a session's start, its
+/// `reason` at a session's end, or its `trigger` before a compaction, when
+/// the value is one of Claude Code's. An absent or empty matcher, or `*`,
+/// matches every subject. Any matcher matches an absent subject. The subject
+/// is absent at a session's start, at its end, or before a compaction when
+/// the field is absent or its value isn't one of Claude Code's, and at any
+/// other event without a tool call, except a sub-agent's start and stop.
+/// Any other matcher is a regular expression that must match the whole
+/// subject.
+fn matches(matcher: Option<&str>, subject: Option<&str>) -> Result<bool, regex::Error> {
+    let (Some(m), Some(subject)) = (matcher.filter(|m| !m.is_empty() && *m != "*"), subject) else {
         return Ok(true);
     };
-    Ok(Regex::new(&format!("^(?:{m})$"))?.is_match(tool))
+    Ok(Regex::new(&format!("^(?:{m})$"))?.is_match(subject))
 }
 
-/// The hooks file `hooks` names: `~/…` under the home directory, an
-/// absolute path as it is, a relative one in the project: from `cwd` up to
-/// the repository's root, or (outside git) to the first directory that has
-/// the path's first part (e.g. `.agents`); never at or above the home
-/// directory, so a file outside the project is never run.
+/// The hooks file at the path `hooks`, or `None` if it doesn't exist. A path
+/// under `~/` is in the home directory, and an absolute path is used as it
+/// is. A relative path is looked for in the project, from `cwd` up to the
+/// repository's root, or, outside git, up to the first directory that has
+/// the path's first part, such as `.agents`. The search stops below the home
+/// directory, so that a file outside the project never runs.
 // sokf-implements: AHA-10_AC-5
 fn locate(hooks: &str, cwd: &Path, home: Option<&Path>) -> Option<PathBuf> {
     if let Some(rest) = hooks.strip_prefix("~/") {
@@ -198,9 +244,10 @@ fn locate(hooks: &str, cwd: &Path, home: Option<&Path>) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// The project directory hooks see as `CLAUDE_PROJECT_DIR`: the directory
-/// holding the hooks file's `.agents` (where a relative `hooks` was found);
-/// the hook's working directory for a user's hooks file.
+/// The project directory given to the entries as `CLAUDE_PROJECT_DIR`. For a
+/// relative `hooks` path, it is the directory in which the path was found.
+/// For a path under `~/` or an absolute path, it is the hook's working
+/// directory.
 fn project_dir(hooks: &str, file: &Path, cwd: &Path) -> PathBuf {
     if hooks.starts_with("~/") || Path::new(hooks).is_absolute() {
         return cwd.to_path_buf();
@@ -211,8 +258,9 @@ fn project_dir(hooks: &str, file: &Path, cwd: &Path) -> PathBuf {
         .map_or_else(|| cwd.to_path_buf(), Path::to_path_buf)
 }
 
-/// Run one entry through the shell, `input` on its stdin, in `cwd`, with
-/// `CLAUDE_PROJECT_DIR`, stopped after its timeout.
+/// Run one entry through the shell in `cwd`, with `input` on its stdin,
+/// `CLAUDE_PROJECT_DIR` set to `project`, and [`DISPATCHING`] set. Stop it
+/// after its timeout.
 // sokf-implements: AHA-10_AC-2
 fn run_entry(e: &Entry, input: &str, cwd: &Path, project: &Path) -> Result<Ran, String> {
     let mut cmd = if cfg!(windows) {

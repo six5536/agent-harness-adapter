@@ -2,20 +2,29 @@
 
 [![crates.io](https://img.shields.io/crates/v/agent-harness-adapter.svg)](https://crates.io/crates/agent-harness-adapter)
 
-One agent setup, every coding agent. Keep your instructions, skills and
-hooks once, in the standard places (`AGENTS.md` and `.agents/`), and
+One agent setup, every coding agent. Write your instructions, skills, and
+hooks once, in the standard sources (`AGENTS.md` and `.agents/`), and
 `agent-harness-adapter` makes Claude Code, OpenAI Codex, Gemini CLI, GitHub
-Copilot, Cursor, Factory Droid, Pi, OpenCode, Kilo Code, Qwen Code, Devin
-and any agent that reads `AGENTS.md` use them. Hooks are written once in
-Claude Code's format and run in every agent.
+Copilot, Cursor, Factory Droid, Pi, OpenCode, Kilo Code, Qwen Code, Devin,
+and any agent that reads `AGENTS.md` use them. You write each hook once, in
+Claude Code's format, and it runs in every agent.
 
-Tools in any language can also ship their own integration from a manifest
-file: the command writes it into each harness's own files, puts shared
-content in one place, and never overwrites what the user changed.
+A tool in any language can also declare its integration in a manifest file,
+and install it with the command. The command writes the integration into each
+harness's files, puts shared content in one place, and never overwrites a
+change made by the user.
+
+- [Status](#status)
+- [Install](#install)
+- [Quick start: your own setup](#quick-start-your-own-setup)
+- [Quick start: a tool's integration](#quick-start-a-tools-integration)
+- [Commands](#commands)
+- [Documentation](#documentation)
+- [License](#license)
 
 ## Status
 
-**Unstable.** `agent-harness-adapter` is at a 0.x version, and its commands, options and file formats can change in any release.
+**Unstable.** `agent-harness-adapter` is at a 0.x version, and its commands, options, and file formats can change in any release.
 
 ## Install
 
@@ -35,40 +44,42 @@ cd my-repo
 agent-harness-adapter install          # asks which agents you use; writes .agents/agent-harness-adapter.toml
 ```
 
-Already set up for Claude Code? The first `install` offers to move
-`CLAUDE.md`'s text, `.claude/skills`, Claude Code's hooks and
-`.claude/agents` into the standard places (`--migrate` says yes without
-asking), then points or copies them back for Claude Code. It refuses files
-with uncommitted changes (`--allow-dirty` overrides), and at user scope backs up
-first.
+If the repository is already set up for Claude Code, the first `install`
+offers to move `CLAUDE.md`'s text, `.claude/skills`, Claude Code's hooks, and
+`.claude/agents` into the standard sources. With `--migrate`, it moves them
+without asking. Then it gives Claude Code a reference to them or a copy of
+them. A file with uncommitted changes stops the move, unless you pass
+`--allow-dirty`. At user scope, the move backs up the files first.
 
-Then keep everything in the standard places:
+Then keep everything in the standard sources:
 
 | What | Where | Each agent gets |
 | --- | --- | --- |
-| Instructions | `AGENTS.md` | read where it is; Claude Code gets `@AGENTS.md` in `CLAUDE.md`, Gemini CLI a `context.fileName` entry |
-| Skills | `.agents/skills/<name>/SKILL.md` | read where they are; copied into `.claude/skills` for Claude Code |
-| Hooks | `.agents/hooks.json` (Claude Code's format) | one entry per event that runs your hooks at hook time, in every agent |
+| Instructions | `AGENTS.md` | read where it is, with `@AGENTS.md` in `CLAUDE.md` for Claude Code and a `context.fileName` entry for Gemini CLI |
+| Skills | `.agents/skills/<name>/SKILL.md` | read where they are, with a copy in `.claude/skills` for Claude Code |
+| Hooks | `.agents/hooks.json` (Claude Code's format) | in every agent, one entry for each event, which runs your hooks |
 | MCP servers | `.mcp.json` | read where it is, or copied into each agent's config |
 | Subagents | `.agents/agents/<name>.md` (Claude Code's format) | copied into each agent's folder |
 
-`agent-harness-adapter install` again (from anywhere in the repo) refreshes
-the installed agents; `--harness <id>` adds one. `agent-harness-adapter status`
-exits 1 when a copy is out of date, for CI.
+To refresh the installed agents, run `agent-harness-adapter install` again,
+from anywhere in the repository. To add an agent, pass `--harness <id>`.
 
-`.agents/hooks.json`:
+`agent-harness-adapter status` exits with 1 when a copy is out of date, so
+that a CI job can check the copies.
+
+For example, a hook in `.agents/hooks.json`:
 
 ```json
 {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "scripts/guard.sh"}]}]}}
 ```
 
-`scripts/guard.sh` gets Claude Code's hook input in every agent, and answers
-the way Claude Code reads it, for example `exit 2` with a reason on stderr to
-block.
+In every agent, `scripts/guard.sh` gets Claude Code's hook input, and answers
+as Claude Code reads an answer. For example, to block the tool call, it writes
+a reason to stderr and exits with 2.
 
 ## Quick start: a tool's integration
 
-`mytool.harness.toml`:
+A tool declares its integration in a manifest, such as `mytool.harness.toml`:
 
 ```toml
 version = 1
@@ -87,13 +98,15 @@ dir = "agent/skills/review"   # an existing skill directory, copied as it is
 [[hooks]]
 event = "pre-tool"
 tools = "shell"
-run = "mytool guard"          # bridged: mytool speaks Claude Code's hook protocol
+run = "mytool guard"          # bridged: mytool uses Claude Code's hook protocol
 
 [[mcp_servers]]
 name = "mytool"
 command = "mytool"
 args = ["mcp"]
 ```
+
+To install the integration and then check it, run:
 
 ```sh
 agent-harness-adapter install --manifest mytool.harness.toml --harness claude,codex
@@ -106,22 +119,20 @@ agent-harness-adapter status  --manifest mytool.harness.toml
 agent-harness-adapter install    # the config, or --manifest <file>; --harness <ids|all>, --scope, --force <part|all>, --migrate
 agent-harness-adapter status     # exit 1 when a copy is out of date
 agent-harness-adapter diff       # how each part you edited differs from what install writes
-agent-harness-adapter uninstall  # takes out what it wrote; your sources stay
-agent-harness-adapter hook ...   # what installed hooks run
+agent-harness-adapter uninstall  # removes what it wrote, and leaves your sources
+agent-harness-adapter hook ...   # the command that installed hooks run
 agent-harness-adapter schema <manifest|hooks|hook-input|hook-answer|result>
 ```
 
 ## Documentation
 
-<https://six5536.github.io/agent-harness-adapter/>:
+The documentation is at <https://six5536.github.io/agent-harness-adapter/>.
 
 - [Getting started](https://six5536.github.io/agent-harness-adapter/getting-started/) and [coming from Claude Code](https://six5536.github.io/agent-harness-adapter/claude-code/)
 - [The command](https://six5536.github.io/agent-harness-adapter/use/command/): every option and exit code
 - [The config and the manifest](https://six5536.github.io/agent-harness-adapter/reference/config/), key by key
 - [The hook contract](https://six5536.github.io/agent-harness-adapter/reference/hook-contract/) and [what each agent can do](https://six5536.github.io/agent-harness-adapter/write-once/hooks/#what-each-agent-can-do)
 - [Harnesses](https://six5536.github.io/agent-harness-adapter/reference/harnesses/): where each agent's files go
-
-Pre-1.0, minor versions may contain breaking changes.
 
 ## License
 

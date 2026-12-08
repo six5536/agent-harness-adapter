@@ -1,6 +1,7 @@
-// Runs the action cache-save: it saves each cache that cache-restore missed, and stops
-// sccache, which prints its statistics. A failure only warns, because the job's own work
-// is done, and a later step, such as the upload of an artifact, still has to run.
+// Runs the action cache-save. It saves each cache whose paths changed since
+// cache-restore, or whose archive cache-restore couldn't use, and stops sccache, which
+// prints its statistics. A failure only warns, because the job's work is done, and a
+// later step, such as the upload of an artifact, still has to run.
 
 import { homedir } from "node:os";
 import process from "node:process";

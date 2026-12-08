@@ -1,11 +1,11 @@
-//! Gemini CLI.
+//! The adapter for Gemini CLI.
 //!
-//! Follows <https://geminicli.com/docs/cli/gemini-md/>,
+//! The adapter follows <https://geminicli.com/docs/cli/gemini-md/>,
 //! <https://geminicli.com/docs/reference/configuration/>,
 //! <https://geminicli.com/docs/hooks/>, <https://geminicli.com/docs/hooks/reference/>,
 //! <https://geminicli.com/docs/cli/custom-commands/>,
 //! <https://geminicli.com/docs/cli/skills/>,
-//! <https://geminicli.com/docs/core/subagents/> and
+//! <https://geminicli.com/docs/core/subagents/>, and
 //! <https://geminicli.com/docs/cli/trusted-folders/> (checked 2026-10-06).
 
 use std::time::Duration;
@@ -31,10 +31,6 @@ const ID: &str = "gemini";
 const SETTINGS: &str = ".gemini/settings.json";
 
 /// Gemini CLI's name for `event`.
-#[expect(
-    clippy::unnecessary_wraps,
-    reason = "`GroupHooks::event` takes this shape, as some harnesses lack an event"
-)]
 // sokf-implements: HAR-4_AC-3
 fn event_name(event: Event) -> Option<&'static str> {
     Some(match event {
@@ -45,6 +41,9 @@ fn event_name(event: Event) -> Option<&'static str> {
         Event::PostTool => "AfterTool",
         Event::Stop => "AfterAgent",
         Event::PreCompact => "PreCompress",
+        // Gemini CLI's forms of a sub-agent's start and stop are unchecked, so
+        // the library leaves them out.
+        Event::SubagentStart | Event::SubagentStop => return None,
     })
 }
 
@@ -82,7 +81,8 @@ const LAYOUT: GroupHooks = GroupHooks {
     harness: ID,
 };
 
-/// Where Gemini CLI's context files are set and found.
+/// The layout of Gemini CLI's context files: the settings file that lists
+/// them, the directory of the user scope, and the default file name.
 const CONTEXT: settings::ContextLayout = settings::ContextLayout {
     settings: SETTINGS,
     user_display: "~/.gemini/settings.json",
@@ -90,14 +90,15 @@ const CONTEXT: settings::ContextLayout = settings::ContextLayout {
     default: &["GEMINI.md"],
 };
 
-/// The context files Gemini CLI loads at `cx`, and the one the instructions
-/// go in.
+/// The context file that the instructions go in at `cx`, and every context
+/// file loaded by Gemini CLI there.
 // sokf-implements: HAR-4_AC-2
 fn context_files(cx: &Context) -> Result<(String, Vec<String>)> {
     settings::context_files(cx, &CONTEXT)
 }
 
-/// A command as a `.toml` file, `$ARGUMENTS` written as `{{args}}`.
+/// The text of a command's `.toml` file, with its description and its
+/// prompt, in which `$ARGUMENTS` becomes `{{args}}`.
 fn command_toml(c: &crate::integration::Command) -> String {
     toml_out::strings(&[
         ("description", c.description()),
@@ -115,7 +116,8 @@ fn location(item: Item, cx: &Context) -> Result<Option<String>> {
     }))
 }
 
-/// Claude Code's name for one of its tools (HAR-15_AC-2).
+/// Claude Code's name for a Gemini CLI tool (`HAR-15_AC-2`), or `None` for a
+/// tool with no Claude Code name.
 // sokf-implements: HAR-15_AC-2
 fn claude_name(name: &str) -> Option<&'static str> {
     match name {
@@ -176,7 +178,8 @@ impl Harness for Gemini {
                 }
                 // sokf-implements: HAR-4_AC-7
                 Item::Mcp => parts::mcp(&at, "mcpServers", integration, settings::mcp_entry),
-                // MCP tools: no confirmed allow-list form.
+                // The permissions contain only the allowed commands, because
+                // Gemini CLI's form for allowing an MCP tool isn't confirmed.
                 Item::Permissions if integration.allowed_commands().is_empty() => continue,
                 Item::Permissions => Part::merge(
                     item.as_str(),
@@ -334,7 +337,8 @@ mod tests {
         )
         .unwrap();
         assert_eq!(context_files(&cx).unwrap().0, "AGENTS.md");
-        // The project's own setting wins; AGENTS.md is chosen when listed.
+        // The project's setting takes precedence over the user's, and the
+        // instructions go in `AGENTS.md` if the setting lists it.
         fs::create_dir_all(dir.join(".gemini")).unwrap();
         fs::write(
             dir.join(SETTINGS),
@@ -356,7 +360,7 @@ mod tests {
         assert_eq!(context_files(&cx).unwrap().0, "CTX.md");
         fs::write(dir.join(SETTINGS), r#"{"context":{"fileName":[]}}"#).unwrap();
         assert_eq!(context_files(&cx).unwrap().0, "AGENTS.md");
-        // At user scope, under ~/.gemini.
+        // At the user scope, the context file is under `~/.gemini`.
         let user = Context::new("t", Scope::User, &home, Some(home.clone()));
         assert_eq!(context_files(&user).unwrap().0, ".gemini/AGENTS.md");
         fs::write(dir.join(SETTINGS), "{ nope").unwrap();

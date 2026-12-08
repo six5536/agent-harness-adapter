@@ -1,5 +1,6 @@
 //! `<tool> harness status`: the state of every part of a set of harnesses,
-//! from install's run and examination, with nothing written.
+//! found by the run and the examination of install, and the absent
+//! companion files, all without any write.
 
 use crate::{
     Result,
@@ -10,7 +11,8 @@ use crate::{
     },
 };
 
-/// The state of every part of `harnesses` at `scope`; nothing is written.
+/// Returns the state of every part of `harnesses` at `scope`, and the
+/// absent companion files that an install would create. Writes nothing.
 // sokf-implements: KIT-5_AC-1
 pub fn status<T: Tool + ?Sized, I: IntoIterator<Item = S>, S: AsRef<str>>(
     tool: &T,
@@ -64,5 +66,6 @@ pub fn status<T: Tool + ?Sized, I: IntoIterator<Item = S>, S: AsRef<str>>(
         .filter(|(i, _)| run.members[*i].named)
         .collect();
     run.warnings.extend(moves);
+    super::companion::pending_companions(&mut run);
     Ok(run.result(&parts))
 }

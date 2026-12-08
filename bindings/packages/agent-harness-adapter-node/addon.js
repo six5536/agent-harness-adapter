@@ -1,8 +1,11 @@
 "use strict";
 
-// Finds the prebuilt addon for the host: the platform package npm installed
-// as an optional dependency, or AHA_NODE_ADDON (a local build). Logic is
-// dependency-injected so it is testable without the platform packages.
+// Finds the prebuilt addon for the host: the file at the path in
+// `AHA_NODE_ADDON` (a local build) when the variable is set, else the platform
+// package installed by npm as an optional dependency. The functions take the
+// platform, the architecture, the environment, the process report, and the
+// loader as arguments with defaults, so that the tests run without the
+// platform packages.
 
 // sokf-implements: BND-4_AC-2
 const PACKAGES = {
@@ -15,7 +18,7 @@ const PACKAGES = {
 
 const SUPPORTED = "linux-x64 (glibc), linux-arm64 (glibc), darwin-x64, darwin-arm64, win32-x64";
 
-/** Whether this Linux runs on glibc (the addon is built against it). */
+/** Whether the host's Linux uses glibc, which the Linux addons are built against. */
 function isGlibc(report = () => process.report.getReport()) {
   try {
     return Boolean(report().header.glibcVersionRuntime);
@@ -24,15 +27,15 @@ function isGlibc(report = () => process.report.getReport()) {
   }
 }
 
-/** The platform package for a host, or null if there is none. */
+/** The platform package for a host, or `null` if there is none. */
 function selectPackage(platform, arch, glibc = true) {
   if (platform === "linux" && !glibc) {
     return null;
   }
-  return PACKAGES[`${platform} ${arch}`] || null;
+  return PACKAGES[`${platform} ${arch}`] ?? null;
 }
 
-/** Load the addon; each error names the fix. */
+/** Load the addon. Each error says how to fix the problem. */
 function loadAddon({
   platform = process.platform,
   arch = process.arch,
@@ -57,6 +60,7 @@ function loadAddon({
     throw new Error(
       `The agent-harness-adapter addon package "${pkg}" could not be loaded (${err.message}).\n` +
         "Optional dependencies were most likely skipped during install; reinstall @six5536/agent-harness-adapter-node.",
+      { cause: err },
     );
   }
 }

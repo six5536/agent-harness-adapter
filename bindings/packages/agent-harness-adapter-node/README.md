@@ -1,29 +1,42 @@
 # @six5536/agent-harness-adapter-node
 
 Node binding of [agent-harness-adapter](https://github.com/six5536/agent-harness-adapter):
-one agent setup, every coding agent. Install instructions, skills and hooks
+one agent setup, every coding agent. Install instructions, skills, and hooks
 into Claude Code, OpenAI Codex, Gemini CLI, GitHub Copilot, Cursor, Factory
-Droid, Pi, OpenCode, Kilo Code, Qwen Code, Devin and any agent that reads
-`AGENTS.md`, and answer hooks in one format, Claude Code's, in all of them.
+Droid, Pi, OpenCode, Kilo Code, Qwen Code, Devin, and any agent that reads
+`AGENTS.md`. In all of them, your hook command answers hooks in one format:
+Claude Code's.
+
+- [Status](#status)
+- [Install](#install)
+- [Usage](#usage)
+- [License](#license)
 
 ## Status
 
 **Unstable.** The binding is at a 0.x version, and its interface can change in any release.
 
-## Usage
+## Install
 
 ```sh
 npm install @six5536/agent-harness-adapter-node
 ```
 
+npm installs a prebuilt addon for Linux with glibc on x64 and arm64, macOS on
+x64 and arm64, and Windows on x64.
+
+## Usage
+
 ```js
 const aha = require("@six5536/agent-harness-adapter-node");
 
-// Install a tool's manifest, or the repository's config (manifest null).
+// Install the integration declared in a tool's manifest, or, with `null` as
+// the manifest, the repository's config.
 const result = aha.install("mytool.harness.toml", ["claude", "codex"]);
 
-// Be a hook command (`run = "mytool hook"` in the manifest): Claude Code's
-// hook input in, Claude Code's answer JSON out, in every harness.
+// Run as the hook command (`run = "mytool hook"` in the manifest). In every
+// harness, the callback gets Claude Code's hook input, and returns Claude
+// Code's answer JSON.
 const [harness, event] = process.argv.slice(3);
 aha
   .runHook(harness, event, (hook) =>
@@ -34,10 +47,15 @@ aha
   .then((code) => process.exit(code));
 ```
 
-Functions: `install`, `uninstall`, `status`, `parseHook`, `answerHook`, `runHook`,
-`schema`; errors throw with the library's message. TypeScript types are
-included. Guide and API reference:
-<https://six5536.github.io/agent-harness-adapter/use/node/>. Prebuilt for Linux (glibc; x64, arm64), macOS (x64, arm64) and
-Windows (x64).
+The package's functions include `install`, `uninstall`, `status`,
+`parseHook`, `answerHook`, `runHook`, and `schema`. A function that fails
+throws an error with the library's message.
+
+The package includes TypeScript types.
+
+The guide and the API reference are at
+<https://six5536.github.io/agent-harness-adapter/use/node/>.
+
+## License
 
 MIT licensed.

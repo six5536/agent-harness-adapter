@@ -3,31 +3,36 @@ title: Scopes, sharing and edits
 description: Project, user and local scope; content shared between agents; hand edits; uninstall.
 ---
 
+Each command works at one scope. `install` writes once the content that
+several agents read, and keeps your edits.
+
 ## Scopes
 
 Every command takes `--scope`:
 
 | Scope | Your sources | Each agent's files | Config |
 | --- | --- | --- | --- |
-| `project` (default) | `AGENTS.md`, `.agents/` and `.mcp.json` in the repository | in the repository | `.agents/agent-harness-adapter.toml` |
+| `project` (default) | `AGENTS.md`, `.agents/`, and `.mcp.json` in the repository | in the repository | `.agents/agent-harness-adapter.toml` |
 | `user` | `~/.agents/AGENTS.md`, `~/.agents/skills`, `~/.agents/hooks.json`, `~/.agents/mcp.json`, `~/.agents/agents` | under your home directory (`~/.claude`, `~/.codex`, `~/.config/opencode`, …) | `~/.agents/agent-harness-adapter.toml` |
-| `local` | as `project` | each agent's git-ignored settings file; only Claude Code and Copilot have one, and naming another agent is refused | as `project` |
+| `local` | as `project` | each agent's git-ignored settings file. Only Claude Code and Copilot have one, and naming another agent is refused | as `project` |
 
 ```sh
 agent-harness-adapter install --scope user --harness claude,codex
 ```
 
-The project config is found from the working directory upwards, to the
-repository's root (outside git, to the first `.agents`), never at or above
-your home directory.
+A command looks for the project config from the working directory upwards to
+the repository's root (outside git, up to the first `.agents`), and never at
+or above your home directory.
 
 ## Shared content
 
 When several agents read one location (`AGENTS.md`, `.agents/skills`,
-`.mcp.json`, `opencode.json` for Kilo Code), it is written once and the others
-report it `shared … (…, by <agent>)`; a source an agent reads where it is
-shows as `shared … (…, in place)` (see [How it works](/agent-harness-adapter/how-it-works/)). When an agent could load something twice, the
-install warns.
+`.mcp.json`, `opencode.json` for Kilo Code), `install` writes the content
+there once, and reports it as `shared … (…, by <agent>)` for the other
+agents. A source that an agent reads where it is shows as
+`shared … (…, in place)` (see [How it works](/agent-harness-adapter/how-it-works/)).
+
+When an agent could load something twice, the install warns.
 
 ## States
 
@@ -39,28 +44,32 @@ install warns.
 | `stale` | out of date: `install` rewrites it |
 | `absent` | not there yet |
 | `edited` | changed by hand: left alone unless forced with `--force <part>` |
-| `shared` | another agent's copy, or the source itself, serves it |
+| `shared` | another agent's copy, or the source itself, provides it |
 | `skipped` | declined in `.agents/config.toml` |
 
-`status` exits 1 when any part is not `current`, `shared` or `skipped`: a
-copy out of date, a part missing, or a file edited by hand. CI can use it to
-check that every agent's copy is current.
+`status` exits with code 1 when any part is not `current`, `shared`, or
+`skipped`: a copy out of date, a part missing, or a file edited by hand. It also
+exits with 1 when a file that an install creates for an agent is missing, such
+as the `CLAUDE.md` that imports `AGENTS.md`, which its JSON lists under
+`pending`. CI can use it to check that every agent's copy is current.
 
 ## Edits and uninstall
 
 - The adapter writes only its own region of an instructions file, its own
-  entries in a settings file, and its own files; your text, settings and
+  entries in a settings file, and its own files. Your text, settings, and
   hooks beside them stay.
-- A part changed by hand is `edited`. `diff` shows how it differs;
+- A part changed by hand is `edited`. `diff` shows how it differs.
   `install --force <part>` overwrites it (`--force all` overwrites every
-  part); `uninstall --force` removes it.
-- `uninstall` takes out what it wrote, then removes files and folders left
-  empty. Content another installed agent still reads stays
-  (`kept … used by <agent>`). `AGENTS.md`, `.agents/` and the config are
-  never removed.
+  part), and `uninstall --force` removes it.
+- `uninstall` takes out what it wrote, then removes the files and folders
+  left empty. It leaves a `CLAUDE.md` created by `install` with only the
+  line `@AGENTS.md`, which Claude Code needs to load `AGENTS.md`
+  ([Harnesses](/agent-harness-adapter/reference/harnesses/)). Content that
+  another installed agent still reads stays (`kept … used by <agent>`).
+  `AGENTS.md`, `.agents/`, and the config are never removed.
 - A refused install writes nothing, and every write is atomic and only made
   when the content changes.
-- To leave parts out, list them per agent in `.agents/config.toml`, as
+- To leave parts out, list them for each agent in `.agents/config.toml`, as
   `[harness.claude] without = ["hooks", "mcp"]`. No command writes that file,
-  and a declined part keeps its record, so it is up to date again when you
-  take it off the list.
+  and a declined part keeps its record, so the part is up to date again when
+  you take it off the list.

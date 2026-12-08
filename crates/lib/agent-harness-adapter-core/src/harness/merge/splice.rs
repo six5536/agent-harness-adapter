@@ -1,6 +1,7 @@
-//! The JSON merge's writer of text spans: a file's text made to hold a new
-//! value with only the text of what changed rewritten, and every other byte
-//! kept. jsonc-parser's syntax tree gives the span of each member and item.
+//! The JSON merge's writer of text spans, which changes a file's text to
+//! contain a new value by rewriting only the text of what changed, and keeps
+//! every other byte. jsonc-parser's syntax tree gives the span of each
+//! member and item.
 
 use jsonc_parser::{
     CollectOptions, ParseOptions,
@@ -10,10 +11,10 @@ use jsonc_parser::{
 };
 use serde_json::{Map, Value};
 
-/// `text`, whose value is `old`, rewritten to hold `new`: each member or
+/// `text`, whose value is `old`, rewritten to contain `new`: each member or
 /// item that changed is rewritten, removed, or added beside its siblings in
-/// their layout; `None` when the syntax tree doesn't match `old`, such as a
-/// file with a duplicate key.
+/// their layout. `None` when the text doesn't parse, or when its syntax tree
+/// doesn't match `old`, such as in a file with a duplicate key.
 // sokf-implements: KIT-10_AC-1
 pub(super) fn patch(text: &str, old: &Value, new: &Value, unit: &str) -> Option<String> {
     let ast = parse_to_ast(text, &CollectOptions::default(), &ParseOptions::default())
@@ -30,8 +31,8 @@ pub(super) fn patch(text: &str, old: &Value, new: &Value, unit: &str) -> Option<
     };
     splices.value(&ast, old, new)?;
     let mut edits = splices.edits;
-    // From the end, so that each span is still where the tree found it; at
-    // one place a removal goes before an insertion.
+    // The edits apply from the end, so that each span is still where the
+    // tree found it. At one place, a removal comes before an insertion.
     edits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
     let mut out = text.to_string();
     for (start, end, with) in edits {
@@ -45,26 +46,27 @@ struct Splices<'t> {
     text: &'t str,
     /// The file's indent, for a container that has no member to copy.
     unit: &'t str,
-    /// The file's line ending, for the lines that an edit adds.
+    /// The file's line ending, for the lines added by an edit.
     eol: &'static str,
     edits: Vec<(usize, usize, String)>,
 }
 
-/// One member of an object or item of an array, by its span.
+/// One member of an object, or one item of an array, by its span.
 struct Slot {
     start: usize,
     end: usize,
 }
 
-/// What a container holds after the edit, in order: a slot of the text,
-/// kept, or a new member or item, rendered.
+/// One entry of a container after the edit, in order: a slot of the text
+/// that is kept, or a new member or item to render.
 enum Entry {
     Kept(usize),
     New(Value, Option<String>),
 }
 
 impl Splices<'_> {
-    /// Edit the node `ast`, whose value is `old`, to hold `new`.
+    /// Add the edits that make the node `ast`, whose value is `old`, contain
+    /// `new`.
     fn value(&mut self, ast: &ast::Value<'_>, old: &Value, new: &Value) -> Option<()> {
         if old == new {
             return Some(());
@@ -130,8 +132,10 @@ impl Splices<'_> {
         let mut entries = Vec::new();
         let (mut i, mut j) = (0, 0);
         for (oi, nj) in common(old, new).into_iter().chain([(old.len(), new.len())]) {
-            // The gap before a common item: items of one kind of container
-            // pair up and are edited in place, the rest go or come.
+            // The gap before a common item: from the gap's start, each old
+            // item and new item that are containers of one kind are edited in
+            // place, up to the first pair that isn't. The gap's other old
+            // items go, and its other new items are added.
             while i < oi && j < nj && same_kind(&old[i], &new[j]) {
                 self.value(&arr.elements[i], &old[i], &new[j])?;
                 entries.push(Entry::Kept(i));
@@ -161,10 +165,10 @@ impl Splices<'_> {
         Some(())
     }
 
-    /// The edits of a container from `open` to `close` whose slots are
-    /// `slots`, to hold `entries`: each run of slots that goes is cut with
-    /// one separator, and each new entry follows the kept slot before it,
-    /// with the separator and the indent of the slots.
+    /// The edits that make a container from `open` to `close`, whose slots
+    /// are `slots`, contain `entries`. Each run of slots that goes is cut
+    /// with one separator, and each new entry follows the kept slot before
+    /// it, with the separator and the indent of the slots.
     // sokf-implements: KIT-10_AC-1
     #[expect(
         clippy::too_many_lines,
@@ -211,7 +215,7 @@ impl Splices<'_> {
             })
             .collect();
         if kept.is_empty() {
-            // Nothing of the container stays: its inside is written anew.
+            // No slot of the container stays, so its inside is written anew.
             let items: Vec<&String> = rendered.iter().flatten().collect();
             let body = if items.is_empty() {
                 String::new()
@@ -293,8 +297,9 @@ impl Splices<'_> {
     }
 }
 
-/// Whether the tree `ast` holds `value` member for member and item for
-/// item, which an object with a duplicate key anywhere breaks.
+/// Whether the tree `ast` has the members and items of `value` at every
+/// depth, which an object with a duplicate key anywhere breaks. The check
+/// doesn't compare scalar values.
 fn matches(ast: &ast::Value<'_>, value: &Value) -> bool {
     match (ast, value) {
         (ast::Value::Object(obj), Value::Object(map)) => {
@@ -319,15 +324,15 @@ fn is_separator(text: &str) -> bool {
     text.trim() == ","
 }
 
-/// The leading whitespace of the line that holds byte `at`.
+/// The leading whitespace of the line that contains byte `at`.
 fn line_indent(text: &str, at: usize) -> &str {
     let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
     let line = &text[start..];
     &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]
 }
 
-/// Whether two values are containers of one kind, which an edit in place
-/// turns one into the other.
+/// Whether two values are containers of one kind, so that an edit in place
+/// can turn one into the other.
 fn same_kind(a: &Value, b: &Value) -> bool {
     matches!(
         (a, b),

@@ -13,37 +13,40 @@ use crate::{
 };
 
 // sokf:begin answer
-/// What a hook decides. Each harness renders it in its own form
+/// What a hook decides. Each harness renders it in the harness's own form
 /// (`Harness::answer`).
 ///
-/// As JSON (the hook contract's answer): `{"answer": "allow",
-/// "stderr"?}`, `{"answer": "deny", "reason"}`, `{"answer": "continue",
-/// "reason"}` or `{"answer": "context", "text"}`.
+/// As JSON, an answer is `{"answer": "allow", "stderr"?}`,
+/// `{"answer": "deny", "reason"}`, `{"answer": "continue", "reason"}`, or
+/// `{"answer": "context", "text"}`.
 // sokf-implements: KIT-11_AC-4
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "answer", rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum Answer {
-    /// Nothing to say; at stop, the agent may stop. `stderr` carries text
-    /// for the user, e.g. a report the hook already blocked on.
+    /// The hook has nothing to say, and at stop, it lets the agent stop.
+    /// `stderr` contains text for the user, such as a report on which the
+    /// hook blocked before.
     Allow {
-        /// Text for stderr, when there is one.
+        /// The text for stderr, when there is one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         stderr: Option<String>,
     },
-    /// Before a tool or a prompt: refuse it, with the reason.
+    /// Before a tool call or a prompt, the hook refuses it, with the reason.
     Deny {
         /// The reason, shown to the agent and the user.
         reason: String,
     },
-    /// At stop: keep the agent going, with the reason as its input.
+    /// At stop, or at a sub-agent's stop, the hook keeps the agent, or the
+    /// sub-agent, going, with the reason as its input.
     Continue {
         /// The reason.
         reason: String,
     },
-    /// Session start, prompt submit, after a tool: text added to the agent's
-    /// context.
+    /// At session start, at a sub-agent's start, at prompt submit, or after a
+    /// tool call, text added by the harness to the context of the agent, or
+    /// of the sub-agent.
     Context {
         /// The text.
         text: String,
@@ -51,7 +54,7 @@ pub enum Answer {
 }
 
 impl Answer {
-    /// The answer's name in an error, e.g. `deny`.
+    /// The answer's name, such as `deny`, as an error message gives it.
     pub fn as_str(&self) -> &'static str {
         match self {
             Answer::Allow { .. } => "allow",
@@ -70,8 +73,8 @@ impl Answer {
     }
 }
 
-/// What a hook command writes and its exit code, as a harness renders an
-/// [`Answer`].
+/// The text written by a hook command, and its exit code, into which a
+/// harness renders an [`Answer`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Output {
@@ -85,7 +88,7 @@ pub struct Output {
 // sokf:end answer
 
 impl Output {
-    /// `value` as compact JSON on stdout, exit 0.
+    /// An output with `value` as compact JSON on stdout, and the exit code 0.
     #[expect(
         clippy::needless_pass_by_value,
         reason = "a public signature of the published crate"
@@ -98,14 +101,14 @@ impl Output {
         }
     }
 
-    /// With `text` for stderr.
+    /// The output with `text` for stderr.
     #[must_use]
     pub fn stderr(mut self, text: Option<String>) -> Self {
         self.stderr = text;
         self
     }
 
-    /// With exit code `exit`.
+    /// The output with the exit code `exit`.
     #[must_use]
     pub fn exit(mut self, exit: u8) -> Self {
         self.exit = exit;
@@ -113,11 +116,12 @@ impl Output {
     }
 }
 
-/// Write a hook's outcome through `harness` and return the exit code. An
-/// answer: its stderr text, then the harness's stdout text and a newline,
-/// and the harness's exit code. A failure, or an answer the harness cannot
-/// express for `event`: `error: <message>` on stderr, nothing on stdout,
-/// exit 1.
+/// Writes a hook's answer or failure through `harness`, and returns the exit
+/// code. For an answer, it writes the stderr text of the harness's output,
+/// then its stdout text and a newline, and returns the harness's exit code.
+/// For a failure, or for an answer that the harness can't express for
+/// `event`, it writes `error: <message>` on stderr and nothing on stdout,
+/// and returns 1.
 // sokf-implements: KIT-11_AC-5
 pub fn emit<E: Display>(
     harness: &dyn Harness,
