@@ -49,6 +49,28 @@ pub(crate) fn mcp(
     )
 }
 
+/// The permissions as entries of the arrays `permissions.allow` and
+/// `permissions.deny` in `file`: the rules of `allow`, then those of `deny`,
+/// each already in the harness's form.
+pub(crate) fn permission_rules(
+    file: &str,
+    allow: impl IntoIterator<Item = String>,
+    deny: impl IntoIterator<Item = String>,
+) -> Part {
+    Part::merge(
+        Item::Permissions.as_str(),
+        file,
+        allow
+            .into_iter()
+            .map(|rule| MergeOp::array_entry(["permissions", "allow"], rule))
+            .chain(
+                deny.into_iter()
+                    .map(|rule| MergeOp::array_entry(["permissions", "deny"], rule)),
+            )
+            .collect(),
+    )
+}
+
 /// The agents as `<name><ext>` files under `dir`, each rendered by
 /// `render`.
 pub(crate) fn agents(
@@ -109,6 +131,10 @@ pub(crate) struct GroupHooks {
     /// The harness's matcher for a tool kind, or `None` when the harness
     /// can't match the kind.
     pub(crate) matcher: fn(ToolKind) -> Option<&'static str>,
+    /// The harness's matcher for a tool, by Claude Code's name for it, or
+    /// `None` when the harness has no matcher for the tool, in which case
+    /// the harness leaves the hook out.
+    pub(crate) named: fn(&str) -> Option<&str>,
     /// A timeout as a value in the harness's unit.
     pub(crate) timeout: fn(Duration) -> Value,
     /// The harness id, which replaces `{harness}` in a hook's command.
@@ -130,8 +156,11 @@ pub(crate) fn group_hooks(layout: &GroupHooks, integration: &Integration) -> Res
             continue;
         };
         let mut groups: Vec<(Option<&str>, Vec<Value>)> = Vec::new();
-        for h in hooks.iter().filter(|h| h.event() == event) {
-            let matcher = tool_matcher(event, h.tool_kind(), layout.matcher);
+        for h in hooks
+            .iter()
+            .filter(|h| h.event() == event && !left_out(h, layout.named))
+        {
+            let matcher = tool_matcher(event, h, layout.matcher, layout.named);
             let mut entry = json!({ "type": "command", "command": h.command(layout.harness) });
             if let Some(t) = h.timeout_value() {
                 entry["timeout"] = (layout.timeout)(t);
@@ -159,21 +188,37 @@ pub(crate) fn group_hooks(layout: &GroupHooks, integration: &Integration) -> Res
     Ok(ops)
 }
 
-/// The matcher for a hook limited to the tool kind `kind`, at `event`.
-/// At pre tool and post tool, it is the harness's matcher for the kind, from
-/// `of`. At any other event there is none, because a harness matches the
-/// matcher of another event against something other than a tool's name,
-/// such as a sub-agent's type.
+/// The matcher for `hook` at `event`. At pre tool and post tool, it is the
+/// harness's matcher for the hook's named tool, from `named`, or else for
+/// its tool kind, from `of`. At any other event there is none, because a
+/// harness matches the matcher of another event against something other
+/// than a tool's name, such as a sub-agent's type.
 // sokf-implements: KIT-11_AC-6
+// sokf-implements: KIT-11_AC-10
 pub(crate) fn tool_matcher(
     event: Event,
-    kind: Option<ToolKind>,
+    hook: &Hook,
     of: fn(ToolKind) -> Option<&'static str>,
-) -> Option<&'static str> {
-    match event {
-        Event::PreTool | Event::PostTool => kind.and_then(of),
+    named: fn(&str) -> Option<&str>,
+) -> Option<&str> {
+    match (event, hook.tool_name()) {
+        (Event::PreTool | Event::PostTool, Some(name)) => named(name),
+        (Event::PreTool | Event::PostTool, None) => hook.tool_kind().and_then(of),
         _ => None,
     }
+}
+
+/// Whether a harness whose matcher for a named tool is `named` leaves
+/// `hook` out, as [`Hook::left_out_by`] says.
+// sokf-implements: KIT-11_AC-10
+pub(crate) fn left_out(hook: &Hook, named: fn(&str) -> Option<&str>) -> bool {
+    hook.lacks_matcher(|n| named(n).is_some())
+}
+
+/// The `named` function of a harness without a matcher for any named tool:
+/// `None` for every name.
+pub(crate) fn no_named(_: &str) -> Option<&str> {
+    None
 }
 
 /// A timeout in whole seconds, rounded up.
@@ -195,6 +240,7 @@ mod tests {
                 _ => None,
             },
             matcher: |k| (k == ToolKind::Shell).then_some("Bash"),
+            named: |n| (n == "Known").then_some(n),
             timeout: seconds,
             harness: "claude",
         };
@@ -205,7 +251,10 @@ mod tests {
                     .tools(ToolKind::Shell)
                     .timeout(Duration::from_millis(1500)),
             )
-            .hook(Hook::new(Event::PreTool, "t hook {harness} {event} --any"));
+            .hook(Hook::new(Event::PreTool, "t hook {harness} {event} --any"))
+            .hook(Hook::new(Event::PreTool, "t hook {harness} {event} --known").tool("Known"))
+            .hook(Hook::new(Event::PreTool, "t hook {harness} {event} --unknown").tool("Unknown"))
+            .hook(Hook::new(Event::Stop, "t hook {harness} {event} --unknown").tool("Unknown"));
         let ops = group_hooks(&layout, &i).unwrap();
         assert_eq!(ops.len(), 2);
         assert_eq!(
@@ -215,11 +264,17 @@ mod tests {
                     { "type": "command", "command": "t hook claude pre-tool" },
                     { "type": "command", "command": "t hook claude pre-tool --b", "timeout": 2 }
                 ]},
-                { "hooks": [{ "type": "command", "command": "t hook claude pre-tool --any" }] }
+                { "hooks": [{ "type": "command", "command": "t hook claude pre-tool --any" }] },
+                { "matcher": "Known", "hooks": [
+                    { "type": "command", "command": "t hook claude pre-tool --known" }
+                ]}
             ])
         );
-        assert_eq!(ops[1].value(), &json!([]));
-        assert!(ops[1].expects_nothing());
+        // A named tool matters only before and after a tool.
+        assert_eq!(
+            ops[1].value(),
+            &json!([{ "hooks": [{ "type": "command", "command": "t hook claude stop --unknown" }] }])
+        );
         assert_eq!(seconds(Duration::from_secs(3)), json!(3));
     }
 }

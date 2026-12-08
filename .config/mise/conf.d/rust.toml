@@ -72,11 +72,11 @@ run = "node .config/mise/scripts/rust-tests.mts fast"
 
 [tasks."test:fast:rust-scripts"]
 hide = true
-run = "node .config/mise/scripts/pack-tests.mts @six5536/rust .config/mise/scripts/rust-lints-check.test.mts .config/mise/scripts/rust-coverage-report.test.mts .config/mise/scripts/rust-tests.test.mts .config/mise/scripts/rust-every-feature.test.mts"
+run = "node .config/mise/scripts/pack-tests.mts @six5536/rust .config/mise/scripts/rust-lints-check.test.mts .config/mise/scripts/rust-coverage-report.test.mts .config/mise/scripts/rust-tests.test.mts .config/mise/scripts/rust-every-feature.test.mts .config/mise/scripts/rust-publish.test.mts"
 
-[tasks."test:long:rust"]
+[tasks."test:slow:rust"]
 hide = true
-run = "node .config/mise/scripts/rust-tests.mts long"
+run = "node .config/mise/scripts/rust-tests.mts slow"
 
 # Runs the doc tests, which nextest doesn't run, with the crates and the features of the
 # other tiers, so that the doc tests share the build of the tests.

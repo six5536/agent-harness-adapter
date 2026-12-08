@@ -64,6 +64,10 @@ impl Harness for OpenCode {
         &[Scope::Project, Scope::User]
     }
 
+    fn takes_denied_commands(&self) -> bool {
+        true
+    }
+
     // sokf-implements: HAR-16_AC-2
     fn used(&self, cx: &Context) -> bool {
         crate::common::used::used(cx, &["opencode.json", ".opencode"], &[".config/opencode"])

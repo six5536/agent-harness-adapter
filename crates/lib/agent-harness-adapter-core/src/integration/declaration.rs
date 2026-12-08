@@ -30,7 +30,7 @@ pub enum Item {
     Hooks,
     /// MCP servers.
     Mcp,
-    /// Allowed commands and MCP tools.
+    /// Allowed commands and MCP tools, and denied commands.
     Permissions,
     /// Subagents.
     Agents,
@@ -119,6 +119,7 @@ pub struct Integration {
     mcp_servers: Vec<McpServer>,
     allowed: Vec<String>,
     mcp_tools: Vec<(String, String)>,
+    denied: Vec<String>,
     agents: Vec<Agent>,
     commands: Vec<Command>,
     parts: Vec<(String, Part)>,
@@ -189,6 +190,19 @@ impl Integration {
     #[must_use]
     pub fn allow_mcp_tool(mut self, server: impl Into<String>, tool: impl Into<String>) -> Self {
         self.mcp_tools.push((server.into(), tool.into()));
+        self
+    }
+
+    /// The integration that denies the agent each command that starts with
+    /// `prefix`, such as a command of the tool that only the user should
+    /// run. Only a harness whose [`Harness::takes_denied_commands`] is true
+    /// writes the rule, and an install notes that every other harness leaves
+    /// it out.
+    ///
+    /// [`Harness::takes_denied_commands`]: crate::harness::Harness::takes_denied_commands
+    #[must_use]
+    pub fn deny_command(mut self, prefix: impl Into<String>) -> Self {
+        self.denied.push(prefix.into());
         self
     }
 
@@ -522,6 +536,11 @@ impl Integration {
         &self.mcp_tools
     }
 
+    /// The denied command prefixes.
+    pub fn denied_commands(&self) -> &[String] {
+        &self.denied
+    }
+
     /// The subagents.
     pub fn agents(&self) -> &[Agent] {
         &self.agents
@@ -541,7 +560,11 @@ impl Integration {
                 Item::Skills => !self.skills.is_empty(),
                 Item::Hooks => !self.hooks.is_empty(),
                 Item::Mcp => !self.mcp_servers.is_empty(),
-                Item::Permissions => !self.allowed.is_empty() || !self.mcp_tools.is_empty(),
+                Item::Permissions => {
+                    !self.allowed.is_empty()
+                        || !self.mcp_tools.is_empty()
+                        || !self.denied.is_empty()
+                }
                 Item::Agents => !self.agents.is_empty(),
                 Item::Commands => !self.commands.is_empty(),
             })
@@ -618,6 +641,11 @@ mod tests {
         );
         assert_eq!(i.parts_for("claude").count(), 1);
         assert_eq!(i.parts_for("codex").count(), 0);
+        // Denied commands alone make a permissions item.
+        let denied = Integration::new().deny_command("t trust");
+        assert_eq!(denied.items(), [Item::Permissions]);
+        assert_eq!(denied.denied_commands(), ["t trust".to_string()]);
+        assert_eq!(denied.allowed_commands(), [] as [String; 0]);
     }
 
     // sokf-tests: KIT-11_AC-7

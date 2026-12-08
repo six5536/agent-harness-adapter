@@ -13,6 +13,12 @@
 /.vscode/mise-tools
 /.vs
 
+# The worklogs of the sessions that run workers, and the worklog store's
+# registration with sokf, written by `mise run setup`.
+# sokf-implements: six5536/project-core:#watch-3_ac-3
+/.worklog/
+/.sokf/roots.d/worklog.toml
+
 node_modules/
 dist/
 packages/*-*/bin/
@@ -25,7 +31,8 @@ __pycache__/
 *.profraw
 **/*.rs.bk
 
-# Local checkouts of the private consumers (tests/consumers/validate-consumers.sh)
+# The local checkouts of the private consumers, made by
+# tests/consumers/validate-consumers.sh
 /consumers/
 
 # The Python binding, built with maturin

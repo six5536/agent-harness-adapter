@@ -47,11 +47,11 @@ test("the fast tier runs the fast members under their limit", () => {
 
 test("the option --coverage stands before or after the tier, and one tier at most is given", () => {
   assert.deepEqual(parseOptions([]), { tier: undefined, coverage: false });
-  assert.deepEqual(parseOptions(["long"]), { tier: "long", coverage: false });
-  assert.deepEqual(parseOptions(["long", "--coverage"]), { tier: "long", coverage: true });
+  assert.deepEqual(parseOptions(["slow"]), { tier: "slow", coverage: false });
+  assert.deepEqual(parseOptions(["slow", "--coverage"]), { tier: "slow", coverage: true });
   assert.deepEqual(parseOptions(["--coverage", "platform"]), { tier: "platform", coverage: true });
   assert.deepEqual(parseOptions(["--coverage"]), { tier: undefined, coverage: true });
-  assert.throws(() => parseOptions(["fast", "long"]), /one tier at most, not fast and long/u);
+  assert.throws(() => parseOptions(["fast", "slow"]), /one tier at most, not fast and slow/u);
 });
 
 test("the doc tier runs its members without a limit of time", () => {
@@ -59,9 +59,9 @@ test("the doc tier runs its members without a limit of time", () => {
   assert.deepEqual(tierRun("doc", { CI: "true" }), { task: "test:doc:*" });
 });
 
-test("platform runs the fast, the long, the doc, the CI, and the local tiers in that order, and any other tier itself", () => {
-  assert.deepEqual(tiersOf("platform"), ["fast", "long", "doc", "ci", "local"]);
-  assert.deepEqual(tiersOf("long"), ["long"]);
+test("platform runs the fast, the slow, the doc, the CI, and the local tiers in that order, and any other tier itself", () => {
+  assert.deepEqual(tiersOf("platform"), ["fast", "slow", "doc", "ci", "local"]);
+  assert.deepEqual(tiersOf("slow"), ["slow"]);
   assert.deepEqual(tiersOf(), [undefined]);
 });
 
@@ -69,10 +69,10 @@ test("a run with coverage reports through the tasks coverage:report:<name>", () 
   assert.equal(reportTask, "coverage:report:*");
 });
 
-test("a run with coverage runs the fast and the long tiers without their limits", () => {
+test("a run with coverage runs the fast and the slow tiers without their limits", () => {
   const env = { TEST_COVERAGE: "start" };
   assert.deepEqual(tierRun("fast", env), { task: "test:fast:*" });
-  assert.deepEqual(tierRun("long", env), { task: "test:long:*" });
+  assert.deepEqual(tierRun("slow", env), { task: "test:slow:*" });
   assert.equal(inCoverage(env), true);
   for (const unset of [{}, { TEST_COVERAGE: "" }]) {
     assert.equal(inCoverage(unset), false);
@@ -85,8 +85,8 @@ test("a run with coverage runs the fast and the long tiers without their limits"
 
 test("a run with coverage still refuses a limit that isn't a number of seconds", () => {
   assert.throws(
-    () => tierRun("long", { TEST_COVERAGE: "continue", TEST_LONG_TOTAL_SECONDS: "soon" }),
-    /TEST_LONG_TOTAL_SECONDS must be a number of seconds/u,
+    () => tierRun("slow", { TEST_COVERAGE: "continue", TEST_SLOW_TOTAL_SECONDS: "soon" }),
+    /TEST_SLOW_TOTAL_SECONDS must be a number of seconds/u,
   );
 });
 
@@ -101,10 +101,10 @@ test("no tier is the fast tier", () => {
   assert.deepEqual(tierRun(undefined, {}), tierRun("fast", {}));
 });
 
-test("the long tier runs the long members under the limit that the variable sets", () => {
-  assert.deepEqual(tierRun("long", { TEST_LONG_TOTAL_SECONDS: "90" }), {
-    task: "test:long:*",
-    limit: { variable: "TEST_LONG_TOTAL_SECONDS", seconds: 90 },
+test("the slow tier runs the slow members under the limit that the variable sets", () => {
+  assert.deepEqual(tierRun("slow", { TEST_SLOW_TOTAL_SECONDS: "90" }), {
+    task: "test:slow:*",
+    limit: { variable: "TEST_SLOW_TOTAL_SECONDS", seconds: 90 },
   });
 });
 
@@ -174,9 +174,9 @@ test("an empty limit counts as unset", () => {
 test("a limit that isn't a number of seconds is an error that names the variable", () => {
   for (const value of [" ", "15s", "-1", "0x10", "1e9"]) {
     assert.throws(
-      () => tierRun("long", { TEST_LONG_TOTAL_SECONDS: value }),
-      /TEST_LONG_TOTAL_SECONDS must be a number of seconds/u,
-      `TEST_LONG_TOTAL_SECONDS=${value}`,
+      () => tierRun("slow", { TEST_SLOW_TOTAL_SECONDS: value }),
+      /TEST_SLOW_TOTAL_SECONDS must be a number of seconds/u,
+      `TEST_SLOW_TOTAL_SECONDS=${value}`,
     );
   }
 });
@@ -223,10 +223,10 @@ test("the script stops at an unknown tier with the code of a usage error", () =>
   assert.equal(result.status, 2);
   assert.match(
     result.stderr,
-    /the tier must be fast, long, doc, ci, local, or platform, not smoke/u,
+    /the tier must be fast, slow, doc, ci, local, or platform, not smoke/u,
   );
 });
 
 test("an unknown tier is an error", () => {
-  assert.throws(() => tierRun("smoke", {}), /fast, long, doc, ci, local, or platform, not smoke/u);
+  assert.throws(() => tierRun("smoke", {}), /fast, slow, doc, ci, local, or platform, not smoke/u);
 });

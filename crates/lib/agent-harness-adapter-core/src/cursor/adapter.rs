@@ -72,7 +72,7 @@ fn hook_ops(integration: &Integration) -> Result<Vec<MergeOp>> {
         };
         let entries = hooks
             .iter()
-            .filter(|h| h.event() == event)
+            .filter(|h| h.event() == event && !h.left_out_by(&Cursor))
             .map(|h| {
                 let mut e = json!({ "command": h.command(ID) });
                 if let Some(t) = h.timeout_value() {
@@ -167,8 +167,15 @@ impl Harness for Cursor {
                 Item::Skills => parts::skills(at, integration),
                 Item::Hooks => Part::merge(item.as_str(), at, hook_ops(integration)?),
                 Item::Mcp => parts::mcp(at, "mcpServers", integration, McpServer::to_json),
-                Item::Permissions => Part::merge(
-                    item.as_str(),
+                // Cursor takes no denied commands, so the permissions have no
+                // part when nothing is allowed.
+                Item::Permissions
+                    if integration.allowed_commands().is_empty()
+                        && integration.allowed_mcp_tools().is_empty() =>
+                {
+                    continue;
+                }
+                Item::Permissions => parts::permission_rules(
                     at,
                     integration
                         .allowed_commands()
@@ -179,9 +186,8 @@ impl Harness for Cursor {
                                 .allowed_mcp_tools()
                                 .iter()
                                 .map(|(s, t)| format!("Mcp({s}:{t})")),
-                        )
-                        .map(|rule| MergeOp::array_entry(["permissions", "allow"], rule))
-                        .collect(),
+                        ),
+                    [],
                 ),
                 Item::Agents => parts::agents(at, ".md", integration, |a| {
                     a.to_markdown(&[("model", "inherit")])

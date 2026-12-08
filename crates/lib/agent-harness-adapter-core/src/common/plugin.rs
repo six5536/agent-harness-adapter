@@ -65,9 +65,13 @@ impl Layout {
     /// The parts of every item of the integration: the instructions region,
     /// the skills, the plugin, the MCP entries and the `permission.bash`
     /// patterns in the configuration file, the agents as subagents
-    /// (`mode: subagent`), and the commands. The permissions have no part
-    /// when the integration allows no command. The allowed MCP tools are left
-    /// out, because how the agents match them is unconfirmed.
+    /// (`mode: subagent`), and the commands. The `permission.bash`
+    /// patterns are the allowed commands that aren't denied, then the denied
+    /// commands. Each write moves the denied commands after every other
+    /// pattern, because the agents apply the last pattern that matches. The
+    /// permissions have no part when the integration neither allows nor
+    /// denies a command. The allowed MCP tools are left out, because how the
+    /// agents match them is unconfirmed.
     pub(crate) fn render(&self, integration: &Integration, cx: &Context) -> Vec<Part> {
         let mut out = Vec::new();
         for item in integration.items() {
@@ -86,18 +90,38 @@ impl Layout {
                     )],
                 ),
                 Item::Mcp => parts::mcp(&at, "mcp", integration, mcp_entry),
-                Item::Permissions if integration.allowed_commands().is_empty() => continue,
-                Item::Permissions => Part::merge(
-                    item.as_str(),
-                    at,
-                    integration
-                        .allowed_commands()
-                        .iter()
-                        .map(|p| {
-                            MergeOp::object_member(["permission", "bash"], bash_pattern(p), "allow")
-                        })
-                        .collect(),
-                ),
+                Item::Permissions
+                    if integration.allowed_commands().is_empty()
+                        && integration.denied_commands().is_empty() =>
+                {
+                    continue;
+                }
+                Item::Permissions => {
+                    let denied = integration.denied_commands();
+                    Part::merge(
+                        item.as_str(),
+                        at,
+                        integration
+                            .allowed_commands()
+                            .iter()
+                            .filter(|p| !denied.contains(p))
+                            .map(|p| {
+                                MergeOp::object_member(
+                                    ["permission", "bash"],
+                                    bash_pattern(p),
+                                    "allow",
+                                )
+                            })
+                            .chain(denied.iter().map(|p| {
+                                MergeOp::last_member(
+                                    ["permission", "bash"],
+                                    bash_pattern(p),
+                                    "deny",
+                                )
+                            }))
+                            .collect(),
+                    )
+                }
                 Item::Agents => parts::agents(&at, ".md", integration, |a| {
                     a.to_markdown(&[("mode", "subagent")])
                 }),
@@ -231,7 +255,7 @@ pub(crate) fn claude_name(name: &str) -> Option<&'static str> {
     })
 }
 
-/// An allowed command prefix as a `permission.bash` pattern.
+/// A command prefix as a `permission.bash` pattern.
 fn bash_pattern(prefix: &str) -> String {
     format!("{prefix} *")
 }

@@ -16,6 +16,7 @@ use crate::{
         file::render_files,
         meaning::Unusable,
         merge::render_merge,
+        missed::Missed,
         part::Kind,
         record::{Record, Recorded, read_record, render_record},
         result::{Action, HarnessResult, InstallResult, MissingSource, PartResult},
@@ -23,7 +24,7 @@ use crate::{
         state::{Observed, expected, hash, observe, state},
         write::{Plan, apply_plan},
     },
-    integration::{Hook, Integration, Item},
+    integration::{Integration, Item},
 };
 
 // sokf:begin install-options
@@ -108,8 +109,8 @@ pub(super) struct Member {
     pub(super) reads: BTreeMap<Item, Reads>,
     pub(super) unsupported: Vec<Item>,
     pub(super) declined: Vec<String>,
-    /// The hook events of the integration that the harness doesn't run.
-    pub(super) missed: Vec<crate::hook::Event>,
+    /// The integration's hooks and denied commands left out by the harness.
+    pub(super) missed: Missed,
     /// The notes about the companion files created by an install or found
     /// absent by `status`.
     pub(super) created: Vec<String>,
@@ -308,14 +309,7 @@ pub(super) fn run<T: Tool + ?Sized>(
             .flat_map(|(_, l)| l.iter().cloned())
             .collect();
         let (profile, unsupported) = profile(h.as_ref(), &integration, &cx)?;
-        let mut missed: Vec<crate::hook::Event> = Vec::new();
-        if profile.part(Item::Hooks.as_str()).is_some() {
-            for e in integration.hooks().iter().map(Hook::event) {
-                if !h.hook_events().contains(&e) && !missed.contains(&e) {
-                    missed.push(e);
-                }
-            }
-        }
+        let missed = Missed::of(h.as_ref(), &integration, &profile);
         let declined: Vec<String> = store
             .declined(h.id())?
             .into_iter()
@@ -551,7 +545,9 @@ impl Run {
                     .collect();
                 HarnessResult {
                     harness: m.harness.id().to_string(),
-                    notes: missed_note(m)
+                    notes: m
+                        .missed
+                        .notes(m.harness.id())
                         .into_iter()
                         .chain(m.created.iter().cloned())
                         .chain(m.harness.notes(&self.cx, &parts))
@@ -570,20 +566,6 @@ impl Run {
             missing: self.missing.clone(),
         }
     }
-}
-
-/// The note about the hooks whose event the harness doesn't run.
-// sokf-implements: KIT-20_AC-2
-fn missed_note(m: &Member) -> Option<String> {
-    if m.missed.is_empty() {
-        return None;
-    }
-    let events: Vec<&str> = m.missed.iter().map(|e| e.as_str()).collect();
-    Some(format!(
-        "{} runs no {} hooks: they are left out of its files",
-        m.harness.id(),
-        events.join(", ")
-    ))
 }
 
 /// The text of `path`: the text already planned for it, or `None` for a

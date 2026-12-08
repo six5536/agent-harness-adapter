@@ -14,7 +14,7 @@ use crate::{
         parts::{self, GroupHooks},
         protocol,
     },
-    harness::{Companion, Context, Harness, Markers, MergeOp, Part, Reads, Scope},
+    harness::{Companion, Context, Harness, Markers, Part, Reads, Scope},
     hook::{Answer, Event, HookInput, Output, ToolCall, ToolKind},
     integration::{Command, Integration, Item, McpServer},
 };
@@ -136,6 +136,15 @@ pub(crate) fn matcher(kind: ToolKind) -> Option<&'static str> {
     }
 }
 
+/// Claude Code's matcher for the tool that it names `name`: the name, when
+/// it isn't empty and has only ASCII letters, which Claude Code matches as
+/// the exact name of a tool, and else none, because Claude Code might read
+/// any other matcher as a regular expression.
+// sokf-implements: HAR-1_AC-3
+pub(crate) fn named_matcher(name: &str) -> Option<&str> {
+    (!name.is_empty() && name.bytes().all(|b| b.is_ascii_alphabetic())).then_some(name)
+}
+
 /// The kind of a Claude Code tool.
 pub(crate) fn tool_kind(name: &str) -> ToolKind {
     match name {
@@ -151,6 +160,7 @@ const LAYOUT: GroupHooks = GroupHooks {
     path: |e| vec!["hooks".into(), e.into()],
     event: event_name,
     matcher,
+    named: named_matcher,
     timeout: parts::seconds,
     harness: ID,
 };
@@ -304,9 +314,8 @@ impl Harness for Claude {
                     Part::merge(item.as_str(), at, parts::group_hooks(&LAYOUT, integration)?)
                 }
                 Item::Mcp => parts::mcp(&at, "mcpServers", integration, McpServer::to_json),
-                Item::Permissions => Part::merge(
-                    item.as_str(),
-                    at,
+                Item::Permissions => parts::permission_rules(
+                    &at,
                     integration
                         .allowed_commands()
                         .iter()
@@ -316,9 +325,11 @@ impl Harness for Claude {
                                 .allowed_mcp_tools()
                                 .iter()
                                 .map(|(s, t)| format!("mcp__{s}__{t}")),
-                        )
-                        .map(|rule| MergeOp::array_entry(["permissions", "allow"], rule))
-                        .collect(),
+                        ),
+                    integration
+                        .denied_commands()
+                        .iter()
+                        .map(|p| format!("Bash({p} *)")),
                 ),
                 Item::Agents => parts::agents(&at, ".md", integration, |a| a.to_markdown(&[])),
                 Item::Commands => parts::commands(&at, ".md", integration, Command::to_markdown),
@@ -332,6 +343,14 @@ impl Harness for Claude {
             Item::Instructions => instructions_reads(cx),
             _ => Ok(Reads::always(location(item, cx)?)),
         }
+    }
+
+    fn tool_matcher(&self, name: &str) -> Option<String> {
+        named_matcher(name).map(str::to_string)
+    }
+
+    fn takes_denied_commands(&self) -> bool {
+        true
     }
 
     // sokf-implements: HAR-1_AC-4

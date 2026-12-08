@@ -1,6 +1,6 @@
 {
   "name": "@six5536/agent-harness-adapter-node",
-  "version": "0.6.0",
+  "version": "0.7.1",
   "description": "One agent setup, every coding agent, from Node: install instructions, skills and hooks into Claude Code, Codex, Gemini CLI, Copilot, Cursor, OpenCode and more, and answer hooks in Claude Code's format in all of them. Unstable: its interface can change in any release.",
   "keywords": [
     "agent",
@@ -35,11 +35,11 @@
     "test": "node --test test/"
   },
   "optionalDependencies": {
-    "@six5536/agent-harness-adapter-node-darwin-arm64": "0.6.0",
-    "@six5536/agent-harness-adapter-node-darwin-x64": "0.6.0",
-    "@six5536/agent-harness-adapter-node-linux-arm64-gnu": "0.6.0",
-    "@six5536/agent-harness-adapter-node-linux-x64-gnu": "0.6.0",
-    "@six5536/agent-harness-adapter-node-win32-x64": "0.6.0"
+    "@six5536/agent-harness-adapter-node-darwin-arm64": "0.7.1",
+    "@six5536/agent-harness-adapter-node-darwin-x64": "0.7.1",
+    "@six5536/agent-harness-adapter-node-linux-arm64-gnu": "0.7.1",
+    "@six5536/agent-harness-adapter-node-linux-x64-gnu": "0.7.1",
+    "@six5536/agent-harness-adapter-node-win32-x64": "0.7.1"
   },
   "engines": {
     "node": ">=18"

@@ -238,6 +238,12 @@ pub(crate) struct HookFile {
     /// post tool.
     #[serde(default)]
     pub tools: Option<ToolKind>,
+    /// The tool, named as Claude Code names it, such as `SubagentHandback`,
+    /// to which the hook is limited, at pre tool and post tool, instead of
+    /// a kind. A harness without a matcher for the tool leaves the hook out.
+    #[serde(default)]
+    #[cfg_attr(feature = "schemars", schemars(length(min = 1)))]
+    pub tool_name: Option<String>,
     /// A timeout in seconds.
     #[serde(default)]
     pub timeout: Option<u64>,
@@ -488,6 +494,9 @@ with_items! {
     allow_commands: Vec<String>,
     /// The MCP tools that the agent can call without asking.
     allow_mcp_tools: Vec<McpToolFile>,
+    /// The prefixes of the commands that the agent must not run. Only the
+    /// harnesses that take deny rules write them.
+    deny_commands: Vec<String>,
     /// Subagents, or `{ from = "<dir>" }`.
     agents: Many<PromptFile>,
     /// Slash commands.

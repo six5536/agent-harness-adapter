@@ -12,6 +12,8 @@
 
 import { spawnSync } from "node:child_process";
 import process from "node:process";
+import { isDocument } from "./lib/doc-files.mts";
+import { runNpmTool } from "./lib/npm-tool.mts";
 
 type Env = Record<string, string | undefined>;
 
@@ -35,13 +37,6 @@ export type PackTests = { run: true; note?: string } | { run: false; skipped: st
 // base is `unchanged`, and a file shadowed by a higher pack is listed separately,
 // under `shadowed`.
 const DIFFERS = new Set(["edited", "conflicted", "deleted"]);
-
-// Whether a file is part of a pack's code: outside /knowledge/ and not Markdown, by the
-// rule that the commit hook uses to tell code from documents. A document doesn't count,
-// because the tests read no document.
-export function isCode(path: string): boolean {
-  return !path.startsWith("/knowledge/") && !path.endsWith(".md");
-}
 
 // Whether a file is an edited editable file. The edit is the project's content, which
 // belongs to no pack, and the pack's tests read their fixtures, so the edit runs no
@@ -118,7 +113,8 @@ export function packTests(pack: string, report: PackReport[], env: Env): PackTes
       note: `${task}: runs the tests of ${pack}, because pakf records no base for the pack.`,
     };
   }
-  const code = entry.files.filter((file) => DIFFERS.has(file.state) && isCode(file.path));
+  // A document doesn't count, because the tests read no document.
+  const code = entry.files.filter((file) => DIFFERS.has(file.state) && !isDocument(file.path));
   if (code.some((file) => !isEditableEdit(file))) {
     return { run: true };
   }
@@ -134,15 +130,9 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-// Reads the report of pakf. pakf runs through a shell only on Windows, where npm's shim
-// of a tool is a .cmd file that Node.js runs only through a shell. There the command is
-// one string, because Node.js deprecates arguments passed with the shell option.
+// Reads the report of pakf, which lib/npm-tool.mts runs through a shell on Windows.
 function readReport(pack: string): PackReport[] {
-  const options = { encoding: "utf8", maxBuffer: 2 ** 26 } as const;
-  const status =
-    process.platform === "win32"
-      ? spawnSync("pakf status --json", { ...options, shell: true })
-      : spawnSync("pakf", ["status", "--json"], options);
+  const status = runNpmTool("pakf", ["status", "--json"], { maxBuffer: 2 ** 26 });
   const failure = `pakf failed to report the state of the files of ${pack}`;
   if (status.error !== undefined) {
     throw new Error(`${failure}: ${status.error.message}`);

@@ -119,7 +119,9 @@ fn table_at<'a>(doc: &'a mut DocumentMut, path: &[String], display: &str) -> Res
 
 pub(super) fn members(op: &MergeOp) -> Result<(&[String], &str, &Value)> {
     match &op.0 {
-        Op::ObjectMember { path, key, value } => Ok((path, key, value)),
+        Op::ObjectMember {
+            path, key, value, ..
+        } => Ok((path, key, value)),
         _ => Err(Error::Internal(
             "a TOML file takes object members only".into(),
         )),

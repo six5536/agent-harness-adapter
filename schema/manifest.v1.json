@@ -137,6 +137,17 @@
         "$ref": "#/$defs/McpToolFile"
       }
     },
+    "deny_commands": {
+      "description": "The prefixes of the commands that the agent must not run. Only the\nharnesses that take deny rules write them.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      },
+      "default": null
+    },
     "agents": {
       "description": "Subagents, or `{ from = \"<dir>\" }`.",
       "anyOf": [
@@ -434,6 +445,15 @@
               "type": "null"
             }
           ],
+          "default": null
+        },
+        "tool_name": {
+          "description": "The tool, named as Claude Code names it, such as `SubagentHandback`,\nto which the hook is limited, at pre tool and post tool, instead of\na kind. A harness without a matcher for the tool leaves the hook out.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
           "default": null
         },
         "timeout": {
@@ -1098,6 +1118,17 @@
           "items": {
             "$ref": "#/$defs/McpToolFile"
           }
+        },
+        "deny_commands": {
+          "description": "The prefixes of the commands that the agent must not run. Only the\nharnesses that take deny rules write them.",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "default": null
         },
         "agents": {
           "description": "Subagents, or `{ from = \"<dir>\" }`.",

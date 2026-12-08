@@ -67,6 +67,7 @@ const LAYOUT: GroupHooks = GroupHooks {
     path: |e| vec!["hooks".into(), e.into()],
     event: event_name,
     matcher,
+    named: parts::no_named,
     timeout: parts::seconds,
     harness: ID,
 };

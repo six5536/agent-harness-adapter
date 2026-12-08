@@ -20,6 +20,9 @@ pub(crate) enum Op {
         path: Vec<String>,
         key: String,
         value: Value,
+        /// Whether a write moves the member after every other member of the
+        /// object.
+        last: bool,
     },
     OwnedEntries {
         path: Vec<String>,
@@ -111,6 +114,25 @@ impl MergeOp {
             path: segments(path),
             key: key.into(),
             value: value.into(),
+            last: false,
+        })
+    }
+
+    /// An op that sets the member `key` of the JSON object at `path` to
+    /// `value`, as [`MergeOp::object_member`] does, and moves the member after
+    /// every other member of the object at each write. It's for a harness
+    /// that applies the last of its rules that matches, such as OpenCode's
+    /// `permission.bash`. A TOML file takes it as an object member.
+    pub(crate) fn last_member<P: IntoIterator<Item = S>, S: Into<String>>(
+        path: P,
+        key: impl Into<String>,
+        value: impl Into<Value>,
+    ) -> Self {
+        MergeOp(Op::ObjectMember {
+            path: segments(path),
+            key: key.into(),
+            value: value.into(),
+            last: true,
         })
     }
 

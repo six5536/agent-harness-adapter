@@ -160,8 +160,17 @@ fn apply(doc: &mut Value, op: &MergeOp, display: &str) -> Result<()> {
                 array.push(value.clone());
             }
         }
-        Op::ObjectMember { path, key, value } => {
-            object_at(doc, path, display)?.insert(key.clone(), value.clone());
+        Op::ObjectMember {
+            path,
+            key,
+            value,
+            last,
+        } => {
+            let object = object_at(doc, path, display)?;
+            if *last {
+                object.shift_remove(key);
+            }
+            object.insert(key.clone(), value.clone());
         }
         Op::OwnedEntries {
             path,

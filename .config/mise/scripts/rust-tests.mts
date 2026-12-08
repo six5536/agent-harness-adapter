@@ -1,6 +1,6 @@
 // Runs one tier of the Rust tests of the workspace with nextest. The fast tier runs the
-// tests that aren't ignored, and the long, the CI, and the local tiers each run the
-// ignored tests of their tier. The long, the CI, and the local tiers pass where the
+// tests that aren't ignored, and the slow, the CI, and the local tiers each run the
+// ignored tests of their tier. The slow, the CI, and the local tiers pass where the
 // workspace has no test of the tier.
 //
 // The tests build with every feature, so that a test behind a feature that isn't a
@@ -15,13 +15,13 @@
 // The value `start` removes the counts of an earlier run first. The tests of a skipped
 // crate run as they do without the variable, because no report counts their lines.
 //
-// Usage: rust-tests.mts fast|long|ci|local
+// Usage: rust-tests.mts fast|slow|ci|local
 
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 import { isRecord, type Package, workspacePackages } from "./lib/cargo-metadata.mts";
 
-export type Tier = "fast" | "long" | "ci" | "local";
+export type Tier = "fast" | "slow" | "ci" | "local";
 
 // Runs cargo with `args`, and returns its exit status.
 export type Cargo = (args: string[]) => number | null;
@@ -31,9 +31,9 @@ export function parseTier(args: string[]): Tier {
   const tier = args.at(0);
   if (
     args.length !== 1 ||
-    (tier !== "fast" && tier !== "long" && tier !== "ci" && tier !== "local")
+    (tier !== "fast" && tier !== "slow" && tier !== "ci" && tier !== "local")
   ) {
-    throw new RangeError("usage: rust-tests.mts fast|long|ci|local");
+    throw new RangeError("usage: rust-tests.mts fast|slow|ci|local");
   }
   return tier;
 }
@@ -62,7 +62,7 @@ export function toolchainArgs(toolchain?: string): string[] {
 const ignored = ["--run-ignored", "only", "--no-tests=pass"];
 
 // The arguments of nextest that select the tests of the tier `tier`. The default filter
-// of .config/nextest.toml keeps the CI and the local tiers out of the fast and the long
+// of .config/nextest.toml keeps the CI and the local tiers out of the fast and the slow
 // tiers. The CI and the local tiers turn the default filter off, and each selects the
 // module of its tier instead. The CI tier leaves out the local tier, so a test in both
 // modules is local.
@@ -70,7 +70,7 @@ export function selectArgs(tier: Tier): string[] {
   if (tier === "fast") {
     return [];
   }
-  if (tier === "long") {
+  if (tier === "slow") {
     return ignored;
   }
   const filter =

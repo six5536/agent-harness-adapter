@@ -229,7 +229,7 @@
           "const": "mcp"
         },
         {
-          "description": "Allowed commands and MCP tools.",
+          "description": "Allowed commands and MCP tools, and denied commands.",
           "type": "string",
           "const": "permissions"
         },

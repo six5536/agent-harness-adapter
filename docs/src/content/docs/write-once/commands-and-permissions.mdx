@@ -1,14 +1,14 @@
 ---
 title: Commands and permissions
-description: Slash commands and the commands an agent may run without asking, declared by a tool.
+description: Slash commands, and the commands that an agent may run without asking or must not run, declared by a tool.
 ---
 
 import { Tabs, TabItem } from "@astrojs/starlight/components";
 
-These two have no standard source yet, so the config does not read them from
-a file. A tool declares them in its manifest or code, and you can declare
-them in the config the same way. Claude Code's own `.claude/commands` and
-permissions stay where they are.
+Slash commands and permissions have no standard source yet, so the config
+does not read them from a file. A tool declares them in its manifest or code,
+and you can declare them in the config the same way. Claude Code's own
+`.claude/commands` and permissions stay where they are.
 
 ## Slash commands
 
@@ -52,6 +52,46 @@ such list report `unsupported: permissions`.
   <TabItem label="Python">
     ```python
     {"allow_commands": ["mytool"], "commands": [{"name": "check", "description": "Run mytool check.", "prompt": "Run `mytool check`."}]}
+    ```
+  </TabItem>
+</Tabs>
+
+## Denied commands
+
+Commands (by prefix) that the agent must not run, such as a command of the
+tool that only the user should run. Each agent that takes a deny rule for a
+command gets it beside the allowed commands: `Bash(mytool trust *)` in
+`permissions.deny` in Claude Code and Qwen Code, `Exec(mytool trust)` in
+`permissions.deny` in Devin, and `"mytool trust *": "deny"` in OpenCode and
+Kilo Code, after the allowed commands, because those two apply the last
+pattern that matches.
+
+The adapter leaves the denied commands out of every other agent's files, and
+the install says so in a note, such as
+`gemini takes no denied commands: they are left out of its files`.
+
+<Tabs syncKey="lang">
+  <TabItem label="Command">
+    ```toml
+    allow_commands = ["mytool"]
+    deny_commands = ["mytool trust"]
+    ```
+  </TabItem>
+  <TabItem label="Rust">
+    ```rust
+    Integration::new()
+        .allow_command("mytool")
+        .deny_command("mytool trust")
+    ```
+  </TabItem>
+  <TabItem label="Node">
+    ```js
+    { allow_commands: ["mytool"], deny_commands: ["mytool trust"] }
+    ```
+  </TabItem>
+  <TabItem label="Python">
+    ```python
+    {"allow_commands": ["mytool"], "deny_commands": ["mytool trust"]}
     ```
   </TabItem>
 </Tabs>

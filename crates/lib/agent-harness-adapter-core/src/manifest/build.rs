@@ -131,6 +131,9 @@ impl Ctx<'_> {
         for t in items.allow_mcp_tools.into_iter().flatten() {
             i = i.allow_mcp_tool(&t.server, &t.tool);
         }
+        for c in items.deny_commands.into_iter().flatten() {
+            i = i.deny_command(c);
+        }
         i = self.many(
             "agents",
             items.agents,
@@ -189,8 +192,17 @@ impl Ctx<'_> {
             _ => return Err(self.err(key, "give `command` or `run`, not both")),
         };
         let mut hook = Hook::new(h.event, template);
-        if let Some(k) = h.tools {
-            hook = hook.tools(k);
+        match (h.tools, &h.tool_name) {
+            (Some(k), None) => hook = hook.tools(k),
+            (None, Some(name)) if name.is_empty() => {
+                // sokf-implements: AHA-1_AC-7
+                return Err(self.err(&format!("{key}.tool_name"), "give the tool's name"));
+            }
+            (None, Some(name)) => hook = hook.tool(name),
+            (None, None) => {}
+            (Some(_), Some(_)) => {
+                return Err(self.err(key, "give `tools` or `tool_name`, not both"));
+            }
         }
         if let Some(s) = h.timeout {
             hook = hook.timeout(Duration::from_secs(s));

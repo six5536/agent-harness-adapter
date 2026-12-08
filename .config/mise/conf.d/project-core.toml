@@ -83,10 +83,10 @@ description = "Run the fast tests"
 usage = 'flag "--coverage" help="Measure the coverage of the tests, and report it after them"'
 run = 'node .config/mise/scripts/run-tests.mts fast ${usage_coverage:+--coverage}'
 
-[tasks."test:long"]
-description = "Run the long tests"
+[tasks."test:slow"]
+description = "Run the slow tests"
 usage = 'flag "--coverage" help="Measure the coverage of the tests, and report it after them"'
-run = 'node .config/mise/scripts/run-tests.mts long ${usage_coverage:+--coverage}'
+run = 'node .config/mise/scripts/run-tests.mts slow ${usage_coverage:+--coverage}'
 
 [tasks."test:doc"]
 description = "Run the tests of the documentation's examples"
@@ -105,9 +105,9 @@ run = 'node .config/mise/scripts/run-tests.mts local ${usage_coverage:+--coverag
 
 [tasks."test:fast:core"]
 hide = true
-run = "node .config/mise/scripts/pack-tests.mts @six5536/project-core .config/mise/scripts/version-check.test.mts .config/mise/scripts/lib/tools-install.test.mts .config/mise/scripts/run-tests.test.mts .config/mise/scripts/pack-tests.test.mts .github/actions/setup-tools/setup-tools.test.mts"
+run = "node .config/mise/scripts/pack-tests.mts @six5536/project-core .config/mise/scripts/version-check.test.mts .config/mise/scripts/lib/tools-install.test.mts .config/mise/scripts/run-tests.test.mts .config/mise/scripts/pack-tests.test.mts .config/mise/scripts/lib/doc-files.test.mts .config/mise/scripts/lib/npm-tool.test.mts .github/actions/setup-tools/setup-tools.test.mts"
 
-[tasks."test:long:core"]
+[tasks."test:slow:core"]
 hide = true
 run = "true"
 

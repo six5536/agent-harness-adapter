@@ -47,11 +47,12 @@ The config and a manifest take these keys:
 | `record`, `declined` | Paths under the scope's root (defaults `.<name>/harness.toml`, `.<name>/harness.local.toml` at local scope, and `.<name>/config.toml`). |
 | `instructions` | Text placed between the tool's markers in each harness's instructions file, or `{ from = "<file>" }`, a source. |
 | `skills` | Each `dir` (a skill directory: its `SKILL.md` as it is, and every other file in it but the hidden ones), or `name`, `description`, `body`, and `files` (path → text). Or `{ from = "<dir>" }`, every skill directory in it. |
-| `hooks` | Each `event`, then `run` (bridged) or `command` (a template), `tools`, `timeout` (seconds), `commands` (harness → template), and `owned`. Or `{ from = "<hooks file>" }`. |
+| `hooks` | Each `event`, then `run` (bridged) or `command` (a template), `tools` or `tool_name`, `timeout` (seconds), `commands` (harness → template), and `owned`. Or `{ from = "<hooks file>" }`. |
 | `hook_match` | Which hook entries are the tool's: `{ prefix }`, `{ contains }`, or `{ any = [..] }`. |
 | `block_order` | `"installed"` (default) or `"last"`, which puts the tool's blocks after every other tool's in a shared file, with the opening marker `<!-- <name>:harness last -->`. |
 | `mcp_servers` | Each `name`, then `command`, `args`, and `env`, or `url` and `headers`. Or `{ from = "<MCP JSON file>" }`. |
 | `allow_commands`, `allow_mcp_tools` | What the agent may run without asking: command prefixes for `allow_commands`, and `{ server, tool }` for `allow_mcp_tools`. |
+| `deny_commands` | Command prefixes that the agent must not run, written only for the harnesses that take a deny rule. |
 | `agents`, `commands` | Each `name`, `description`, and `prompt`. For agents, also `{ from = "<dir>" }`, with each `<name>.md` kept as written. |
 | `parts` | Raw `file`, `region`, or `merge` parts for one harness. |
 | `scopes.<scope>` | Items, `record`, and `declined`, which replace those of the top level at that scope. |
@@ -81,7 +82,10 @@ A hook's `event` is one of `session-start`, `session-end`, `prompt-submit`,
 `pre-tool`, `post-tool`, `stop`, `pre-compact`, `subagent-start`, or
 `subagent-stop`. Only Claude Code and Codex run the last two. Its `tools` is
 one of `shell`, `read`, `write`, or `mcp`, and limits only a `pre-tool` or
-`post-tool` hook.
+`post-tool` hook. Instead of `tools`, `tool_name` limits such a hook to one
+tool, by Claude Code's name for it, such as `SubagentHandback`. Only Claude
+Code installs that hook, and only if the name has only letters. Every other
+agent leaves the hook out, and the install says so in a note.
 
 A hook gives its command in one of two ways:
 

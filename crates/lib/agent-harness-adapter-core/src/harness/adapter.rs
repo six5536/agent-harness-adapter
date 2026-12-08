@@ -50,6 +50,27 @@ pub trait Harness: Debug + Send + Sync {
         &crate::common::MAIN_EVENTS
     }
 
+    /// The harness's matcher for a hook before or after the tool that
+    /// Claude Code names `name`, such as `SubagentHandback`, or `None` when
+    /// the harness has no matcher for the tool. `render` must leave out
+    /// each hook for which [`Hook::left_out_by`](crate::integration::Hook::left_out_by)
+    /// is true for this harness, because an install's note says that the
+    /// harness leaves the hook out. By default, `None`.
+    // sokf-implements: KIT-11_AC-10
+    fn tool_matcher(&self, name: &str) -> Option<String> {
+        let _ = name;
+        None
+    }
+
+    /// Whether `render` writes the integration's denied commands
+    /// ([`Integration::denied_commands`]) as deny rules in the harness's
+    /// permissions part. If this is false, an install notes that the
+    /// harness's files leave the denied commands out. By default, `false`.
+    // sokf-implements: KIT-20_AC-4
+    fn takes_denied_commands(&self) -> bool {
+        false
+    }
+
     /// `text`, the input sent by the harness to a hook for `event`, as a
     /// [`HookInput`].
     fn parse_hook(&self, event: Event, text: &str) -> serde_json::Result<HookInput>;

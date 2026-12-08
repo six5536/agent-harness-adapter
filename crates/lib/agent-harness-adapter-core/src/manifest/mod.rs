@@ -231,6 +231,7 @@ fn table_name(scope: Scope, table: &ScopeFile) -> Option<&'static str> {
         || items.mcp_servers.is_some()
         || items.allow_commands.is_some()
         || items.allow_mcp_tools.is_some()
+        || items.deny_commands.is_some()
         || items.agents.is_some()
         || items.commands.is_some()
         || items.parts.is_some();

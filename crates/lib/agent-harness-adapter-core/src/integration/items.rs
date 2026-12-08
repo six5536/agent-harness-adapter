@@ -52,6 +52,7 @@ pub struct Hook {
     event: Event,
     template: String,
     kind: Option<ToolKind>,
+    tool: Option<String>,
     timeout: Option<Duration>,
     owned: Option<EntryMatch>,
     overrides: Vec<(String, String)>,
@@ -64,6 +65,7 @@ impl Hook {
             event,
             template: command.into(),
             kind: None,
+            tool: None,
             timeout: None,
             owned: None,
             overrides: Vec::new(),
@@ -85,10 +87,28 @@ impl Hook {
     /// The hook, limited to tool calls of `kind`, at pre tool and post tool.
     /// A harness that can match tool names installs the kind as the hook's
     /// matcher. Any other harness runs the hook for every tool, and the hook
-    /// checks [`HookInput::tool`](crate::hook::HookInput::tool).
+    /// checks [`HookInput::tool`](crate::hook::HookInput::tool). It
+    /// replaces a tool set by [`Hook::tool`].
     #[must_use]
     pub fn tools(mut self, kind: ToolKind) -> Self {
         self.kind = Some(kind);
+        self.tool = None;
+        self
+    }
+
+    /// The hook, limited to the tool that Claude Code names `name`, such as
+    /// `SubagentHandback`, at pre tool and post tool. A harness that has a
+    /// matcher for the tool
+    /// ([`Harness::tool_matcher`](crate::harness::Harness::tool_matcher))
+    /// installs that matcher as the hook's matcher, and every other harness
+    /// leaves the hook out ([`Hook::left_out_by`]). An empty name matches no
+    /// tool, so every harness leaves the hook out. It replaces a kind set
+    /// by [`Hook::tools`].
+    // sokf-implements: KIT-11_AC-10
+    #[must_use]
+    pub fn tool(mut self, name: impl Into<String>) -> Self {
+        self.tool = Some(name.into());
+        self.kind = None;
         self
     }
 
@@ -136,6 +156,30 @@ impl Hook {
     /// The kind of tool call to which the hook is limited.
     pub fn tool_kind(&self) -> Option<ToolKind> {
         self.kind
+    }
+
+    /// Claude Code's name for the tool to which the hook is limited.
+    pub fn tool_name(&self) -> Option<&str> {
+        self.tool.as_deref()
+    }
+
+    /// Whether `harness` leaves the hook out of its files: at pre tool and
+    /// post tool, when the hook is limited to a named tool ([`Hook::tool`])
+    /// for which
+    /// [`Harness::tool_matcher`](crate::harness::Harness::tool_matcher)
+    /// gives no matcher. A harness's `render` leaves out each such hook, and
+    /// an install's note says so.
+    // sokf-implements: KIT-11_AC-10
+    pub fn left_out_by(&self, harness: &dyn harness::Harness) -> bool {
+        self.lacks_matcher(|name| harness.tool_matcher(name).is_some())
+    }
+
+    /// Whether a harness leaves the hook out, by the rule of
+    /// [`Hook::left_out_by`], where `has` is true for exactly the named
+    /// tools that the harness has a matcher for.
+    pub(crate) fn lacks_matcher(&self, has: impl Fn(&str) -> bool) -> bool {
+        matches!(self.event, Event::PreTool | Event::PostTool)
+            && self.tool.as_deref().is_some_and(|name| !has(name))
     }
 
     /// The timeout.
@@ -499,6 +543,36 @@ impl Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // sokf-tests: KIT-11_AC-10
+    #[test]
+    fn a_harness_without_a_matcher_for_a_named_tool_leaves_its_hook_out() {
+        let (claude, gemini) = (&crate::claude::Claude, &crate::gemini::Gemini);
+        let handback = Hook::new(Event::PreTool, "t").tool("SubagentHandback");
+        assert!(!handback.left_out_by(claude));
+        assert!(handback.left_out_by(gemini));
+        let after = Hook::new(Event::PostTool, "t").tool("SubagentHandback");
+        assert!(after.left_out_by(gemini));
+        // Claude Code has no matcher for a name with other characters.
+        assert!(
+            Hook::new(Event::PreTool, "t")
+                .tool("mcp__a__b")
+                .left_out_by(claude)
+        );
+        // A named tool matters only before and after a tool, and a kind
+        // never leaves a hook out.
+        assert!(
+            !Hook::new(Event::Stop, "t")
+                .tool("SubagentHandback")
+                .left_out_by(gemini)
+        );
+        assert!(
+            !Hook::new(Event::PreTool, "t")
+                .tools(ToolKind::Shell)
+                .left_out_by(gemini)
+        );
+        assert!(!Hook::new(Event::PreTool, "t").left_out_by(gemini));
+    }
 
     // sokf-tests: KIT-17_AC-11
     #[test]

@@ -33,12 +33,12 @@ function crate(name: string, metadata: unknown = null): Package {
 
 const skip = { coverage: { skip: true } };
 
-test("the tier is fast, long, ci, or local, and any other argument is refused with the usage", () => {
-  for (const tier of ["fast", "long", "ci", "local"]) {
+test("the tier is fast, slow, ci, or local, and any other argument is refused with the usage", () => {
+  for (const tier of ["fast", "slow", "ci", "local"]) {
     assert.equal(parseTier([tier]), tier);
   }
-  for (const args of [[], ["platform"], ["fast", "long"]]) {
-    assert.throws(() => parseTier(args), /usage: rust-tests\.mts fast\|long\|ci\|local/u);
+  for (const args of [[], ["platform"], ["fast", "slow"]]) {
+    assert.throws(() => parseTier(args), /usage: rust-tests\.mts fast\|slow\|ci\|local/u);
   }
 });
 
@@ -46,7 +46,7 @@ test("the script stops at another argument with the code of a usage error", () =
   const path = fileURLToPath(new URL("rust-tests.mts", import.meta.url));
   const result = spawnSync(process.execPath, [path, "platform"], { encoding: "utf8" });
   assert.equal(result.status, 2);
-  assert.match(result.stderr, /^usage: rust-tests\.mts fast\|long\|ci\|local/u);
+  assert.match(result.stderr, /^usage: rust-tests\.mts fast\|slow\|ci\|local/u);
 });
 
 test("a crate whose manifest sets coverage.skip to true is skipped", () => {
@@ -68,7 +68,7 @@ test("without a nightly toolchain, cargo runs its own", () => {
 
 test("the fast tier selects the tests that aren't ignored, and each other tier the ignored tests of its own", () => {
   assert.deepEqual(selectArgs("fast"), []);
-  assert.deepEqual(selectArgs("long"), ["--run-ignored", "only", "--no-tests=pass"]);
+  assert.deepEqual(selectArgs("slow"), ["--run-ignored", "only", "--no-tests=pass"]);
   assert.deepEqual(selectArgs("ci").slice(3), [
     "--ignore-default-filter",
     "-E",
@@ -83,7 +83,7 @@ test("the fast tier selects the tests that aren't ignored, and each other tier t
 
 test("a tier builds the measured crates with every feature", () => {
   assert.deepEqual(plainArgs("fast", []), ["nextest", "run", "--workspace", "--all-features"]);
-  assert.deepEqual(plainArgs("long", ["py"]), [
+  assert.deepEqual(plainArgs("slow", ["py"]), [
     "nextest",
     "run",
     "--workspace",
@@ -106,7 +106,7 @@ test("a tier builds the skipped crates with their default features, and passes w
     "node",
     "--no-tests=pass",
   ]);
-  assert.deepEqual(skippedArgs("long", ["py"]), [
+  assert.deepEqual(skippedArgs("slow", ["py"]), [
     "nextest",
     "run",
     "-p",
@@ -118,7 +118,7 @@ test("a tier builds the skipped crates with their default features, and passes w
 });
 
 test("with the coverage, a tier selects the same tests, with every feature and the locked dependencies, and keeps its counts without a report", () => {
-  for (const tier of ["fast", "long", "ci", "local"] as const) {
+  for (const tier of ["fast", "slow", "ci", "local"] as const) {
     assert.deepEqual(coverageArgs(tier, "nightly-2026-11-05", ["py"]), [
       "+nightly-2026-11-05",
       "llvm-cov",
@@ -179,7 +179,7 @@ test("without the coverage, a tier runs the measured crates, then the skipped on
 });
 
 test("a workspace without a skipped crate makes one run", () => {
-  assert.deepEqual(run("long", [crate("lib")]).calls, [plainArgs("long", [])]);
+  assert.deepEqual(run("slow", [crate("lib")]).calls, [plainArgs("slow", [])]);
 });
 
 test("the first tier of a run with the coverage removes the earlier counts, and a later tier keeps them", () => {
@@ -189,9 +189,9 @@ test("the first tier of a run with the coverage removes the earlier counts, and 
     coverageArgs("fast", "nightly", ["py"]),
     skippedArgs("fast", ["py"]),
   ]);
-  assert.deepEqual(run("long", packages, "continue").calls, [
-    coverageArgs("long", "nightly", ["py"]),
-    skippedArgs("long", ["py"]),
+  assert.deepEqual(run("slow", packages, "continue").calls, [
+    coverageArgs("slow", "nightly", ["py"]),
+    skippedArgs("slow", ["py"]),
   ]);
 });
 

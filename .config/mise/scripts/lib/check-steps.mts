@@ -5,6 +5,7 @@
 // ci-matrix-checks.mts finds the tasks of CI's jobs with it.
 
 import { spawnSync } from "node:child_process";
+import process from "node:process";
 
 // A step of a check: its name, which SKIP reads, the task that it runs, and whether
 // it runs.
@@ -69,11 +70,12 @@ export function groupCommand(tasks: string[]): string[] {
 }
 
 // Prints a line that begins with "==> " and shows the command `command`, runs the
-// command, and returns whether it passed.
-export function runCommand(command: string[]): boolean {
+// command in the environment `env`, by default the process's own, and returns whether
+// it passed.
+export function runCommand(command: string[], env: NodeJS.ProcessEnv = process.env): boolean {
   console.log(`==> ${command.join(" ")}`);
   const [program = "", ...args] = command;
-  const result = spawnSync(program, args, { stdio: "inherit" });
+  const result = spawnSync(program, args, { stdio: "inherit", env });
   if (result.error !== undefined) {
     console.error(`${program} didn't start: ${result.error.message}`);
     return false;
@@ -81,9 +83,10 @@ export function runCommand(command: string[]): boolean {
   return result.status === 0;
 }
 
-// Runs the tasks `tasks` as a task group of one `mise run`, and returns whether every
-// task passed. An empty list runs nothing and passes, because `mise run` with no task
-// would run the project's default task.
-export function runSteps(tasks: string[]): boolean {
-  return tasks.length === 0 || runCommand(groupCommand(tasks));
+// Runs the tasks `tasks` as a task group of one `mise run`, in the environment `env`,
+// by default the process's own, and returns whether every task passed. An empty list
+// runs nothing and passes, because `mise run` with no task would run the project's
+// default task.
+export function runSteps(tasks: string[], env: NodeJS.ProcessEnv = process.env): boolean {
+  return tasks.length === 0 || runCommand(groupCommand(tasks), env);
 }

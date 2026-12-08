@@ -15,7 +15,7 @@ use crate::{
         parts::{self, GroupHooks},
         protocol, settings,
     },
-    harness::{Context, Harness, MergeOp, Part, PartResult, Reads, Scope},
+    harness::{Context, Harness, Part, PartResult, Reads, Scope},
     hook::{Answer, Event, HookInput, Output, ToolCall, ToolKind, claude_names},
     integration::{Command, Integration, Item},
 };
@@ -69,6 +69,7 @@ const LAYOUT: GroupHooks = GroupHooks {
     path: |e| vec!["hooks".into(), e.into()],
     event: event_name,
     matcher,
+    named: parts::no_named,
     timeout: parts::seconds,
     harness: ID,
 };
@@ -141,6 +142,10 @@ impl Harness for Qwen {
         &[Scope::Project, Scope::User]
     }
 
+    fn takes_denied_commands(&self) -> bool {
+        true
+    }
+
     // sokf-implements: HAR-16_AC-2
     fn used(&self, cx: &Context) -> bool {
         crate::common::used::used(cx, &["QWEN.md", ".qwen"], &[".qwen"])
@@ -166,9 +171,8 @@ impl Harness for Qwen {
                     Part::merge(item.as_str(), at, parts::group_hooks(&LAYOUT, integration)?)
                 }
                 Item::Mcp => parts::mcp(&at, "mcpServers", integration, settings::mcp_entry),
-                Item::Permissions => Part::merge(
-                    item.as_str(),
-                    at,
+                Item::Permissions => parts::permission_rules(
+                    &at,
                     integration
                         .allowed_commands()
                         .iter()
@@ -178,9 +182,11 @@ impl Harness for Qwen {
                                 .allowed_mcp_tools()
                                 .iter()
                                 .map(|(s, t)| format!("mcp__{s}__{t}")),
-                        )
-                        .map(|rule| MergeOp::array_entry(["permissions", "allow"], rule))
-                        .collect(),
+                        ),
+                    integration
+                        .denied_commands()
+                        .iter()
+                        .map(|p| format!("Bash({p} *)")),
                 ),
                 Item::Agents => parts::agents(&at, ".md", integration, |a| a.to_markdown(&[])),
                 Item::Commands => parts::commands(&at, ".md", integration, command_md),

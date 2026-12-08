@@ -189,7 +189,10 @@ impl HooksFile {
 /// hooks of every event, a sub-agent's start and stop included, so the
 /// harness's `Harness::hook_events` must list every event that the harness
 /// runs from the file. An install notes each other event with hooks as one
-/// that the harness doesn't run.
+/// that the harness doesn't run. A hook limited to a named tool gets Claude
+/// Code's matcher for the tool, or is left out when Claude Code has none, so
+/// the harness's `Harness::tool_matcher` must give the same matcher as
+/// `Claude.tool_matcher(name)`.
 // sokf-implements: KIT-24_AC-5
 pub fn tool_part(
     integration: &Integration,
@@ -202,8 +205,16 @@ pub fn tool_part(
     let mut ops = Vec::new();
     for event in Event::ALL {
         let mut groups: Vec<(Option<&str>, Vec<Value>)> = Vec::new();
-        for h in hooks.iter().filter(|h| h.event() == event) {
-            let matcher = parts::tool_matcher(event, h.tool_kind(), crate::claude::matcher);
+        for h in hooks
+            .iter()
+            .filter(|h| h.event() == event && !parts::left_out(h, crate::claude::named_matcher))
+        {
+            let matcher = parts::tool_matcher(
+                event,
+                h,
+                crate::claude::matcher,
+                crate::claude::named_matcher,
+            );
             let mut entry = serde_json::json!({ "type": "command", "command": h.command(harness), "tool": tool });
             if let Some(t) = h.timeout_value() {
                 entry["timeout"] = parts::seconds(t);

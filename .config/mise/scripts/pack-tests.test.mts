@@ -9,7 +9,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { isCode, packTests, parseReport } from "./pack-tests.mts";
+import { packTests, parseReport } from "./pack-tests.mts";
 import type { PackFile, PackReport } from "./pack-tests.mts";
 
 const script = fileURLToPath(new URL("pack-tests.mts", import.meta.url));
@@ -78,17 +78,18 @@ test("an edited file without a kind, as pakf 0.1.1 reports it, runs the tests", 
   });
 });
 
-test("an edit of a document, under /knowledge/ or in Markdown, runs no test", () => {
-  assert.equal(isCode("/knowledge/recipes/recipe-faster-ci.md"), false);
-  assert.equal(isCode("/knowledge/schemas/issue.yaml"), false);
-  assert.equal(isCode("/CONTRIBUTING.md"), false);
-  assert.equal(isCode("/.config/mise/scripts/run-tests.mts"), true);
-  assert.equal(isCode("/knowledge.toml"), true);
+test("an edit of a document, under /knowledge/, in a pack's store, or in Markdown, runs no test", () => {
   const files = report(
-    { path: "/knowledge/schemas/issue.yaml", state: "edited" },
+    { path: "/knowledge/json/issue.schema.json", state: "edited" },
+    { path: "/.packs/@six5536/project-core/knowledge/manifest.sokf.yaml", state: "edited" },
     { path: "/CONTRIBUTING.md", state: "edited" },
   );
   assert.deepEqual(packTests(core, files, task), { run: false, skipped });
+});
+
+test("an edit of a file below /.packs/ outside a pack's store runs the tests", () => {
+  const files = report({ path: "/.packs/@six5536/project-core/other.yaml", state: "edited" });
+  assert.deepEqual(packTests(core, files, task), { run: true });
 });
 
 test("another pack's edit runs none of this pack's tests", () => {
@@ -261,6 +262,20 @@ test("the script runs node --test on its arguments while the pack is edited", ()
 
 test("the script prints the skip and runs no test while the pack is unedited", () => {
   const result = runScript([core, "fail.test.mjs"], { PAKF_OUTPUT: unedited });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, `${skipped}\n`);
+});
+
+test("the script prints the skip and runs no test while only the pack's store is edited", () => {
+  const output = JSON.stringify([
+    {
+      name: core,
+      files: [
+        { path: "/.packs/@six5536/project-core/knowledge/manifest.sokf.yaml", state: "edited" },
+      ],
+    },
+  ]);
+  const result = runScript([core, "fail.test.mjs"], { PAKF_OUTPUT: output });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout, `${skipped}\n`);
 });

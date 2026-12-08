@@ -4,4 +4,4 @@
 mod adapter;
 
 pub use adapter::{Claude, instructions_file};
-pub(crate) use adapter::{matcher, tool_kind};
+pub(crate) use adapter::{matcher, named_matcher, tool_kind};

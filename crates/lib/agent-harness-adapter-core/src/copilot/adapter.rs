@@ -81,7 +81,7 @@ fn hook_file(integration: &Integration) -> String {
         let hooks: Vec<Value> = integration
             .hooks()
             .iter()
-            .filter(|h| h.event() == event)
+            .filter(|h| h.event() == event && !h.left_out_by(&Copilot))
             .map(entry)
             .collect();
         if !hooks.is_empty() {
@@ -109,7 +109,7 @@ fn local_hook_ops(integration: &Integration) -> Result<Vec<MergeOp>> {
         .map(|(event, name)| {
             let entries = hooks
                 .iter()
-                .filter(|h| h.event() == event)
+                .filter(|h| h.event() == event && !h.left_out_by(&Copilot))
                 .map(|h| entry(h))
                 .collect();
             MergeOp::owned_entries(["hooks", name], "bash", owned.clone(), entries)

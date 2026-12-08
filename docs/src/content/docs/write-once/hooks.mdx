@@ -167,3 +167,10 @@ The events are `session-start`, `session-end`, `prompt-submit`, `pre-tool`,
 `post-tool`, `stop`, and `pre-compact`, and, in Claude Code and Codex only,
 `subagent-start` and `subagent-stop`. `tools` limits only a `pre-tool` or
 `post-tool` hook, so a sub-agent's hook runs for every type of sub-agent.
+
+To run a hook before or after one tool only, set `tool_name`, instead of
+`tools`, to Claude Code's name for the tool, such as `SubagentHandback`, the
+tool through which a sub-agent hands its report back. In Rust, call
+`Hook::tool("SubagentHandback")`. Only Claude Code installs the hook, and
+only if the name has only letters. Every other agent leaves the hook out, and
+the install says so in its notes.

@@ -81,7 +81,9 @@ pub(crate) fn comment_safe(name: &str) -> String {
 /// `__TOOL_COMMENT__` by the name as a comment can contain it, `__TOOL__` by
 /// the name as a string literal, and `__HOOKS__` by the hooks of `events`,
 /// the events run by the extension, as `[{event, command, timeout?}]`,
-/// with each timeout in milliseconds.
+/// with each timeout in milliseconds. A hook at pre tool or post tool that
+/// is limited to a named tool is left out, because an extension has no
+/// matcher for a named tool.
 pub(crate) fn fill(
     template: &str,
     harness: &str,
@@ -92,7 +94,10 @@ pub(crate) fn fill(
     let hooks: Vec<Value> = integration
         .hooks()
         .iter()
-        .filter(|h| events.contains(&h.event()))
+        .filter(|h| {
+            events.contains(&h.event())
+                && !crate::common::parts::left_out(h, crate::common::parts::no_named)
+        })
         .map(|h| {
             let mut spec = json!({ "event": h.event().as_str(), "command": h.command(harness) });
             if let Some(t) = h.timeout_value() {

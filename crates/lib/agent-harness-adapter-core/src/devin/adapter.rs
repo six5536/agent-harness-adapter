@@ -19,7 +19,7 @@ use crate::{
         parts::{self, GroupHooks},
         protocol,
     },
-    harness::{Context, Harness, MergeOp, Part, PartResult, Reads, Scope},
+    harness::{Context, Harness, Part, PartResult, Reads, Scope},
     hook::{Answer, Event, HookInput, Output, ToolCall, ToolKind, claude_names},
     integration::{Integration, Item, McpServer},
 };
@@ -77,6 +77,7 @@ const PROJECT_HOOKS: GroupHooks = GroupHooks {
     path: |e| vec![e.into()],
     event: event_name,
     matcher,
+    named: parts::no_named,
     timeout: parts::seconds,
     harness: ID,
 };
@@ -157,6 +158,10 @@ impl Harness for Devin {
         &[Scope::Project, Scope::User]
     }
 
+    fn takes_denied_commands(&self) -> bool {
+        true
+    }
+
     // sokf-implements: HAR-16_AC-2
     fn used(&self, cx: &Context) -> bool {
         crate::common::used::used(cx, &[".devin"], &[".config/devin"])
@@ -186,8 +191,7 @@ impl Harness for Devin {
                     Part::merge(item.as_str(), at, parts::group_hooks(layout, integration)?)
                 }
                 Item::Mcp => parts::mcp(at, "mcpServers", integration, McpServer::to_json),
-                Item::Permissions => Part::merge(
-                    item.as_str(),
+                Item::Permissions => parts::permission_rules(
                     at,
                     integration
                         .allowed_commands()
@@ -198,9 +202,11 @@ impl Harness for Devin {
                                 .allowed_mcp_tools()
                                 .iter()
                                 .map(|(s, t)| format!("mcp__{s}__{t}")),
-                        )
-                        .map(|rule| MergeOp::array_entry(["permissions", "allow"], rule))
-                        .collect(),
+                        ),
+                    integration
+                        .denied_commands()
+                        .iter()
+                        .map(|p| format!("Exec({p})")),
                 ),
                 Item::Agents => parts::agents(at, ".md", integration, |a| a.to_markdown(&[])),
                 Item::Commands => continue,

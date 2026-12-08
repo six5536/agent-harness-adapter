@@ -1,7 +1,7 @@
-// Runs the fast tests, the long tests when given `long`, the tests of the
+// Runs the fast tests, the slow tests when given `slow`, the tests of the
 // documentation's examples when given `doc`, the tests that only CI can run when given
 // `ci`, the tests that only a developer's machine runs when given `local`, or each of
-// those tiers in that order when given `platform`. It warns if the fast, the long, or
+// those tiers in that order when given `platform`. It warns if the fast, the slow, or
 // the local tests take longer than their limit. Outside CI, it skips the CI tier and
 // says so, because a test of that tier can change the settings of the machine that it
 // runs on. In CI, it skips the local tier and says so, because a
@@ -21,7 +21,7 @@
 // doc tier runs without coverage, and says so, because the tools that measure a
 // language's tests don't measure the examples of its documentation.
 //
-// Usage: run-tests.mts [fast|long|doc|ci|local|platform] [--coverage]
+// Usage: run-tests.mts [fast|slow|doc|ci|local|platform] [--coverage]
 
 import { spawnSync } from "node:child_process";
 import process from "node:process";
@@ -82,8 +82,8 @@ export function tierRun(tier: string | undefined, env: Env): TierRun {
   switch (tier ?? "fast") {
     case "fast":
       return measured("test:fast:*", "TEST_FAST_TOTAL_SECONDS", 15, env);
-    case "long":
-      return measured("test:long:*", "TEST_LONG_TOTAL_SECONDS", 60, env);
+    case "slow":
+      return measured("test:slow:*", "TEST_SLOW_TOTAL_SECONDS", 60, env);
     case "doc":
       return { task: docTask };
     case "ci":
@@ -106,7 +106,7 @@ export function tierRun(tier: string | undefined, env: Env): TierRun {
       return run;
     }
     default:
-      throw new RangeError(`the tier must be fast, long, doc, ci, local, or platform, not ${tier}`);
+      throw new RangeError(`the tier must be fast, slow, doc, ci, local, or platform, not ${tier}`);
   }
 }
 
@@ -126,7 +126,7 @@ export function parseOptions(args: string[]): Options {
 
 // The tiers that the tier `tier` runs, in their order.
 export function tiersOf(tier?: string): (string | undefined)[] {
-  return tier === "platform" ? ["fast", "long", "doc", "ci", "local"] : [tier];
+  return tier === "platform" ? ["fast", "slow", "doc", "ci", "local"] : [tier];
 }
 
 // The pattern of the tasks that report the coverage after the tests of a run with

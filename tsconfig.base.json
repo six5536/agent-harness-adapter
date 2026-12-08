@@ -13,5 +13,11 @@
     "typeRoots": [".config/typescript/node_modules/@types"],
     "types": ["node"]
   },
-  "include": ["**/*", ".config/**/*", ".github/**/*", ".smllm/**/*"]
+  "include": [
+    "**/*",
+    ".claude/skills/watch-agents/**/*",
+    ".config/**/*",
+    ".github/**/*",
+    ".smllm/**/*"
+  ]
 }

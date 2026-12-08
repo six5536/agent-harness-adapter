@@ -101,19 +101,30 @@ impl Splices<'_> {
         {
             return None;
         }
-        for (prop, (key, value)) in props.iter().zip(old) {
-            if let Some(wanted) = new.get(key) {
-                self.value(&prop.value, value, wanted)?;
-            }
-        }
         // Each new member goes after the kept one before it in the new order.
+        // The new order can move a member after a kept one that followed it,
+        // as `MergeOp::last_member` does. Such a member is removed and written
+        // again at its new place, because a kept slot stays where it is.
+        let olds: Vec<(&String, &Value)> = old.iter().collect();
+        let mut last_kept: Option<usize> = None;
         let entries: Vec<Entry> = new
             .iter()
-            .map(|(key, value)| match old.keys().position(|k| k == key) {
-                Some(i) => Entry::Kept(i),
-                None => Entry::New(value.clone(), Some(key.clone())),
-            })
+            .map(
+                |(key, value)| match olds.iter().position(|(k, _)| *k == key) {
+                    Some(i) if last_kept.is_none_or(|l| i > l) => {
+                        last_kept = Some(i);
+                        Entry::Kept(i)
+                    }
+                    _ => Entry::New(value.clone(), Some(key.clone())),
+                },
+            )
             .collect();
+        for e in &entries {
+            if let Entry::Kept(i) = e {
+                let (key, value) = olds[*i];
+                self.value(&props[*i].value, value, &new[key])?;
+            }
+        }
         let slots: Vec<Slot> = props
             .iter()
             .map(|p| Slot {
