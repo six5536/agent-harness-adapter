@@ -32,6 +32,24 @@
       "items": {
         "$ref": "#/$defs/MissingSource"
       }
+    },
+    "list": {
+      "description": "The list of harnesses that the run wrote into the config. The JSON\nleaves it out when the run changed no list.",
+      "$ref": "#/$defs/HarnessList"
+    },
+    "not_listed": {
+      "description": "The harnesses in which a status found the setup, but which the\nconfig's list leaves out. The harnesses are in sync only when there are\nnone, and the JSON then leaves out the field.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "not_installed": {
+      "description": "The harnesses on the config's list in which a status didn't find the\nsetup. The harnesses are in sync only when there are none, and the JSON\nthen leaves out the field.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
     }
   },
   "required": [
@@ -70,7 +88,7 @@
           "type": "string"
         },
         "parts": {
-          "description": "One entry for each part, in the order of the profile.",
+          "description": "One entry for each part, in the order of the profile, and then one\nfor each part that the tool no longer declares but of which the run\nfound something left.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/PartResult"
@@ -84,7 +102,7 @@
           }
         },
         "notes": {
-          "description": "What the user still has to do.",
+          "description": "Notes for the user, such as what the user still has to do, or a\nremoval that no entry of `parts` gives.",
           "type": "array",
           "items": {
             "type": "string"
@@ -122,7 +140,7 @@
           "$ref": "#/$defs/Action"
         },
         "path": {
-          "description": "The part's path, relative to the root and `/`-separated, the location\nof an external part, or the location that covers a shared part.",
+          "description": "The part's path, relative to the root and `/`-separated, the location\nof an external part, or the location that covers a shared part. The\npath is a whole path when a variable, such as `CLAUDE_CONFIG_DIR`,\nmoved the harness's folder out of the root. When the only change that\na run makes, or would make, to a part is the removal of its earlier\ncopy at another place, this is the path of that copy.",
           "type": "string"
         },
         "by": {
@@ -164,12 +182,12 @@
           "const": "current"
         },
         {
-          "description": "Differs from the tool's content and matches the recorded value: the\ntool wrote the content, and the tool's content has changed since.",
+          "description": "Differs from the tool's content and matches the recorded value: the\ntool wrote the content, and the tool's content has changed since.\nA part that isn't edited is also stale when content that the tool\nwrote for it, and no longer writes, is still there and unchanged, or\nwhen one of its files lacks the permission to execute that its source\nhas.",
           "type": "string",
           "const": "stale"
         },
         {
-          "description": "Differs from both, or is present without a recorded value that can\nvouch for it.",
+          "description": "Differs from the tool's content and from the recorded value, or is\npresent without a recorded value that can vouch for it.",
           "type": "string",
           "const": "edited"
         }
@@ -184,17 +202,17 @@
           "const": "created"
         },
         {
-          "description": "A `file` part's files written again.",
+          "description": "A `file` part's files written again, or some of them removed because\nthe tool no longer declares them.",
           "type": "string",
           "const": "rewrote"
         },
         {
-          "description": "A region or merge part written into the existing file, or an\nexternal part written again.",
+          "description": "A region or merge part written into the existing file, some of a merge\npart's entries removed because the tool no longer declares them, or an\nexternal part written again.",
           "type": "string",
           "const": "updated"
         },
         {
-          "description": "Removed by uninstall.",
+          "description": "Removed by uninstall, or by install because the tool no longer writes\nthe part at that path.",
           "type": "string",
           "const": "removed"
         },
@@ -261,6 +279,27 @@
       "required": [
         "item",
         "path"
+      ]
+    },
+    "HarnessList": {
+      "description": "The list of the harnesses that a project uses, as a run wrote it.",
+      "type": "object",
+      "properties": {
+        "config": {
+          "description": "The config's path, relative to the root, after `~/` at the user scope.",
+          "type": "string"
+        },
+        "harnesses": {
+          "description": "The harness ids, in the list's order.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "config",
+        "harnesses"
       ]
     }
   }

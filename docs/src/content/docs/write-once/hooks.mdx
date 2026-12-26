@@ -67,13 +67,63 @@ matches the sub-agent's type instead (`Explore`, `Plan`, or a custom agent's
 name), and on `SessionStart`, `SessionEnd`, and `PreCompact` the session's
 `source`, the end's `reason`, or the compaction's `trigger`, when the agent
 sends one of Claude Code's values for it. Otherwise a group of those three
-events runs whatever its `matcher`.
+events runs whatever its `matcher`. In Pi, OpenCode, and Kilo Code, the adapter
+[finds out the `source`](#how-a-session-started) itself.
 
 The dispatcher reads `.agents/hooks.json` each time a hook runs, so an edit
-applies from the next hook. Run `install` again when you use an event for the
-first time, add an entry, or raise a `timeout`, as
-[the hooks file's reference](/agent-harness-adapter/reference/hooks-file/)
-explains.
+applies from the next hook. Some edits need another `install`, such as a new
+entry or a longer `timeout`.
+[The hooks file's reference](/agent-harness-adapter/reference/hooks-file/#when-to-install-again)
+lists them.
+
+### Projects inside a project
+
+When a project with a hooks file contains another project with one, such as a
+package of a monorepo, OpenCode and Kilo Code run the hooks of both in a
+session in the inner project. A hook of the outer project can therefore also
+block a tool in the inner one. Run `install` in each project.
+
+Each hook runs in the session's folder, and `CLAUDE_PROJECT_DIR` is the folder
+of the project whose hooks file contains the hook.
+
+Kilo Code looks for outer projects only up to the root of the git repository,
+and in your home directory.
+
+The main checkout of a repository doesn't count as an outer project of a git
+worktree inside it. A session in the worktree runs the worktree's hooks once,
+and not those of the main checkout.
+
+For OpenCode, run `install` in both checkouts, or only in the main one if git
+ignores `.opencode`. The worktree's hooks can still run more than once in
+OpenCode if the worktree is inside another linked worktree, or belongs to a bare
+repository or a submodule.
+
+### How a session started
+
+Pi, OpenCode, and Kilo Code don't give Claude Code's `source` at a session
+start, so the adapter's extension asks the agent how the session started, and
+sends one of these values, or none:
+
+| Session start | Pi | OpenCode | Kilo Code |
+| --- | --- | --- | --- |
+| a new session | `startup` | `startup` | `startup` |
+| `/new` in a running agent | `clear` | `startup` | `startup` |
+| an earlier session, reopened | `resume` | `resume` | `resume` |
+| a fork of another session | `fork` | `fork` | `resume` |
+| `/reload` | none | – | – |
+
+When Claude Code has no value for the start, as for `/reload`, or when the agent
+doesn't answer, the adapter sends no value, and every group runs.
+
+A fork made with `pi --fork` gets `resume`, because Pi starts it like an earlier
+session.
+
+In OpenCode and Kilo Code, a session's `SessionStart` hooks run at its first
+prompt after the agent starts.
+
+To run a group at more than one kind of start, list the values in its
+`matcher`, as in `startup|resume|clear|fork`. For a group that must run at every
+start, leave the `matcher` out.
 
 ### On Windows
 
@@ -82,6 +132,68 @@ Subsystem for Linux (WSL). For a hooks file shared by Windows and other
 machines, run a script in a language every machine has, with no
 shell-specific syntax, for example `node scripts/guard.mjs`. Hooks run in the
 agent's working directory, usually the project's root.
+
+## Run a hook in the background
+
+By default, the agent waits for a hook. To let the agent continue its work
+while the hook runs, for example during a long test run, add one of Claude
+Code's two settings to the entry:
+
+```json title=".agents/hooks.json"
+{
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "scripts/upload-log.sh", "async": true },
+          { "type": "command", "command": "scripts/wait-for-ci.sh", "asyncRewake": true, "timeout": 1800 }
+        ]
+      }
+    ]
+  }
+}
+```
+
+- `async`: the hook runs in the background. It can't block anything, because
+  the agent doesn't wait for its answer.
+- `asyncRewake`: the hook runs in the background too, and wakes the agent if it
+  exits with the code 2. The agent then reads what the hook wrote on stderr.
+
+These agents have the settings:
+
+| Agent | `async` | `asyncRewake` |
+| --- | --- | --- |
+| Claude Code | yes | yes |
+| Codex | yes, except on `SessionEnd` | – |
+| Qwen Code | yes | – |
+| every other agent | – | – |
+
+The install leaves an entry out of the files of an agent without the setting,
+because the agent would otherwise wait for the hook. It gives a note for each
+entry that it leaves out, for example
+``cursor runs no background hooks at stop: `scripts/upload-log.sh` is left out of its files``.
+
+Each background entry gets its own hook in the agent's file, next to the hook
+that runs the event's ordinary entries, those without either setting. An event
+with one entry of each kind gets these hooks in Claude Code:
+
+```text
+agent-harness-adapter hook --hooks .agents/hooks.json claude stop
+agent-harness-adapter hook --hooks .agents/hooks.json claude stop --background 1
+agent-harness-adapter hook --hooks .agents/hooks.json claude stop --wake 1
+```
+
+A background hook differs from an ordinary one in these ways:
+
+- The agent reads the hook's output as the hook wrote it, with no translation.
+- Claude Code never stops an `async` hook at its `timeout`. On Windows, the
+  dispatcher stops the hook instead.
+- Codex runs at most 8 background hooks at a time, and Qwen Code at most 10.
+  Qwen Code skips each further hook.
+- Cursor's CLI also runs the hooks in Claude Code's settings, and a background
+  hook does nothing there. Copilot in VS Code and Devin can load those settings
+  too, but the hook can't detect that one of them runs it, so these agents wait
+  for the hook.
 
 ## What each agent can do
 
@@ -104,6 +216,8 @@ dispatcher skips entries whose matcher does not match.
 | Pi | all 7 | filters | yes | – | yes | session start, prompt, after a tool |
 | OpenCode, Kilo Code | no session end | filters | yes | – | yes | session start, prompt, after a tool |
 | any `AGENTS.md` agent | none | – | – | – | – | – |
+
+OpenCode runs the hooks in version 2 and later. OpenCode 1 doesn't load them.
 
 A hook on an event an agent does not have is noted at install
 (`<agent> runs no <event> hooks: they are left out of its files`). What an
@@ -150,6 +264,11 @@ A tool declares its hooks, and each hook runs one of the tool's commands.
     ```
   </TabItem>
 </Tabs>
+
+To run a tool's hook in the background, set `async` or `async_rewake` to
+`true`, or, in Rust, call `Hook::background` with `Background::Run` or
+`Background::Wake`. The same agents run it, and the others leave it out, as
+[for a hooks file](#run-a-hook-in-the-background).
 
 A tool's hook runs in either of these ways:
 

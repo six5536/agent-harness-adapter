@@ -6,7 +6,9 @@
 //! **This crate is unstable.** It is at a 0.x version, and its commands,
 //! options, and file formats can change in any release.
 
+mod background;
 mod bridge;
+mod checkout;
 mod diff;
 mod dispatch;
 mod error;

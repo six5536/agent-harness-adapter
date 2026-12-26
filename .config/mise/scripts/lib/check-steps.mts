@@ -58,6 +58,10 @@ export function willRun(step: Step, skipped: Set<string>): boolean {
 // The command of one `mise run` that runs the tasks `tasks` one at a time, `-j1`, and
 // goes on after a task that fails, `-c`, separated by `:::`. mise doesn't keep their
 // order.
+// sokf-implements: six5536/project-core:#hook-3_ac-5
+// sokf-implements: six5536/project-core:#hook-3_ac-6
+// sokf-implements: six5536/project-core:#hook-3_ac-7
+// sokf-implements: six5536/project-core:#tasks-2_ac-3
 export function groupCommand(tasks: string[]): string[] {
   return [
     "mise",

@@ -1,338 +1,731 @@
-//! The JSON merge's writer of text spans, which changes a file's text to
-//! contain a new value by rewriting only the text of what changed, and keeps
-//! every other byte. jsonc-parser's syntax tree gives the span of each
-//! member and item.
+//! The writer of text spans of the JSON merge. A [`Draft`] is the text of a
+//! file under edit. Each edit rewrites only the text of the entries that it
+//! adds, changes, moves, or takes out, with the commas and the whitespace
+//! beside them. jsonc-parser's syntax tree gives the span of each entry, and
+//! the module `jsonc` gives the span of each comment.
+//!
+//! A comment that starts after an entry, on the line on which the entry ends,
+//! belongs to the entry. An edit that moves the entry or takes it out does the
+//! same with the comment. Every other comment outside the entry stays.
 
-use jsonc_parser::{
-    CollectOptions, ParseOptions,
-    ast::{self, ObjectProp},
-    common::Ranged,
-    parse_to_ast,
+use std::ops::Range;
+
+use jsonc_parser::{CollectOptions, ParseOptions, ast, common::Ranged, parse_to_ast};
+use serde_json::Value;
+
+use super::json::{indent_of, json_text, parse_json};
+use crate::{
+    Error, Result,
+    jsonc::{self, Comment},
 };
-use serde_json::{Map, Value};
 
-/// `text`, whose value is `old`, rewritten to contain `new`: each member or
-/// item that changed is rewritten, removed, or added beside its siblings in
-/// their layout. `None` when the text doesn't parse, or when its syntax tree
-/// doesn't match `old`, such as in a file with a duplicate key.
-// sokf-implements: KIT-10_AC-1
-pub(super) fn patch(text: &str, old: &Value, new: &Value, unit: &str) -> Option<String> {
-    let ast = parse_to_ast(text, &CollectOptions::default(), &ParseOptions::default())
-        .ok()?
-        .value?;
-    if !matches(&ast, old) {
-        return None;
-    }
-    let mut splices = Splices {
-        text,
-        unit,
-        eol: if text.contains("\r\n") { "\r\n" } else { "\n" },
-        edits: Vec::new(),
-    };
-    splices.value(&ast, old, new)?;
-    let mut edits = splices.edits;
-    // The edits apply from the end, so that each span is still where the
-    // tree found it. At one place, a removal comes before an insertion.
-    edits.sort_by(|a, b| b.0.cmp(&a.0).then(b.1.cmp(&a.1)));
-    let mut out = text.to_string();
-    for (start, end, with) in edits {
-        out.replace_range(start..end, &with);
-    }
-    Some(out)
-}
-
-/// The edits of one text: spans of bytes and their new text.
-struct Splices<'t> {
-    text: &'t str,
-    /// The file's indent, for a container that has no member to copy.
-    unit: &'t str,
-    /// The file's line ending, for the lines added by an edit.
-    eol: &'static str,
-    edits: Vec<(usize, usize, String)>,
-}
-
-/// One member of an object, or one item of an array, by its span.
-struct Slot {
+/// The span of a value in the file and, for an object or an array, its
+/// entries in order.
+#[derive(Debug)]
+struct Node {
     start: usize,
     end: usize,
+    entries: Vec<Slot>,
 }
 
-/// One entry of a container after the edit, in order: a slot of the text
-/// that is kept, or a new member or item to render.
-enum Entry {
-    Kept(usize),
-    New(Value, Option<String>),
+/// One member of an object, or one item of an array.
+#[derive(Debug)]
+struct Slot {
+    /// The start of the member's key, or of the item.
+    start: usize,
+    value: Node,
 }
 
-impl Splices<'_> {
-    /// Add the edits that make the node `ast`, whose value is `old`, contain
-    /// `new`.
-    fn value(&mut self, ast: &ast::Value<'_>, old: &Value, new: &Value) -> Option<()> {
-        if old == new {
-            return Some(());
+/// What is between an entry and the next one, or the closing bracket.
+struct Gap {
+    comma: Option<usize>,
+    /// The end of the last comment that belongs to the entry, or else of the
+    /// entry.
+    own: usize,
+    /// The start of the first comment that doesn't belong to the entry.
+    other: Option<usize>,
+    /// The end of the last comment or of the comma, whichever is later, or
+    /// else of the entry.
+    last: usize,
+    /// Whether a `//` comment ends at `last`.
+    line: bool,
+}
+
+/// The comments that belong to an entry, with the whitespace before each.
+pub(super) struct Own {
+    text: String,
+    /// Whether the last of them is a `//` comment.
+    line: bool,
+}
+
+/// A new entry: its key, for a member of an object, and its value.
+pub(super) type New = (Option<String>, Value);
+
+/// The place of a value: the index of the entry to take at each depth, from
+/// the top-level object.
+pub(super) type Place = Vec<usize>;
+
+/// The text of a JSON file under edit. Each edit reads the changed text
+/// again, so a place is valid until an edit changes an object or an array that
+/// contains the value there.
+#[derive(Debug)]
+pub(super) struct Draft<'a> {
+    file: &'a str,
+    text: String,
+    /// The file's indent for one level, for the lines inside a new value, and
+    /// for a new entry when no entry beside it starts a line.
+    unit: String,
+    /// The file's line ending, for the lines added by an edit.
+    eol: &'static str,
+    /// The value of the file before the first edit.
+    before: Value,
+    value: Value,
+    root: Node,
+    comments: Vec<Comment>,
+    /// Whether the file has both a comment and a duplicate key. The duplicate
+    /// key means that the file can only be written whole, which would lose the
+    /// comment.
+    locked: bool,
+}
+
+impl<'a> Draft<'a> {
+    /// The draft of `text`, the text of the file `file`, or the refusal of a
+    /// text that [`parse_json`] refuses. In a file with a duplicate key, the
+    /// entries of the text don't match those of the value. The draft of such a
+    /// file therefore starts from the value, written whole in the file's own
+    /// indent and line endings.
+    // sokf-implements: KIT-10_AC-7
+    pub(super) fn open(file: &'a str, text: &str) -> Result<Self> {
+        let value = parse_json(file, text)?;
+        let plain = jsonc::plain(text);
+        let unit = indent_of(text, &plain.text);
+        let mut draft = Draft {
+            file,
+            text: text.to_string(),
+            unit,
+            eol: if text.contains("\r\n") { "\r\n" } else { "\n" },
+            before: value.clone(),
+            value,
+            root: Node {
+                start: 0,
+                end: 0,
+                entries: Vec::new(),
+            },
+            comments: plain.comments,
+            locked: false,
+        };
+        if let Some(root) = tree(&plain.text, &draft.value) {
+            draft.root = root;
+        } else {
+            draft.locked = !draft.comments.is_empty();
+            let whole = json_text(&draft.value, &draft.unit, text.ends_with('\n'));
+            draft.text = whole.replace('\n', draft.eol);
+            draft.read()?;
+            // A long decimal can change when it is written and read again.
+            draft.before = draft.value.clone();
         }
-        match (ast, old, new) {
-            (ast::Value::Object(obj), Value::Object(o), Value::Object(n)) => self.object(obj, o, n),
-            (ast::Value::Array(arr), Value::Array(o), Value::Array(n)) => self.array(arr, o, n),
-            _ => {
-                let indent = line_indent(self.text, ast.start()).to_string();
-                self.edits.push((
-                    ast.start(),
-                    ast.end(),
-                    pretty(new, &indent, self.unit, self.eol),
-                ));
-                Some(())
-            }
-        }
+        Ok(draft)
     }
 
-    fn object(
-        &mut self,
-        obj: &ast::Object<'_>,
-        old: &Map<String, Value>,
-        new: &Map<String, Value>,
-    ) -> Option<()> {
-        let props: &[ObjectProp<'_>] = &obj.properties;
-        if props.len() != old.len()
-            || props
-                .iter()
-                .zip(old.keys())
-                .any(|(p, k)| p.name.as_str() != k)
+    /// The text after the edits, or `None` when they change neither the file's
+    /// value nor the order of its members. A change to a file with both a
+    /// comment and a duplicate key gives a refusal, because the write would
+    /// lose the comment.
+    // sokf-implements: KIT-10_AC-12
+    pub(super) fn finish(self) -> Result<Option<String>> {
+        // Two objects whose members differ only in their order are equal, but
+        // their texts aren't.
+        let written = |value: &Value| value.to_string();
+        if written(&self.value) == written(&self.before) {
+            return Ok(None);
+        }
+        if self.locked {
+            return Err(Error::file(
+                self.file,
+                "has both a comment and an object with a duplicate key, so a change would lose \
+                 the comment; remove the duplicate key",
+            ));
+        }
+        Ok(Some(self.text))
+    }
+
+    /// The name of the file, as a refusal shows it.
+    pub(super) fn file(&self) -> &'a str {
+        self.file
+    }
+
+    /// Makes each later edit use the indent for one level and the line ending
+    /// of `other` for the lines that it adds.
+    pub(super) fn lay_out_as(&mut self, other: &Draft) {
+        self.unit.clone_from(&other.unit);
+        self.eol = other.eol;
+    }
+
+    /// The file's line ending.
+    pub(super) fn eol(&self) -> &'static str {
+        self.eol
+    }
+
+    /// The file's value, with the edits.
+    pub(super) fn value(&self) -> &Value {
+        &self.value
+    }
+
+    /// The value at `place`.
+    pub(super) fn at(&self, place: &[usize]) -> &Value {
+        place.iter().fold(&self.value, |v, &i| match v {
+            Value::Array(items) => &items[i],
+            Value::Object(members) => members.values().nth(i).expect("a place in the file"),
+            _ => unreachable!("a place in the file"),
+        })
+    }
+
+    /// Whether the file has a comment.
+    pub(super) fn has_comments(&self) -> bool {
+        !self.comments.is_empty()
+    }
+
+    /// Whether the entry at `place`, which isn't the top level, has a comment
+    /// inside it, or a comment after it that belongs to it. The comments of the
+    /// entries `except` of the container at `inner` don't count.
+    pub(super) fn holds_comment(&self, place: &[usize], inner: &[usize], except: &[usize]) -> bool {
+        let except: Vec<Range<usize>> = except.iter().map(|&i| self.extent(inner, i)).collect();
+        let (last, container) = place.split_last().expect("an entry");
+        let all = self.extent(container, *last);
+        self.comments_in(all)
+            .iter()
+            .any(|c| !except.iter().any(|e| e.contains(&c.start)))
+    }
+
+    /// The span of the entry `i` of the container at `place`, with the
+    /// comments that belong to it.
+    fn extent(&self, place: &[usize], i: usize) -> Range<usize> {
+        let node = self.node(place);
+        node.entries[i].start..self.gap(node, i).own
+    }
+
+    fn node(&self, place: &[usize]) -> &Node {
+        place
+            .iter()
+            .fold(&self.root, |node, &i| &node.entries[i].value)
+    }
+
+    /// The comments that start in `span`.
+    fn comments_in(&self, span: Range<usize>) -> &[Comment] {
+        let from = self.comments.partition_point(|c| c.start < span.start);
+        let to = self.comments.partition_point(|c| c.start < span.end);
+        &self.comments[from..to.max(from)]
+    }
+
+    /// What follows the entry `i` of `node`.
+    fn gap(&self, node: &Node, i: usize) -> Gap {
+        let end = node.entries[i].value.end;
+        let limit = node.entries.get(i + 1).map_or(node.end - 1, |s| s.start);
+        let comments = self.comments_in(end..limit);
+        let owned = comments
+            .iter()
+            .take_while(|c| !has_break(&self.text[end..c.start]))
+            .count();
+        // The loop looks for the comma only between the comments, because a
+        // comment can contain one.
+        let mut from = end;
+        let mut comma = None;
+        for (to, next) in comments
+            .iter()
+            .map(|c| (c.start, c.end))
+            .chain([(limit, limit)])
         {
-            return None;
+            comma = comma.or_else(|| Some(from + self.text[from..to].find(',')?));
+            from = next;
         }
-        // Each new member goes after the kept one before it in the new order.
-        // The new order can move a member after a kept one that followed it,
-        // as `MergeOp::last_member` does. Such a member is removed and written
-        // again at its new place, because a kept slot stays where it is.
-        let olds: Vec<(&String, &Value)> = old.iter().collect();
-        let mut last_kept: Option<usize> = None;
-        let entries: Vec<Entry> = new
-            .iter()
-            .map(
-                |(key, value)| match olds.iter().position(|(k, _)| *k == key) {
-                    Some(i) if last_kept.is_none_or(|l| i > l) => {
-                        last_kept = Some(i);
-                        Entry::Kept(i)
-                    }
-                    _ => Entry::New(value.clone(), Some(key.clone())),
-                },
-            )
-            .collect();
-        for e in &entries {
-            if let Entry::Kept(i) = e {
-                let (key, value) = olds[*i];
-                self.value(&props[*i].value, value, &new[key])?;
-            }
+        let last = comments
+            .last()
+            .filter(|c| comma.is_none_or(|at| at < c.end));
+        Gap {
+            comma,
+            own: owned.checked_sub(1).map_or(end, |n| comments[n].end),
+            other: comments.get(owned).map(|c| c.start),
+            last: last.map_or_else(|| comma.map_or(end, |at| at + 1), |c| c.end),
+            line: last.is_some_and(|c| c.line),
         }
-        let slots: Vec<Slot> = props
-            .iter()
-            .map(|p| Slot {
-                start: p.start(),
-                end: p.end(),
-            })
-            .collect();
-        self.container(obj.start(), obj.end(), &slots, &entries);
-        Some(())
     }
 
-    fn array(&mut self, arr: &ast::Array<'_>, old: &[Value], new: &[Value]) -> Option<()> {
-        if arr.elements.len() != old.len() {
-            return None;
+    /// Makes the value at `place` equal to `new`. An entry that is in both
+    /// values stays where it is, so that the edit writes only the text that
+    /// changes.
+    // sokf-implements: KIT-10_AC-1
+    pub(super) fn set(&mut self, place: &[usize], new: &Value) -> Result<()> {
+        let old = self.at(place);
+        if old == new {
+            return Ok(());
         }
-        let mut entries = Vec::new();
+        match (old, new) {
+            (Value::Object(o), Value::Object(n)) if o.keys().any(|k| n.contains_key(k)) => {
+                let old: Vec<String> = o.keys().cloned().collect();
+                for (i, value) in old
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, k)| Some((i, n.get(k)?)))
+                {
+                    self.set(&child(place, i), value)?;
+                }
+                let gone: Vec<usize> = (0..old.len())
+                    .filter(|&i| !n.contains_key(&old[i]))
+                    .collect();
+                self.remove(place, &gone)?;
+                for (at, (key, value)) in n.iter().enumerate() {
+                    if !old.contains(key) {
+                        self.insert(place, at, &[(Some(key.clone()), value.clone())])?;
+                    }
+                }
+                Ok(())
+            }
+            (Value::Array(o), Value::Array(n)) if !o.is_empty() && !n.is_empty() => {
+                self.set_items(place, 0..o.len(), Vec::new(), n)
+            }
+            _ => {
+                let node = self.node(place);
+                let text = if node.entries.is_empty() || self.is_multiline(node) {
+                    self.pretty(new, line_indent(&self.text, node.start))
+                } else {
+                    compact(new)
+                };
+                let span = node.start..node.end;
+                self.edit(vec![(span, text)])
+            }
+        }
+    }
+
+    /// Replaces the items `run` of the array at `place` with the items `new`,
+    /// and takes out the items `gone`, which come after `run`. An item of `run`
+    /// that is also in `new` stays. Each other item of `run` is changed into
+    /// the new item at its place, or taken out when there's none.
+    pub(super) fn set_items(
+        &mut self,
+        place: &[usize],
+        run: Range<usize>,
+        mut gone: Vec<usize>,
+        new: &[Value],
+    ) -> Result<()> {
+        let old: Vec<Value> = run
+            .clone()
+            .map(|i| self.at(&child(place, i)).clone())
+            .collect();
+        let mut added: Vec<Range<usize>> = Vec::new();
         let (mut i, mut j) = (0, 0);
-        for (oi, nj) in common(old, new).into_iter().chain([(old.len(), new.len())]) {
-            // The gap before a common item: from the gap's start, each old
-            // item and new item that are containers of one kind are edited in
-            // place, up to the first pair that isn't. The gap's other old
-            // items go, and its other new items are added.
-            while i < oi && j < nj && same_kind(&old[i], &new[j]) {
-                self.value(&arr.elements[i], &old[i], &new[j])?;
-                entries.push(Entry::Kept(i));
+        for (same, at) in common(&old, new)
+            .into_iter()
+            .chain([(old.len(), new.len())])
+        {
+            while i < same && j < at {
+                self.set(&child(place, run.start + i), &new[j])?;
                 i += 1;
                 j += 1;
             }
-            i = oi;
-            while j < nj {
-                entries.push(Entry::New(new[j].clone(), None));
-                j += 1;
-            }
-            if oi < old.len() {
-                entries.push(Entry::Kept(oi));
-                i = oi + 1;
-                j = nj + 1;
-            }
+            gone.extend((i..same).map(|i| run.start + i));
+            added.push(j..at);
+            (i, j) = (same + 1, at + 1);
         }
-        let slots: Vec<Slot> = arr
-            .elements
-            .iter()
-            .map(|e| Slot {
-                start: e.start(),
-                end: e.end(),
-            })
-            .collect();
-        self.container(arr.start(), arr.end(), &slots, &entries);
-        Some(())
+        self.remove(place, &gone)?;
+        for items in added {
+            let at = run.start + items.start;
+            let items: Vec<New> = new[items].iter().map(|v| (None, v.clone())).collect();
+            self.insert(place, at, &items)?;
+        }
+        Ok(())
     }
 
-    /// The edits that make a container from `open` to `close`, whose slots
-    /// are `slots`, contain `entries`. Each run of slots that goes is cut
-    /// with one separator, and each new entry follows the kept slot before
-    /// it, with the separator and the indent of the slots.
-    // sokf-implements: KIT-10_AC-1
-    #[expect(
-        clippy::too_many_lines,
-        reason = "one pass over a container, whose removals and insertions share its layout"
-    )]
-    fn container(&mut self, open: usize, close: usize, slots: &[Slot], entries: &[Entry]) {
-        let kept: Vec<usize> = entries
-            .iter()
-            .filter_map(|e| match e {
-                Entry::Kept(i) => Some(*i),
-                Entry::New(..) => None,
-            })
-            .collect();
-        // An empty container is written as a pretty one.
-        let multiline = slots
-            .first()
-            .is_none_or(|first| self.text[open + 1..first.start].contains('\n'));
-        let indent = match slots.first() {
-            Some(first) if multiline => line_indent(self.text, first.start).to_string(),
-            _ => format!("{}{}", line_indent(self.text, open), self.unit),
-        };
-        let sep = match slots {
-            [a, b, ..] if is_separator(&self.text[a.end..b.start]) => {
-                self.text[a.end..b.start].to_string()
-            }
-            _ if multiline => format!(",{}{indent}", self.eol),
-            _ => ", ".to_string(),
-        };
-        let rendered: Vec<Option<String>> = entries
-            .iter()
-            .map(|e| match e {
-                Entry::Kept(_) => None,
-                Entry::New(value, key) => {
-                    let value = if multiline {
-                        pretty(value, &indent, self.unit, self.eol)
-                    } else {
-                        compact(value)
-                    };
-                    Some(match key {
-                        Some(key) => format!("{}: {value}", Value::String(key.clone())),
-                        None => value,
-                    })
-                }
-            })
-            .collect();
-        if kept.is_empty() {
-            // No slot of the container stays, so its inside is written anew.
-            let items: Vec<&String> = rendered.iter().flatten().collect();
-            let body = if items.is_empty() {
-                String::new()
-            } else if multiline {
-                let close_indent = line_indent(self.text, open);
-                let eol = self.eol;
-                let items: Vec<&str> = items.iter().map(|s| s.as_str()).collect();
-                format!(
-                    "{eol}{indent}{}{eol}{close_indent}",
-                    items.join(&format!(",{eol}{indent}"))
-                )
-            } else {
-                items
-                    .iter()
-                    .map(|s| s.as_str())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            };
-            self.edits.push((open + 1, close - 1, body));
-            return;
+    /// Takes the entries `gone` out of the container at `place`, each with its
+    /// comma and the comments that belong to it. The last entry that stays has
+    /// a trailing comma only if the last entry had one.
+    // sokf-implements: KIT-10_AC-9
+    // sokf-implements: KIT-10_AC-11
+    pub(super) fn remove(&mut self, place: &[usize], gone: &[usize]) -> Result<()> {
+        if gone.is_empty() {
+            return Ok(());
         }
-        // The slots that go: a run before a kept slot goes up to it, and a
-        // run at the end goes from the kept slot before it.
-        let mut k = 0;
-        while k < slots.len() {
-            if kept.contains(&k) {
-                k += 1;
+        let node = self.node(place);
+        let entries = &node.entries;
+        let gaps: Vec<Gap> = (0..entries.len()).map(|i| self.gap(node, i)).collect();
+        let close = node.end - 1;
+        let mut edits = Vec::new();
+        let trailing = gaps.last().is_some_and(|g| g.comma.is_some());
+        let kept = (0..entries.len()).rev().find(|i| !gone.contains(i));
+        if let Some(i) = kept.filter(|&i| i + 1 < entries.len() && !trailing)
+            && let Some(comma) = gaps[i].comma
+        {
+            let end = entries[i].value.end;
+            // The line break before a comma stays when a comment of the user
+            // follows the comma, because the comment would otherwise move to
+            // the line of the entry, and belong to it.
+            // sokf-implements: KIT-10_AC-19
+            let follows = |&c: &usize| c > comma && !has_break(&self.text[comma..c]);
+            let from = if !self.comments_in(end..comma).is_empty()
+                || (has_break(&self.text[end..comma])
+                    && gaps[i].other.as_ref().is_some_and(follows))
+            {
+                comma
+            } else {
+                end
+            };
+            edits.push((from..comma + 1, String::new()));
+        }
+        let mut i = 0;
+        while i < entries.len() {
+            if !gone.contains(&i) {
+                i += 1;
                 continue;
             }
-            let run = k;
-            while k < slots.len() && !kept.contains(&k) {
-                k += 1;
+            // One edit takes out the adjacent entries that have no comment of
+            // the user between them.
+            let first = i;
+            while gaps[i].other.is_none() && i + 1 < entries.len() && gone.contains(&(i + 1)) {
+                i += 1;
             }
-            if k < slots.len() {
-                self.edits
-                    .push((slots[run].start, slots[k].start, String::new()));
+            let gap = &gaps[i];
+            let start = entries[first].start;
+            // Where the text before the entries ends, and whether it ends with
+            // a `//` comment or with the opening bracket.
+            let (before, line, opening) = if let Some(i) = first.checked_sub(1) {
+                (gaps[i].last, gaps[i].line, false)
             } else {
-                let before = kept.iter().copied().filter(|&i| i < run).max();
-                let from = before.map_or(slots[run].start, |i| slots[i].end);
-                self.edits.push((from, slots[k - 1].end, String::new()));
+                match self.comments_in(node.start..start).last() {
+                    Some(c) => (c.end, c.line, false),
+                    None => (node.start + 1, false, true),
+                }
+            };
+            let mut end = gap.own;
+            match gap.comma {
+                Some(comma) if gap.other.is_some_and(|c| c < comma) => {
+                    edits.push((comma..comma + 1, String::new()));
+                }
+                Some(comma) => end = end.max(comma + 1),
+                None => {}
             }
-        }
-        // The new entries: those before the first kept slot go in front of
-        // it, the others after the kept slot before them.
-        let mut after: Option<usize> = None;
-        let mut front = String::new();
-        let mut behind = String::new();
-        for (e, text) in entries.iter().zip(&rendered) {
-            match (e, text) {
-                (Entry::Kept(i), _) => {
-                    if let Some(at) = after {
-                        self.insert(slots[at].end, std::mem::take(&mut behind));
-                    }
-                    after = Some(*i);
+            edits.push(if let Some(other) = gap.other {
+                // The comment stays below the line of the entry before it. On
+                // that line, it would belong to that entry.
+                if has_break(&self.text[end..other]) {
+                    (before..end, String::new())
+                } else {
+                    let indent = line_indent(&self.text, start);
+                    (before..other, format!("{}{indent}", self.eol))
                 }
-                (Entry::New(..), None) => {}
-                (Entry::New(..), Some(text)) if after.is_none() => {
-                    front.push_str(text);
-                    front.push_str(&sep);
-                }
-                (Entry::New(..), Some(text)) => {
-                    behind.push_str(&sep);
-                    behind.push_str(text);
-                }
-            }
+            } else if let Some(next) = entries.get(i + 1) {
+                (start..next.start, String::new())
+            } else if opening {
+                (before..close, String::new())
+            } else if line && !has_break(&self.text[end..close]) {
+                (start..close, String::new())
+            } else {
+                (before..end, String::new())
+            });
+            i += 1;
         }
-        if let Some(at) = after {
-            self.insert(slots[at].end, behind);
-        }
-        if let Some(&first) = kept.first() {
-            self.insert(slots[first].start, front);
-        }
+        self.edit(edits)
     }
 
-    fn insert(&mut self, at: usize, text: String) {
-        if !text.is_empty() {
-            self.edits.push((at, at, text));
+    /// Adds `new` to the container at `place` before the entry `at`, or at its
+    /// end, in the layout of its entries. The new entries come after the
+    /// comments on the line of the entry before them.
+    // sokf-implements: KIT-10_AC-1
+    // sokf-implements: KIT-10_AC-10
+    // sokf-implements: KIT-10_AC-11
+    pub(super) fn insert(&mut self, place: &[usize], at: usize, new: &[New]) -> Result<()> {
+        if new.is_empty() {
+            return Ok(());
         }
-    }
-}
-
-/// Whether the tree `ast` has the members and items of `value` at every
-/// depth, which an object with a duplicate key anywhere breaks. The check
-/// doesn't compare scalar values.
-fn matches(ast: &ast::Value<'_>, value: &Value) -> bool {
-    match (ast, value) {
-        (ast::Value::Object(obj), Value::Object(map)) => {
-            obj.properties.len() == map.len()
-                && obj.properties.iter().all(|p| {
-                    map.get(p.name.as_str())
-                        .is_some_and(|v| matches(&p.value, v))
+        let node = self.node(place);
+        let multiline = self.is_multiline(node);
+        let indent = self.indent_in(node);
+        let new: Vec<String> = new
+            .iter()
+            .map(|(key, value)| {
+                let value = if multiline {
+                    self.pretty(value, &indent)
+                } else {
+                    compact(value)
+                };
+                key.as_ref().map_or(value.clone(), |key| {
+                    format!("{}: {value}", Value::String(key.clone()))
                 })
+            })
+            .collect();
+        self.insert_text(place, at, &new)
+    }
+
+    /// Replaces the text of the value at `place` with the text of the value at
+    /// `other_place` of `other`, including the comments and the layout inside
+    /// that value.
+    pub(super) fn copy(
+        &mut self,
+        place: &[usize],
+        other: &Draft<'_>,
+        other_place: &[usize],
+    ) -> Result<()> {
+        let node = other.node(other_place);
+        let text = other.text[node.start..node.end].to_string();
+        let node = self.node(place);
+        self.edit(vec![(node.start..node.end, text)])
+    }
+
+    /// Adds the entries whose texts are `new`, as [`Draft::insert`] does.
+    fn insert_text(&mut self, place: &[usize], at: usize, new: &[String]) -> Result<()> {
+        let node = self.node(place);
+        let entries = &node.entries;
+        let outer = line_indent(&self.text, node.start);
+        let multiline = self.is_multiline(node);
+        let line = format!("{}{}", self.eol, self.indent_in(node));
+        // In an empty container, each new entry goes on a separate line.
+        if entries.is_empty() {
+            let close = node.end - 1;
+            let last = self.comments_in(node.start..close).last();
+            let from = last.map_or(node.start + 1, |c| c.end);
+            let body = format!("{line}{}", new.join(&format!(",{line}")));
+            return self.edit(vec![
+                if last.is_some() && has_break(&self.text[from..close]) {
+                    (from..from, body)
+                } else {
+                    (from..close, format!("{body}{}{outer}", self.eol))
+                },
+            ]);
         }
-        (ast::Value::Array(arr), Value::Array(items)) => {
-            arr.elements.len() == items.len()
-                && arr.elements.iter().zip(items).all(|(e, v)| matches(e, v))
+        let separator = entries
+            .windows(2)
+            .map(|pair| &self.text[pair[0].value.end..pair[1].start])
+            .find(|between| between.trim() == ",")
+            .map_or_else(
+                || {
+                    if multiline {
+                        format!(",{line}")
+                    } else {
+                        ", ".to_string()
+                    }
+                },
+                str::to_string,
+            );
+        let Some(before) = at.checked_sub(1) else {
+            let start = entries[0].start;
+            // The new entries go before the comments on the lines above the
+            // first entry, because those comments can be about that entry.
+            let mut to = node.start + 1;
+            for c in self.comments_in(to..start) {
+                if has_break(&self.text[to..c.start]) {
+                    let text = format!("{line}{},", new.join(&format!(",{line}")));
+                    return self.edit(vec![(to..to, text)]);
+                }
+                to = c.end;
+            }
+            let text = format!("{}{separator}", new.join(&separator));
+            return self.edit(vec![(start..start, text)]);
+        };
+        let end = entries[before].value.end;
+        let gap = self.gap(node, before);
+        let comma = gap.comma;
+        // A comma at the start of the next entry's line stays there, so the new
+        // entries go before it, each with a comma at the start of a line.
+        let leads = |comma| {
+            let between: &str = self.text.get(gap.own..comma).unwrap_or_default();
+            at < entries.len() && has_break(between) && between.trim().is_empty()
+        };
+        if comma.is_some_and(leads) {
+            let text = format!("{line}, {}", new.join(&format!("{line}, ")));
+            return self.edit(vec![(gap.own..gap.own, text)]);
         }
-        (ast::Value::Object(_) | ast::Value::Array(_), _)
-        | (_, Value::Object(_) | Value::Array(_)) => false,
-        _ => true,
+        // The new entries go after the comma, or else after the entry, and
+        // after each comment that follows on the same line.
+        let mut to = comma.map_or(end, |comma| comma + 1);
+        let limit = entries.get(at).map_or(node.end - 1, |next| next.start);
+        for c in self.comments_in(to..limit) {
+            if has_break(&self.text[to..c.start]) {
+                break;
+            }
+            to = c.end;
+        }
+        let Some(last) = self.comments_in(end..to).last() else {
+            let text = format!("{separator}{}", new.join(&separator));
+            return self.edit(vec![(end..end, text)]);
+        };
+        let mut lead = separator.replacen(',', "", 1);
+        if last.line && last.end == to && !has_break(&lead) {
+            lead = line;
+        }
+        let mut text = format!("{lead}{}", new.join(&format!(",{lead}")));
+        let mut edits = Vec::new();
+        if comma.is_some() {
+            text.push(',');
+        } else {
+            edits.push((end..end, ",".to_string()));
+        }
+        edits.push((to..to, text));
+        self.edit(edits)
+    }
+
+    /// Moves the entry `at` of the container at `place` to the index `to`, with
+    /// the comments that belong to the entry. `to` counts the entries without
+    /// the moved one.
+    // sokf-implements: KIT-10_AC-9
+    // sokf-implements: KIT-10_AC-18
+    pub(super) fn move_to(&mut self, place: &[usize], at: usize, to: usize) -> Result<()> {
+        let slot = &self.node(place).entries[at];
+        let entry = self.text[slot.start..slot.value.end].to_string();
+        let own = self.own_comments(place, at);
+        self.remove(place, &[at])?;
+        self.insert_text(place, to, &[entry])?;
+        self.put_comments(place, to, own)
+    }
+
+    /// The comments that belong to the entry `at` of the container at `place`.
+    pub(super) fn own_comments(&self, place: &[usize], at: usize) -> Own {
+        let node = self.node(place);
+        let end = node.entries[at].value.end;
+        let gap = self.gap(node, at);
+        let mut text = self.text[end..gap.own].to_string();
+        if let Some(comma) = gap.comma.filter(|&comma| comma < gap.own) {
+            text.remove(comma - end);
+        }
+        let last = self.comments_in(end..gap.own).last();
+        let line = last.is_some_and(|c| c.line);
+        Own { text, line }
+    }
+
+    /// Puts `own`, the comments that belonged to an entry before a move, on the
+    /// line of the entry `at` of the container at `place`.
+    // sokf-implements: KIT-10_AC-18
+    pub(super) fn put_comments(&mut self, place: &[usize], at: usize, own: Own) -> Result<()> {
+        let Own { mut text, line } = own;
+        if text.is_empty() {
+            return Ok(());
+        }
+        let node = self.node(place);
+        let end = node.entries[at].value.end;
+        // The entry's comments go after the comma, unless the comma is at the
+        // start of the next line.
+        let follows = |&comma: &usize| !has_break(&self.text[end..comma]);
+        let comma = self.gap(node, at).comma.filter(follows);
+        let to = comma.map_or(end, |comma| comma + 1);
+        let (limit, indent) = match node.entries.get(at + 1) {
+            Some(next) => (next.start, self.indent_in(node)),
+            None => (
+                node.end - 1,
+                line_indent(&self.text, node.start).to_string(),
+            ),
+        };
+        if line && !has_break(&self.text[to..limit]) {
+            let rest = &self.text[to..];
+            let spaces = rest.len() - rest.trim_start_matches([' ', '\t']).len();
+            text = format!("{text}{}{indent}", self.eol);
+            return self.edit(vec![(to..to + spaces, text)]);
+        }
+        self.edit(vec![(to..to, text)])
+    }
+
+    /// Replaces each span with its new text, and reads the text again. The
+    /// spans don't overlap.
+    fn edit(&mut self, mut edits: Vec<(Range<usize>, String)>) -> Result<()> {
+        // The loop replaces the last span first, so that no replacement moves a
+        // span that is still to be replaced.
+        edits.sort_by_key(|(span, _)| std::cmp::Reverse((span.start, span.end)));
+        for (span, with) in edits {
+            self.text.replace_range(span, &with);
+        }
+        self.read()
+    }
+
+    /// Reads the value, the entries, and the comments of the text again.
+    fn read(&mut self) -> Result<()> {
+        let plain = jsonc::plain(&self.text);
+        let broken = || Error::Internal(format!("{}: an edit broke the file", self.file));
+        self.value = serde_json::from_str(&plain.text).map_err(|_| broken())?;
+        self.root = tree(&plain.text, &self.value).ok_or_else(broken)?;
+        self.comments = plain.comments;
+        Ok(())
+    }
+
+    /// Whether the first entry of `node` isn't on the line of the opening
+    /// bracket, or `node` has no entry.
+    fn is_multiline(&self, node: &Node) -> bool {
+        node.entries
+            .first()
+            .is_none_or(|first| has_break(&self.text[node.start..first.start]))
+    }
+
+    /// The indent of an entry of `node` that starts a line.
+    fn indent_in(&self, node: &Node) -> String {
+        match node.entries.first() {
+            Some(first) if self.is_multiline(node) => {
+                line_indent(&self.text, first.start).to_string()
+            }
+            _ => format!("{}{}", line_indent(&self.text, node.start), self.unit),
+        }
+    }
+
+    /// `value` as pretty JSON. Each line after the first starts with `indent`,
+    /// the indent of the line on which the value starts.
+    fn pretty(&self, value: &Value, indent: &str) -> String {
+        json_text(value, &self.unit, false).replace('\n', &format!("{}{indent}", self.eol))
     }
 }
 
-/// Whether `text` between two siblings is a comma and whitespace alone.
-fn is_separator(text: &str) -> bool {
-    text.trim() == ","
+/// The place of the entry `i` of the container at `place`.
+pub(super) fn child(place: &[usize], i: usize) -> Place {
+    place.iter().copied().chain([i]).collect()
+}
+
+/// The spans of the values in `text`, strict JSON whose value is `value`, or
+/// `None` when the entries of `text` don't match those of `value`, as in a
+/// file with a duplicate key.
+fn tree(text: &str, value: &Value) -> Option<Node> {
+    let ast = parse_to_ast(text, &CollectOptions::default(), &ParseOptions::default());
+    node(&ast.ok()?.value?, value)
+}
+
+fn node(ast: &ast::Value<'_>, value: &Value) -> Option<Node> {
+    let entries = match (ast, value) {
+        (ast::Value::Object(object), Value::Object(members)) => {
+            if object.properties.len() != members.len() {
+                return None;
+            }
+            object
+                .properties
+                .iter()
+                .zip(members)
+                .map(|(p, (key, value))| {
+                    (p.name.as_str() == key).then_some(Slot {
+                        start: p.start(),
+                        value: node(&p.value, value)?,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?
+        }
+        (ast::Value::Array(array), Value::Array(items)) => {
+            if array.elements.len() != items.len() {
+                return None;
+            }
+            array
+                .elements
+                .iter()
+                .zip(items)
+                .map(|(item, value)| {
+                    Some(Slot {
+                        start: item.start(),
+                        value: node(item, value)?,
+                    })
+                })
+                .collect::<Option<Vec<_>>>()?
+        }
+        _ => Vec::new(),
+    };
+    Some(Node {
+        start: ast.start(),
+        end: ast.end(),
+        entries,
+    })
+}
+
+/// Whether `text` has a line break.
+fn has_break(text: &str) -> bool {
+    text.contains(['\n', '\r'])
 }
 
 /// The leading whitespace of the line that contains byte `at`.
@@ -340,15 +733,6 @@ fn line_indent(text: &str, at: usize) -> &str {
     let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
     let line = &text[start..];
     &line[..line.len() - line.trim_start_matches([' ', '\t']).len()]
-}
-
-/// Whether two values are containers of one kind, so that an edit in place
-/// can turn one into the other.
-fn same_kind(a: &Value, b: &Value) -> bool {
-    matches!(
-        (a, b),
-        (Value::Object(_), Value::Object(_)) | (Value::Array(_), Value::Array(_))
-    )
 }
 
 /// The pairs of indexes of a longest common subsequence of `old` and
@@ -377,13 +761,6 @@ fn common(old: &[Value], new: &[Value]) -> Vec<(usize, usize)> {
         }
     }
     pairs
-}
-
-/// `value` as pretty JSON with the indent `unit`, its lines after the
-/// first indented by `indent`, the indent of the line that it starts on, and
-/// ended by `eol`.
-fn pretty(value: &Value, indent: &str, unit: &str, eol: &str) -> String {
-    super::json::json_text(value, unit, false).replace('\n', &format!("{eol}{indent}"))
 }
 
 /// `value` on one line, with a space after each `,` and `:`.

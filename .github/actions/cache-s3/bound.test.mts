@@ -24,6 +24,7 @@ async function changedJob(objects: Map<string, string>, size: number) {
   return run;
 }
 
+// sokf-tests: six5536/ci-cache-s3:#cache-2_ac-2
 test("a save after a cold start records the archive's size as its baseline", async () => {
   const objects = new Map<string, string>();
   const run = await changedJob(objects, 1500);
@@ -43,6 +44,7 @@ test("a save within the bound uploads, and keeps the baseline", async () => {
   );
 });
 
+// sokf-tests: six5536/ci-cache-s3:#cache-2_ac-3
 test("a save past the bound deletes the archive and its baseline, and the next job starts cold", async () => {
   const objects = new Map([[toolsKey, "1000"]]);
   const run = await changedJob(objects, 2001);
@@ -85,6 +87,7 @@ test("a project's bound is a multiple of the baseline or a fixed size", async ()
   );
 });
 
+// sokf-tests: six5536/ci-cache-s3:#cache-1_ac-3
 test("a malformed setting fails with a message that names the file, even without the store", async () => {
   const cases: [string, RegExp][] = [
     ["{", /not JSON/u],

@@ -17,6 +17,7 @@ import {
 import { join } from "node:path";
 import process from "node:process";
 import { test } from "node:test";
+import { testEnv } from "../../../.config/mise/scripts/lib/test-env.mts";
 import { runPipe } from "./archive.mts";
 import {
   archiveKey,
@@ -36,6 +37,8 @@ import {
   turnOnBuild,
 } from "./cache-s3.mts";
 import { type Call, scratch, scratchFolder, settingsEnv, store } from "./test-runner.mts";
+// The import of the shared environment of a test's child processes takes the file past the limit of 10 imports.
+// oxlint-disable-next-line import/max-dependencies
 import { snapshot, toolsTree } from "./test-tree.mts";
 
 test("the settings are read, with the region auto by default", () => {
@@ -256,6 +259,7 @@ test("a hit extracts its archive, and a miss is saved after the task", async () 
   );
 });
 
+// sokf-tests: six5536/ci-cache-s3:#cache-2_ac-1
 test("a cache whose paths are as the restore left them isn't saved, and one that changed is", async () => {
   const run = scratch(store(() => true));
   const tools = join(run.dirs.home, ".tools");
@@ -316,6 +320,7 @@ test("cargo's record of its uses of the downloads counts for no change, and goes
   assert.deepEqual(tar?.args.slice(4), [".cargo/registry", ".cargo/.global-cache"]);
 });
 
+// sokf-tests: six5536/ci-cache-s3:#cache-1_ac-2
 test("a job restores the one archive of a cache whatever it holds", async () => {
   // The store has the archive of the tools under its one key, whatever the mise files contain.
   const run = scratch(store((key) => key.endsWith("/tools/v3/current.tar.zst")));
@@ -565,6 +570,7 @@ test("only the AWS CLI and sccache's server get the store's keys", async () => {
   assert.equal(envs.get("aws")?.AWS_SECRET_ACCESS_KEY, "secret");
 });
 
+// sokf-tests: six5536/ci-cache-s3:#cache-3_ac-2
 test("on a platform that no run has shown exact, the save saves no archive, and says why", async () => {
   const run = scratch(store(() => false));
   run.context.platform = "freebsd";
@@ -584,6 +590,7 @@ test("on a platform that no run has shown exact, the save saves no archive, and 
   );
 });
 
+// sokf-tests: six5536/ci-cache-s3:#cache-1_ac-1
 test("a restore takes no archive of an earlier format", async () => {
   // The store has only archives of earlier formats, as v1 and v2 wrote them.
   const run = scratch(store((key) => !key.includes("/v3/")));
@@ -645,6 +652,7 @@ test("on Windows, the save lists every entry but the links for bsdtar, and recor
   assert.ok(run.lines.some((line) => line.startsWith("ci-cache-s3: tools saved")));
 });
 
+// sokf-tests: six5536/ci-cache-s3:#cache-3_ac-2
 test("a failure of tar or of zstd saves nothing, and names each program that failed", async () => {
   const run = scratch((call) => {
     if (call.command === "zstd") {
@@ -668,7 +676,8 @@ test("a failure of tar or of zstd saves nothing, and names each program that fai
   assert.ok(!run.calls.some((call) => call.args[1] === "cp"));
 });
 
-const hasZstd = spawnSync("zstd", ["--version"]).status === 0;
+const hasZstd =
+  spawnSync("zstd", ["--version"], { env: testEnv(scratchFolder("cache-s3-zstd-")) }).status === 0;
 
 // The file in a folder that represents a key of the store, with a name that every platform
 // accepts. Windows reads a colon, as in `s3:`, as the start of a stream of the file.
@@ -684,8 +693,8 @@ test(
     const run = scratch();
     run.context.platform = process.platform;
     run.context.pipe = runPipe;
-    // tar and zstd come from the PATH.
-    run.context.env = { ...process.env, ...run.context.env };
+    // tar and zstd come from the PATH of the environment of a test.
+    run.context.env = { ...testEnv(scratchFolder("cache-s3-env-")), ...run.context.env };
     // The double of the store copies files to and from a folder, and the other commands run
     // for real.
     run.context.run = (command, args, options) => {

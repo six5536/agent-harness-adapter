@@ -21,6 +21,11 @@ A manifest is a file's path, an object, or `null` for the repository's
 
 <Snippet code={install} region="install" lang="js" title="install.mjs" />
 
+From the config, `install(null, ids)` adds the ids to the project's
+[list of agents](/agent-harness-adapter/reference/config/#the-list-of-agents),
+and makes the setup match the whole list. `install(null)` follows the list as it
+is, and `uninstall(null, ids)` removes the ids from it.
+
 The third argument takes options: `scope` (`"project"`, `"user"` or
 `"local"`), `root` (the project directory), `home`, and for `install` `force`,
 `true` or a list of parts ([InstallOptions](/agent-harness-adapter/api/node/interfaces/installoptions/)).
@@ -28,9 +33,12 @@ The third argument takes options: `scope` (`"project"`, `"user"` or
 each file you edited, with the text install would write and the text found. Results are the JSON of
 `agent-harness-adapter install --json`.
 
-`follow(tool, { instructions, keep, blockOrder, scope, root, home })` hands
-over a tool's instructions and names no agent, and returns `{ report, exit }`
+`follow(tool, { instructions, allowCommands, keep, blockOrder, scope, root, home })`
+hands over a tool's instructions and allowed commands without naming an agent,
+and returns `{ report, exit, kept }`
 (see [Instructions](/agent-harness-adapter/write-once/instructions/#hand-them-over-and-name-no-harness)).
+`kept` says whether your tool can delete its copy of the text in `keep` (see
+[Delete your copy of a kept text](/agent-harness-adapter/write-once/instructions/#delete-your-copy-of-a-kept-text)).
 
 `keepInstructions(manifest, text, options)` keeps a text your tool no longer
 manages as the project's own (see

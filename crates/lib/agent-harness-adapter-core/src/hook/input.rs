@@ -33,6 +33,11 @@ pub struct HookInput {
     /// The working directory.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
+    /// The folder of the project in which the plugin that ran the hook is
+    /// installed, from a plugin of the library for OpenCode or Kilo Code. The
+    /// agent can run the plugins of several projects in one session.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub root: Option<String>,
     /// The session transcript's path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcript_path: Option<String>,

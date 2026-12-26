@@ -20,6 +20,7 @@ use crate::{
     harness::{Context, Harness, Part, Reads, Scope},
     hook::{Answer, Event, HookInput, Output, ToolCall, ToolKind, claude_names},
     integration::{Command, Integration, Item, McpServer, Transport},
+    jsonc,
 };
 
 /// Factory Droid (`factory`).
@@ -71,7 +72,8 @@ fn tool_kind(name: &str) -> ToolKind {
 /// settings file already has a `hooks` key, because Droid then reads the
 /// hooks from the settings file. Otherwise they go in `.factory/hooks.json`,
 /// with the events at the top. Returns an error if the settings file can't
-/// be read or isn't JSON.
+/// be read, or departs from JSON other than with comments and trailing
+/// commas.
 // sokf-implements: HAR-3_AC-3
 fn hooks_in_settings(cx: &Context) -> Result<bool> {
     if cx.is_file(HOOKS_FILE) {
@@ -80,7 +82,7 @@ fn hooks_in_settings(cx: &Context) -> Result<bool> {
     let Some(text) = read_text(&cx.path(SETTINGS))? else {
         return Ok(false);
     };
-    let doc: Value = serde_json::from_str(&text)
+    let doc = jsonc::parse(&text)
         .map_err(|e| Error::file(SETTINGS, format!("does not parse as JSON: {e}")))?;
     Ok(doc.get("hooks").is_some())
 }
@@ -166,6 +168,11 @@ impl Harness for Factory {
     // sokf-implements: HAR-3_AC-1
     fn scopes(&self) -> &[Scope] {
         &[Scope::Project, Scope::User]
+    }
+
+    // sokf-implements: HAR-18_AC-5
+    fn default_user_folder(&self) -> Option<&str> {
+        Some(".factory")
     }
 
     // sokf-implements: HAR-16_AC-2
@@ -296,7 +303,7 @@ mod tests {
         );
         // If the settings file already has a `hooks` key, the hooks go there.
         fs::create_dir_all(dir.join(".factory")).unwrap();
-        fs::write(dir.join(SETTINGS), r#"{"hooks": {}}"#).unwrap();
+        fs::write(dir.join(SETTINGS), "{\"hooks\": {}, // Mine.\n}").unwrap();
         let p = Profile::new(Factory.render(&full(), &cx).unwrap());
         assert_eq!(p.part("hooks").unwrap().location(), SETTINGS);
         assert_eq!(

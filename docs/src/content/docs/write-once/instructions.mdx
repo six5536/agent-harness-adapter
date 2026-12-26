@@ -15,13 +15,22 @@ for your own, at [user scope](/agent-harness-adapter/write-once/scopes/)).
 
 | Agent | Gets |
 | --- | --- |
-| Codex, Factory Droid, Copilot, Cursor, Devin, any `AGENTS.md` agent | nothing written: it reads `AGENTS.md` where it is (`shared … in place`) |
-| Pi, OpenCode, Kilo Code, Qwen Code | the same, when `AGENTS.md` is the file they choose; else a copy in the file they read |
+| Codex, Factory Droid, Copilot, Cursor, Devin, OpenCode, Kilo Code, any `AGENTS.md` agent | nothing written: it reads `AGENTS.md` where it is (`shared … in place`) |
+| Pi, Qwen Code | the same, when `AGENTS.md` is the file they choose; else a copy in the file they read |
 | Claude Code | `@AGENTS.md` in `CLAUDE.md`, so it always loads it |
 | Gemini CLI | `AGENTS.md` added to `context.fileName` in `.gemini/settings.json` |
 
 Because Claude Code and Gemini CLI are pointed at the file, an edit to
 `AGENTS.md` reaches every agent at once, without installing again.
+
+If you keep the instructions in another file of the repository, such as
+`RULES.md`, or in `~/.agents/AGENTS.md` at user scope, OpenCode and Kilo Code
+get the file's path in the array `instructions` of their settings file, such as
+`opencode.json`.
+
+An agent that already loads another agent's copy uses that copy instead, and
+gets your edits at the next `install`. For example, Codex gets a copy in the
+project's `AGENTS.md`, and OpenCode uses it.
 
 ## As a tool
 
@@ -69,35 +78,61 @@ would break the blocks of the file.
 
 A tool that should know nothing of agents hands the adapter its name, a
 scope and its instructions, and prints the report it gets back, exiting with
-its code. The adapter puts the block into every agent the project uses: the
-ones the project's own [config](/agent-harness-adapter/reference/config/)
-installed, and the ones whose own files are there (`.claude/` or a
-`CLAUDE.md` of your own, `.gemini/` or `GEMINI.md`, `AGENTS.md`, `.codex/`,
-…), and takes it out of an agent the project stopped using. With no
+its code. The adapter puts the block into every agent on the project's
+[list](/agent-harness-adapter/reference/config/#the-list-of-agents), and takes
+it out of an agent that has left the list, so every clone gets the same files.
+In a project without a list, the first run writes one into the config, and
+creates the config if there is none. The list then contains the agents of the
+project's own install, or else those whose files are there (`.claude/` or a
+`CLAUDE.md` of your own, `.gemini/` or `GEMINI.md`, `AGENTS.md`, `.codex/`, …).
+When the files show an agent that the list leaves out, the report says so. At
+user scope, a run without a list takes the agents from both the install and the
+files, and writes no list. With no
 instructions, the block goes again, and a file goes only when nothing else is
 left in it. A block you
-edited stays as you left it (exit 1); a refusal writes nothing (exit 2).
+edited stays as you left it (exit 1); a refusal, such as for a config that
+doesn't parse, writes nothing (exit 2).
 The record is `.mytool/harness.toml`, and `.mytool/config.toml` declines the
 block in one agent (`[harness.gemini] without = ["instructions"]`).
+
+The tool can also pass the commands that an agent can run without asking, as
+[allowed commands](/agent-harness-adapter/write-once/commands-and-permissions/#allowed-commands-and-mcp-tools).
+Each agent on the list that takes such commands gets them in its own form.
+Pass the full list each time, because the adapter removes each command that the
+tool stops passing. A tool can pass commands without instructions, and a run
+with neither removes all that the tool wrote.
+
+The adapter refuses a command that is blank, or that contains a line break or a
+`*`. Cursor allows only whole programs, so there the prefix `git status` allows
+every `git` command. Pass a command whose whole program is safe to allow.
+
+`without = ["permissions"]` declines the commands in one agent. Commands that
+are already in the agent's settings stay there, so remove them by hand. When you
+remove only some of a tool's commands from an agent's settings, they stay
+removed (exit 1). When you remove them all, the next run writes them again, so
+decline them instead.
 
 <Tabs syncKey="lang">
   <TabItem label="Rust">
     ```rust
-    let out = follow(&Request::new("mytool", Scope::Project).instructions(text));
+    let request = Request::new("mytool", Scope::Project)
+        .instructions(text)
+        .allow_command("mytool");
+    let out = follow(&request);
     print!("{}", out.report);
     std::process::exit(out.exit.into());
     ```
   </TabItem>
   <TabItem label="Node">
     ```js
-    const out = aha.follow("mytool", { instructions: text });
+    const out = aha.follow("mytool", { instructions: text, allowCommands: ["mytool"] });
     process.stdout.write(out.report);
     process.exitCode = out.exit;
     ```
   </TabItem>
   <TabItem label="Python">
     ```python
-    out = aha.follow("mytool", text)
+    out = aha.follow("mytool", text, allow_commands=["mytool"])
     print(out["report"], end="")
     sys.exit(out["exit"])
     ```
@@ -107,7 +142,7 @@ block in one agent (`[harness.gemini] without = ["instructions"]`).
 `Request::keep` (Node `keep`, Python `keep=`) keeps a text as the project's
 own first, and `Request::block_order(BlockOrder::Last)` (`blockOrder:
 "last"`, `block_order="last"`) puts the block after every other tool's, as
-the next two sections say.
+the next sections say.
 
 ### After every other tool's block
 
@@ -194,6 +229,24 @@ Calling it again with the same text writes nothing.
     ```
   </TabItem>
 </Tabs>
+
+### Delete your copy of a kept text
+
+`follow` keeps a text only beside your tool's block. If someone has deleted the
+block, `follow` writes the text nowhere, and the exit code is still 0. Before
+your tool deletes its own copy, check the outcome's `kept`:
+
+| Rust          | Node    | Python  | Meaning                                                               |
+| ------------- | ------- | ------- | --------------------------------------------------------------------- |
+| `Some(true)`  | `true`  | `True`  | A file that an agent reads has the text. You can delete your copy.    |
+| `Some(false)` | `false` | `False` | The adapter didn't find the text, or refused the call. Keep your copy. |
+| `None`        | `null`  | `None`  | You passed no text to keep.                                           |
+
+The adapter looks for the text after its last step, so `kept` can be true even
+when the exit code is 2, and `kept` is also true for a text that was already
+there. A file counts even when the only agent that reads it is one that the
+project doesn't use. A text inside fenced code doesn't count, and neither does a
+text inside a tool's block, because that tool can remove the block.
 
 ## Limits
 

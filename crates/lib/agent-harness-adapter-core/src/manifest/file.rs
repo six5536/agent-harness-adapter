@@ -90,7 +90,7 @@ impl<'de> Deserialize<'de> for Text {
         impl<'de> Visitor<'de> for V {
             type Value = Text;
             fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                f.write_str("a string, { file = \"<path>\" } or { from = \"<path>\" }")
+                f.write_str("a string, { file = \"<path>\" }, or { from = \"<path>\" }")
             }
             fn visit_str<E: de::Error>(self, s: &str) -> Result<Text, E> {
                 Ok(Text::Inline(s.to_string()))
@@ -247,6 +247,15 @@ pub(crate) struct HookFile {
     /// A timeout in seconds.
     #[serde(default)]
     pub timeout: Option<u64>,
+    /// Whether the hook runs in the background, while the agent continues its
+    /// work. A harness without background hooks leaves the hook out.
+    #[serde(default, rename = "async")]
+    pub run_async: Option<bool>,
+    /// Whether the hook runs in the background, and also wakes the agent when
+    /// its command exits with the code 2. A harness that can't wake the agent
+    /// leaves the hook out.
+    #[serde(default)]
+    pub async_rewake: Option<bool>,
     /// The command templates for single harnesses, as a map from harness id
     /// to template.
     #[serde(default)]
@@ -424,7 +433,8 @@ macro_rules! with_items {
             /// not of dots alone.
             pub name: String,
             /// `"all"`, the default, or harness ids in the tool's order of
-            /// preference.
+            /// preference. In the project's config, the ids are the list of
+            /// the harnesses that the project uses.
             #[serde(default)]
             pub harnesses: Option<Harnesses>,
             /// The command run by bridged hooks and dispatch hooks:

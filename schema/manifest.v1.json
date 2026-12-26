@@ -15,7 +15,7 @@
       "type": "string"
     },
     "harnesses": {
-      "description": "`\"all\"`, the default, or harness ids in the tool's order of\npreference.",
+      "description": "`\"all\"`, the default, or harness ids in the tool's order of\npreference. In the project's config, the ids are the list of\nthe harnesses that the project uses.",
       "anyOf": [
         {
           "$ref": "#/$defs/Harnesses"
@@ -466,6 +466,22 @@
           "minimum": 0,
           "default": null
         },
+        "async": {
+          "description": "Whether the hook runs in the background, while the agent continues its\nwork. A harness without background hooks leaves the hook out.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
+        "async_rewake": {
+          "description": "Whether the hook runs in the background, and also wakes the agent when\nits command exits with the code 2. A harness that can't wake the agent\nleaves the hook out.",
+          "type": [
+            "boolean",
+            "null"
+          ],
+          "default": null
+        },
         "commands": {
           "description": "The command templates for single harnesses, as a map from harness id\nto template.",
           "anyOf": [
@@ -725,6 +741,10 @@
           "description": "Whole files under a directory.",
           "type": "object",
           "properties": {
+            "kind": {
+              "type": "string",
+              "const": "file"
+            },
             "harness": {
               "description": "The harness id.",
               "type": "string"
@@ -740,10 +760,6 @@
             "files": {
               "description": "The files, as a map from a path relative to `dir` to a text.",
               "$ref": "#/$defs/Ordered_Text"
-            },
-            "kind": {
-              "type": "string",
-              "const": "file"
             }
           },
           "additionalProperties": false,
@@ -759,6 +775,10 @@
           "description": "The block between the tool's markers in a file.",
           "type": "object",
           "properties": {
+            "kind": {
+              "type": "string",
+              "const": "region"
+            },
             "harness": {
               "description": "The harness id.",
               "type": "string"
@@ -774,10 +794,6 @@
             "block": {
               "description": "The block.",
               "$ref": "#/$defs/Text"
-            },
-            "kind": {
-              "type": "string",
-              "const": "region"
             }
           },
           "additionalProperties": false,
@@ -793,6 +809,10 @@
           "description": "Entries in a JSON file, or members in a TOML file, whose name ends in\n`.toml`.",
           "type": "object",
           "properties": {
+            "kind": {
+              "type": "string",
+              "const": "merge"
+            },
             "harness": {
               "description": "The harness id.",
               "type": "string"
@@ -811,10 +831,6 @@
               "items": {
                 "$ref": "#/$defs/OpFile"
               }
-            },
-            "kind": {
-              "type": "string",
-              "const": "merge"
             }
           },
           "additionalProperties": false,
@@ -835,6 +851,10 @@
           "description": "`value`, once, in the array at `path`.",
           "type": "object",
           "properties": {
+            "op": {
+              "type": "string",
+              "const": "array_entry"
+            },
             "path": {
               "description": "The path's keys, from the top level.",
               "type": "array",
@@ -844,10 +864,6 @@
             },
             "value": {
               "description": "The entry."
-            },
-            "op": {
-              "type": "string",
-              "const": "array_entry"
             }
           },
           "additionalProperties": false,
@@ -861,6 +877,10 @@
           "description": "The member `key`, with the value `value`, in the object at `path`.",
           "type": "object",
           "properties": {
+            "op": {
+              "type": "string",
+              "const": "object_member"
+            },
             "path": {
               "description": "The path's keys, from the top level.",
               "type": "array",
@@ -874,10 +894,6 @@
             },
             "value": {
               "description": "The member's value."
-            },
-            "op": {
-              "type": "string",
-              "const": "object_member"
             }
           },
           "additionalProperties": false,
@@ -892,6 +908,10 @@
           "description": "The tool's entries, found by `field`, in the array at `path`.",
           "type": "object",
           "properties": {
+            "op": {
+              "type": "string",
+              "const": "owned_entries"
+            },
             "path": {
               "description": "The path's keys, from the top level.",
               "type": "array",
@@ -911,10 +931,6 @@
               "description": "The tool's entries.",
               "type": "array",
               "items": true
-            },
-            "op": {
-              "type": "string",
-              "const": "owned_entries"
             }
           },
           "additionalProperties": false,
@@ -930,6 +946,10 @@
           "description": "The tool's entries in the groups of the array at `path`.",
           "type": "object",
           "properties": {
+            "op": {
+              "type": "string",
+              "const": "group_entries"
+            },
             "path": {
               "description": "The path's keys, from the top level.",
               "type": "array",
@@ -953,10 +973,6 @@
               "description": "The groups, each with the tool's entries under the key `entries`.",
               "type": "array",
               "items": true
-            },
-            "op": {
-              "type": "string",
-              "const": "group_entries"
             }
           },
           "additionalProperties": false,

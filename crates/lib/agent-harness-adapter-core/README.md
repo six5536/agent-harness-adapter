@@ -174,7 +174,8 @@ fn main() {
 - `claude`, `codex`, `factory`, `gemini`, `copilot`, `cursor`, `pi`, `opencode`, `kilo`, `qwen`, `devin`, `agents_md`: one harness each
 - `report`: `Finding` and `Report`, with their text and JSON forms
 - `cli`: exit codes (0 ok, 1 errors found, 2 usage or internal error), stdout, broken pipes, and `finish`
-- `fs`: `read_text` and `write_atomic`
+- `fs`: `read_text`, `write_atomic`, and `write_atomic_with`
+- `jsonc`: `parse` and `has_comments`, for JSON with comments and trailing commas
 
 ## Notes
 

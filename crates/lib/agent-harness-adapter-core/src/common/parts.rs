@@ -109,11 +109,16 @@ pub(crate) fn commands(
     )
 }
 
-/// The entry match that matches the entry of any of `hooks`.
+/// The entry match that matches the entry of any of `hooks`, and of any hook
+/// left out of `integration`, so that an install removes an entry written for
+/// such a hook by an earlier install.
+// sokf-implements: KIT-11_AC-13
 pub(crate) fn owner(integration: &Integration, hooks: &[&Hook]) -> Result<EntryMatch> {
     Ok(EntryMatch::any_of(
         hooks
             .iter()
+            .copied()
+            .chain(integration.left_out())
             .map(|h| integration.hook_owner(h))
             .collect::<Result<Vec<_>>>()?,
     ))
@@ -144,7 +149,8 @@ pub(crate) struct GroupHooks {
 
 /// One `MergeOp::group_entries` for each event that the harness has, with
 /// the tool's hooks of the event grouped by matcher as
-/// `{"matcher"?, "hooks": [{"type": "command", "command", "timeout"?}]}`.
+/// `{"matcher"?, "hooks": [{"type": "command", "command", "timeout"?}]}`,
+/// where the entry of a background hook also has `async` or `asyncRewake`.
 /// An event without hooks also gets one, which removes the tool's old
 /// entries of the event.
 pub(crate) fn group_hooks(layout: &GroupHooks, integration: &Integration) -> Result<Vec<MergeOp>> {
@@ -164,6 +170,10 @@ pub(crate) fn group_hooks(layout: &GroupHooks, integration: &Integration) -> Res
             let mut entry = json!({ "type": "command", "command": h.command(layout.harness) });
             if let Some(t) = h.timeout_value() {
                 entry["timeout"] = (layout.timeout)(t);
+            }
+            // sokf-implements: KIT-11_AC-12
+            if let Some(b) = h.background_value() {
+                entry[b.setting()] = true.into();
             }
             match groups.iter_mut().find(|(m, _)| *m == matcher) {
                 Some((_, es)) => es.push(entry),

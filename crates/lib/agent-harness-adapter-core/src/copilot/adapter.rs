@@ -16,7 +16,7 @@ use serde_json::{Map, Value, json, ser::PrettyFormatter};
 use crate::{
     Result,
     common::{parts, protocol},
-    harness::{Context, Harness, MergeOp, Part, PartResult, Reads, Scope},
+    harness::{Context, FolderVariable, Harness, MergeOp, Part, PartResult, Reads, Scope, finds},
     hook::{Answer, Event, HookInput, Output, ToolCall, ToolKind, claude_names},
     integration::{Hook, Integration, Item, McpServer},
 };
@@ -137,6 +137,23 @@ fn location(item: Item, cx: &Context) -> Option<&'static str> {
     })
 }
 
+/// The agents as `<name>.agent.md` files under `dir`. Copilot loads
+/// `<name>.md` too, and takes the agent's id from the file's name, so an agent
+/// that Copilot finds in the source through a link gets no second file.
+// sokf-implements: HAR-5_AC-6
+fn agents(dir: &str, integration: &Integration, cx: &Context) -> Part {
+    let mut files = Vec::new();
+    for agent in integration.agents() {
+        let source = format!("{}.md", agent.name());
+        let own = format!("{}.agent.md", agent.name());
+        let names = [source.as_str(), own.as_str()];
+        if !finds(integration, cx, (Item::Agents, &source), dir, &names) {
+            files.push((own, agent.to_markdown(&[])));
+        }
+    }
+    Part::files(Item::Agents.as_str(), dir, files)
+}
+
 /// Claude Code's name for a Copilot tool (`HAR-15_AC-2`), or `None` for a
 /// tool with no Claude Code name.
 // sokf-implements: HAR-15_AC-2
@@ -169,6 +186,23 @@ impl Harness for Copilot {
     // sokf-implements: HAR-5_AC-1
     fn scopes(&self) -> &[Scope] {
         &[Scope::Project, Scope::User, Scope::Local]
+    }
+
+    // sokf-implements: HAR-18_AC-5
+    fn default_user_folder(&self) -> Option<&str> {
+        Some(".copilot")
+    }
+
+    /// With `COPILOT_HOME` set, Copilot loads the user's skills from
+    /// `skills` in that folder, and no longer from `~/.agents/skills`.
+    // sokf-implements: HAR-18_AC-1
+    fn folder_variables(&self) -> &[FolderVariable] {
+        const {
+            &[
+                FolderVariable::new("COPILOT_HOME", ".copilot"),
+                FolderVariable::new("COPILOT_HOME", ".agents/skills").inside("skills"),
+            ]
+        }
     }
 
     // sokf-implements: HAR-16_AC-2
@@ -204,7 +238,7 @@ impl Harness for Copilot {
                     vec![(format!("{}.json", cx.tool), hook_file(integration))],
                 ),
                 Item::Mcp => parts::mcp(at, "mcpServers", integration, McpServer::to_json),
-                Item::Agents => parts::agents(at, ".agent.md", integration, |a| a.to_markdown(&[])),
+                Item::Agents => agents(at, integration, cx),
                 _ => continue,
             });
         }

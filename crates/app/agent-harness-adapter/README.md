@@ -57,12 +57,15 @@ Then keep everything in the standard sources:
 | --- | --- | --- |
 | Instructions | `AGENTS.md` | read where it is, with `@AGENTS.md` in `CLAUDE.md` for Claude Code and a `context.fileName` entry for Gemini CLI |
 | Skills | `.agents/skills/<name>/SKILL.md` | read where they are, with a copy in `.claude/skills` for Claude Code |
-| Hooks | `.agents/hooks.json` (Claude Code's format) | in every agent, one entry for each event, which runs your hooks |
+| Hooks | `.agents/hooks.json` (Claude Code's format) | in every agent, one entry for each event, which runs your hooks, and in an agent with background hooks, one entry for each of those |
 | MCP servers | `.mcp.json` | read where it is, or copied into each agent's config |
 | Subagents | `.agents/agents/<name>.md` (Claude Code's format) | copied into each agent's folder |
 
 To refresh the installed agents, run `agent-harness-adapter install` again,
-from anywhere in the repository. To add an agent, pass `--harness <id>`.
+from anywhere in the repository. To add an agent, pass `--harness <id>`. To
+remove one, run `agent-harness-adapter uninstall --harness <id>`. Both change
+the list of agents in the config, `.agents/agent-harness-adapter.toml`. Commit
+the config, so that every clone uses the same agents.
 
 `agent-harness-adapter status` exits with 1 when a copy is out of date, so
 that a CI job can check the copies.

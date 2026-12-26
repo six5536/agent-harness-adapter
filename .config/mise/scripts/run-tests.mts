@@ -36,6 +36,7 @@ type Env = Record<string, string | undefined>;
 // limit counts as unset. Any other value that isn't a decimal number of seconds is an
 // error, because Number would read a blank value as 0, which warns on every run, a
 // word as NaN, which no time exceeds, and 0x10 or 1e9 as numbers.
+// sokf-implements: six5536/project-core:#tasks-1_ac-10
 function limited(task: string, variable: string, seconds: number, env: Env): TierRun {
   const text = env[variable] ?? "";
   if (text !== "" && !/^\s*\d+(?:\.\d+)?\s*$/u.test(text)) {
@@ -47,13 +48,14 @@ function limited(task: string, variable: string, seconds: number, env: Env): Tie
 // A CI system, such as GitHub Actions, sets CI, and a developer's shell doesn't. An
 // empty value, false, or 0 counts as unset, because a developer sets CI=false to turn
 // off a tool's CI mode.
-function inCi(env: Env): boolean {
+export function inCi(env: Env): boolean {
   return !["", "false", "0"].includes((env.CI ?? "").trim().toLowerCase());
 }
 
 // The environment of the test tasks, made from `env`. In CI, it sets nextest's profile
 // `ci`, unless the variable NEXTEST_PROFILE sets another, because a CI run costs a run
 // on every platform, and each failure hidden by the first failure costs another run.
+// sokf-implements: six5536/project-core:#tasks-1_ac-11
 export function childEnv(env: Env): Env {
   if (!inCi(env) || env.NEXTEST_PROFILE !== undefined) {
     return { ...env };
@@ -86,6 +88,9 @@ export function tierRun(tier: string | undefined, env: Env): TierRun {
       return measured("test:slow:*", "TEST_SLOW_TOTAL_SECONDS", 60, env);
     case "doc":
       return { task: docTask };
+    // sokf-implements: six5536/project-core:#tasks-1_ac-2
+    // sokf-implements: six5536/project-core:#tasks-1_ac-3
+    // sokf-implements: six5536/project-core:#tasks-1_ac-4
     case "ci":
       if (!inCi(env)) {
         return {
@@ -94,6 +99,10 @@ export function tierRun(tier: string | undefined, env: Env): TierRun {
         };
       }
       return { task: "test:ci:*" };
+    // sokf-implements: six5536/project-core:#tasks-1_ac-5
+    // sokf-implements: six5536/project-core:#tasks-1_ac-6
+    // sokf-implements: six5536/project-core:#tasks-1_ac-7
+    // sokf-implements: six5536/project-core:#tasks-1_ac-9
     case "local": {
       // The limit is read first, so that a bad one fails in CI too.
       const run = limited("test:local:*", "TEST_LOCAL_TOTAL_SECONDS", 60, env);
@@ -125,12 +134,15 @@ export function parseOptions(args: string[]): Options {
 }
 
 // The tiers that the tier `tier` runs, in their order.
+// sokf-implements: six5536/project-core:#tasks-1_ac-1
 export function tiersOf(tier?: string): (string | undefined)[] {
   return tier === "platform" ? ["fast", "slow", "doc", "ci", "local"] : [tier];
 }
 
 // The pattern of the tasks that report the coverage after the tests of a run with
-// --coverage.
+// --coverage. The reports set no minimum of coverage, so no run fails for the coverage
+// that it measures.
+// sokf-implements: six5536/project-core:#tasks-1_ac-13
 export const reportTask = "coverage:report:*";
 
 // Runs the task `task` in the environment `env`, and returns its exit code.
@@ -154,6 +166,7 @@ function main(): number {
     const options = parseOptions(process.argv.slice(2));
     coverage = options.coverage;
     if (coverage) {
+      // sokf-implements: six5536/project-core:#tasks-1_ac-12
       env.TEST_COVERAGE = "start";
     } else {
       delete env.TEST_COVERAGE;
@@ -177,6 +190,7 @@ function main(): number {
     const start = performance.now();
     const status = runTask(run.task, measures || !coverage ? env : plain);
     const seconds = (performance.now() - start) / 1000;
+    // sokf-implements: six5536/project-core:#tasks-1_ac-8
     if (run.limit !== undefined && seconds > run.limit.seconds) {
       console.warn(
         `Warning: ${run.task} took ${seconds.toFixed(1)}s, over the limit of ${run.limit.seconds}s in ${run.limit.variable}.`,

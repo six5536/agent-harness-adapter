@@ -8,24 +8,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import process from "node:process";
-
-// The environment of a scratch repository below `base`: without the variables that a
-// commit hook exports, such as the GIT_DIR of a linked worktree, which would point
-// git at the repository of the hook, and without the machine's git settings, such as
-// a global `core.excludesFile` that ignores `bin/`, so that no setting of the machine
-// changes what git lists. Git looks for a repository no higher than `base`, so that a
-// scratch folder without git is outside every repository.
-function scratchEnv(base: string): NodeJS.ProcessEnv {
-  const config = join(base, "gitconfig");
-  writeFileSync(config, "");
-  return {
-    ...Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("GIT_"))),
-    GIT_CONFIG_GLOBAL: config,
-    GIT_CONFIG_NOSYSTEM: "1",
-    XDG_CONFIG_HOME: base,
-    GIT_CEILING_DIRECTORIES: base,
-  };
-}
+import { testEnv } from "./test-env.mts";
 
 // Runs `body` in a new folder that contains `files`, each path relative to the folder,
 // an empty .shellcheckrc, which shellcheck reads instead of any in a folder above or in
@@ -33,7 +16,10 @@ function scratchEnv(base: string): NodeJS.ProcessEnv {
 // reading one in a folder above. No setting of the machine then changes a finding or a
 // format. A test's own .editorconfig starts with `root = true` too. The folder is a git
 // repository with no commit, unless `git` is false. `body` gets the folder and the
-// environment to run git and the scripts in.
+// environment to run git and the scripts in, from testEnv, so that no setting of the
+// machine, such as a global `core.excludesFile` that ignores `bin/`, changes what git
+// lists, and no variable of a commit hook, such as the GIT_DIR of a linked worktree,
+// points git at the hook's repository.
 export function inScratch<T>(
   files: Record<string, string>,
   body: (dir: string, env: NodeJS.ProcessEnv) => T,
@@ -41,7 +27,7 @@ export function inScratch<T>(
 ): T {
   const base = realpathSync(mkdtempSync(join(tmpdir(), "shell-scratch-")));
   try {
-    const env = scratchEnv(base);
+    const env = testEnv(base);
     const dir = join(base, "repo");
     mkdirSync(dir);
     if (git) {

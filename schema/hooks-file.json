@@ -29,7 +29,7 @@
           ]
         },
         "hooks": {
-          "description": "The entries, which run in order.",
+          "description": "The entries, which run in order, except those that run in the\nbackground.",
           "type": "array",
           "items": {
             "$ref": "#/$defs/Entry"
@@ -71,6 +71,14 @@
             "string",
             "null"
           ]
+        },
+        "async": {
+          "description": "Whether the entry runs in the background, while the agent continues its\nwork. A harness without background hooks leaves the entry out.",
+          "type": "boolean"
+        },
+        "asyncRewake": {
+          "description": "Whether the entry runs in the background, and also wakes the agent when\nits command exits with the code 2. A harness that can't wake the agent\nleaves the entry out.",
+          "type": "boolean"
         }
       }
     }

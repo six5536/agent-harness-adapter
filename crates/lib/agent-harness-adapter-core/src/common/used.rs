@@ -2,36 +2,43 @@
 
 use std::path::Path;
 
-use crate::harness::{Context, Markers, Scope};
+use crate::{
+    fs::read_text,
+    harness::{Context, Markers, Scope},
+};
 
 /// Whether one of the paths `project`, at the project and the local scope,
 /// or `user`, at the user scope, shows use under the context's root. A file
 /// shows use when it contains text outside the tools' blocks, or can't be
 /// read as text. A directory shows use when it contains a directory or such
 /// a file, or can't be read. A file of the tools' blocks alone shows no use,
-/// because the adapter might have written it for a block.
+/// because the adapter might have written it for a block. When a variable
+/// moves the harness's folder, only the moved folder counts at the user
+/// scope.
 // sokf-implements: HAR-16_AC-2
+// sokf-implements: HAR-18_AC-4
 pub(crate) fn used(cx: &Context, project: &[&str], user: &[&str]) -> bool {
-    let paths = if cx.scope == Scope::User {
-        user
-    } else {
-        project
-    };
-    paths.iter().any(|p| {
-        let path = cx.root.join(p);
+    let shows = |path: &Path| {
         if path.is_dir() {
-            dir_used(&path)
+            dir_used(path)
         } else {
-            file_used(&path)
+            file_used(path)
         }
-    })
+    };
+    if cx.scope != Scope::User {
+        return project.iter().any(|p| shows(&cx.root.join(p)));
+    }
+    match cx.folders.main() {
+        Some(moved) => shows(moved),
+        None => user.iter().any(|p| shows(&cx.root.join(p))),
+    }
 }
 
 /// Whether a file shows use: it contains text outside the tools' blocks, or
 /// it exists and can't be read as text, and so is the user's.
 fn file_used(path: &Path) -> bool {
-    match std::fs::read_to_string(path) {
-        Ok(t) => Markers::own_text(&t),
+    match read_text(path) {
+        Ok(text) => text.is_some_and(|t| Markers::own_text(&t)),
         Err(_) => path.exists(),
     }
 }
@@ -55,6 +62,7 @@ mod tests {
     use crate::test_support::temp_dir;
 
     // sokf-tests: HAR-16_AC-2
+    // sokf-tests: KIT-15_AC-7
     #[test]
     fn a_path_of_the_scope_shows_it() {
         let dir = temp_dir("used");
@@ -83,6 +91,17 @@ mod tests {
         assert!(!used(&cx(Scope::User), &["A.md"], &[".a"]));
         std::fs::write(dir.join(".a/settings.json"), "{}\n").unwrap();
         assert!(used(&cx(Scope::User), &["A.md"], &[".a"]));
+        // The null device has no text, and a named pipe can't be read.
+        #[cfg(unix)]
+        {
+            let at = dir.join("B.md");
+            std::os::unix::fs::symlink("/dev/null", &at).unwrap();
+            assert!(!used(&cx(Scope::Project), &["B.md"], &[]));
+            std::fs::remove_file(&at).unwrap();
+            let made = std::process::Command::new("mkfifo").arg(&at).status();
+            assert!(made.unwrap().success());
+            assert!(used(&cx(Scope::Project), &["B.md"], &[]));
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

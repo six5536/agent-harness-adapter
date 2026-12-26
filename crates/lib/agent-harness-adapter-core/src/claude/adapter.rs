@@ -9,14 +9,15 @@
 use std::path::Path;
 
 use crate::{
-    Error, Result,
+    Result,
     common::{
         parts::{self, GroupHooks},
         protocol,
     },
-    harness::{Companion, Context, Harness, Markers, Part, Reads, Scope},
+    fs::{read_text, real},
+    harness::{Companion, Context, FolderVariable, Harness, Markers, Part, Reads, Scope},
     hook::{Answer, Event, HookInput, Output, ToolCall, ToolKind},
-    integration::{Command, Integration, Item, McpServer},
+    integration::{Background, Command, Integration, Item, McpServer},
 };
 
 /// Claude Code (`claude`).
@@ -66,9 +67,7 @@ fn claude_md(root: &Path) -> Result<Option<String>> {
     if !claude.is_file() {
         return Ok(None);
     }
-    std::fs::read_to_string(&claude)
-        .map(Some)
-        .map_err(|e| Error::io(&claude, e))
+    read_text(&claude)
 }
 
 /// Whether `text` has a line `@AGENTS.md`.
@@ -98,7 +97,7 @@ fn reference(integration: &Integration, cx: &Context) -> Option<(&'static str, S
     let rel = cx.relative(&integration.source(Item::Instructions)?.path)?;
     match cx.scope {
         Scope::Project if rel != "CLAUDE.md" => Some(("CLAUDE.md", format!("@{rel}"))),
-        Scope::User if rel != ".claude/CLAUDE.md" => {
+        Scope::User if rel != cx.location(".claude/CLAUDE.md") => {
             Some((".claude/CLAUDE.md", format!("@~/{rel}")))
         }
         _ => None,
@@ -222,6 +221,12 @@ impl Harness for Claude {
         &Event::ALL
     }
 
+    /// Both kinds, at every event.
+    // sokf-implements: HAR-1_AC-11
+    fn background_hooks(&self, _event: Event) -> &[Background] {
+        &[Background::Run, Background::Wake]
+    }
+
     /// At the project scope, `CLAUDE.md` with the line `@AGENTS.md`, if a
     /// part of `parts` writes the instructions to `AGENTS.md` and `CLAUDE.md`
     /// is absent, because Claude Code loads `CLAUDE.md`, but loads
@@ -242,10 +247,11 @@ impl Harness for Claude {
     }
 
     /// At the project scope, `CLAUDE.md`, with the text left in it by the
-    /// uninstall and then the line `@AGENTS.md`, when `CLAUDE.md` imported
-    /// `AGENTS.md` before the uninstall but won't after it, and `AGENTS.md`
+    /// run and then the line `@AGENTS.md`, when `CLAUDE.md` imported
+    /// `AGENTS.md` before the run but won't after it, and `AGENTS.md`
     /// still contains another tool's block. Without the line, Claude Code
-    /// would no longer load `AGENTS.md`.
+    /// would no longer load `AGENTS.md`. Nothing when one of the two files is a
+    /// link to the other, because Claude Code then loads `AGENTS.md` itself.
     // sokf-implements: HAR-1_AC-10
     fn kept_companions(
         &self,
@@ -255,8 +261,14 @@ impl Harness for Claude {
     ) -> Vec<Companion> {
         let imports = |t: &Option<String>| t.as_deref().is_some_and(imports_agents);
         let claude = after("CLAUDE.md");
-        let still_needed = after("AGENTS.md").is_some_and(|t| Markers::holds_block(&t, &cx.tool));
+        let still_needed = after("AGENTS.md").is_some_and(|t| {
+            Markers::tools_with_blocks(&t)
+                .iter()
+                .any(|tool| *tool != cx.tool)
+        });
+        let is_one_file = real(&cx.path("CLAUDE.md")) == real(&cx.path("AGENTS.md"));
         if cx.scope != Scope::Project
+            || is_one_file
             || !imports(&before("CLAUDE.md"))
             || imports(&claude)
             || !still_needed
@@ -280,6 +292,16 @@ impl Harness for Claude {
     // sokf-implements: HAR-1_AC-1
     fn scopes(&self) -> &[Scope] {
         &[Scope::Project, Scope::User, Scope::Local]
+    }
+
+    // sokf-implements: HAR-18_AC-5
+    fn default_user_folder(&self) -> Option<&str> {
+        Some(".claude")
+    }
+
+    // sokf-implements: HAR-18_AC-1
+    fn folder_variables(&self) -> &[FolderVariable] {
+        const { &[FolderVariable::new("CLAUDE_CONFIG_DIR", ".claude")] }
     }
 
     // sokf-implements: HAR-16_AC-2

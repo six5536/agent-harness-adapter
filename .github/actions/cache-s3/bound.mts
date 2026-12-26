@@ -32,6 +32,7 @@ const units = new Map(
 // `bound`, is a multiple above 1, such as "3x", or a size, such as "4 GiB". Without `bound`,
 // the function returns the default bound. If the settings are malformed, the function
 // throws an error that starts with the file's path.
+// sokf-implements: six5536/ci-cache-s3:#cache-1_ac-3
 export function parseSettings(text: string, file = settingsPath): { bound: Bound } {
   const fail = (why: string): never => {
     throw new Error(`${file}: ${why}`);

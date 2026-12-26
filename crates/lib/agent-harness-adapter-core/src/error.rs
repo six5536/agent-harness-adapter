@@ -2,11 +2,12 @@
 
 use std::{fmt, io, path::PathBuf};
 
-use crate::harness::Scope;
+use crate::{fs::one_line, harness::Scope};
 
 // sokf:begin error
-/// The errors of the library. Every variant but [`Error::Io`] and
-/// [`Error::Internal`] is a refusal: `install` returns it before any write.
+/// The errors of the library. Every variant but [`Error::Io`],
+/// [`Error::Internal`], and [`Error::Unfinished`] is a refusal: `install`
+/// returns it before any write.
 // sokf-implements: KIT-16_AC-1
 #[derive(Debug)]
 #[non_exhaustive]
@@ -85,6 +86,17 @@ pub enum Error {
         /// The line that opens the fence.
         line: String,
     },
+    /// A variable that moves a harness's folder at the user scope, such as
+    /// `CLAUDE_CONFIG_DIR`, whose value is not an absolute path. The folder
+    /// given by such a value depends on the directory in which the harness
+    /// starts, which an install cannot know.
+    // sokf-implements: KIT-29_AC-5
+    RelativeFolder {
+        /// The variable.
+        variable: String,
+        /// The variable's value.
+        value: String,
+    },
     /// Something that a harness cannot do, such as an answer that it cannot
     /// give at an event.
     Unsupported {
@@ -101,8 +113,58 @@ pub enum Error {
         /// What is wrong with it.
         message: String,
     },
+    /// A file that a setup from a project's config would change, although a
+    /// commit to the project's repository couldn't: a file outside the
+    /// repository, or one of git's own files (`KIT-32`).
+    OutsideRepository {
+        /// The file, relative to the config's root, or its whole path when it
+        /// isn't below the root.
+        file: String,
+        /// The place to which the file leads, after every link and `..`, or a
+        /// text that says that the place can't be resolved.
+        place: String,
+        /// The directory of the repository.
+        repository: String,
+        /// What the user can do about the file.
+        advice: String,
+    },
+    /// A file whose text a setup from a project's config would copy into the
+    /// project, although a commit to the project's repository couldn't change
+    /// the file. The file can therefore be a private one of the user's
+    /// (`KIT-32`).
+    OutsideSource {
+        /// The file, relative to the config's root, or its whole path when it
+        /// isn't below the root.
+        file: String,
+        /// The place to which the file leads, after every link and `..`, or a
+        /// text that says that the place can't be resolved.
+        place: String,
+        /// The directory of the repository.
+        repository: String,
+        /// What the user can do about the file.
+        advice: String,
+    },
+    /// A file into which a run would write the text that the setup takes from
+    /// the same file, so that the write would add a second copy of the
+    /// text, or another frontmatter, to the file (`KIT-17_AC-18`).
+    OwnFile {
+        /// The file, relative to the root, or its whole path when it isn't
+        /// below the root.
+        file: String,
+        /// The name of the part with the text.
+        part: String,
+        /// The harness id.
+        harness: String,
+        /// What the user can do about the file.
+        advice: String,
+    },
+    /// The refusal of a later step of an install that has already changed
+    /// files. Another install continues from there.
+    Unfinished(Box<Error>),
     /// A refusal from the tool's own [`ExternalPart`] or [`DeclinedStore`],
-    /// or a refusal by [`follow`] of a request that it cannot serve.
+    /// a refusal by [`follow`] of a request that it cannot serve, or a refusal
+    /// of a variable that moves a harness's folder and whose value is not
+    /// valid UTF-8.
     ///
     /// [`ExternalPart`]: crate::harness::ExternalPart
     /// [`DeclinedStore`]: crate::harness::DeclinedStore
@@ -137,51 +199,96 @@ impl Error {
             message: message.into(),
         }
     }
-}
 
-impl fmt::Display for Error {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    /// The error of an install that has already changed files when it meets
+    /// `self`: a refusal in [`Error::Unfinished`], and any other error as it
+    /// is.
+    // sokf-implements: KIT-6_AC-3
+    #[must_use]
+    pub fn unfinished(self) -> Self {
         match self {
-            Error::UnknownScope { name } => write!(f, "no scope named `{name}`"),
-            Error::UnknownEvent { name } => write!(f, "no hook event named `{name}`"),
-            Error::UnknownHarness { harness } => write!(f, "no harness named `{harness}`"),
+            Error::Io { .. } | Error::Internal(_) | Error::Unfinished(_) => self,
+            refusal => Error::Unfinished(Box::new(refusal)),
+        }
+    }
+
+    /// The message, which can contain any character of a path or a name.
+    fn message(&self) -> String {
+        match self {
+            Error::UnknownScope { name } => format!("no scope named `{name}`"),
+            Error::UnknownEvent { name } => format!("no hook event named `{name}`"),
+            Error::UnknownHarness { harness } => format!("no harness named `{harness}`"),
             Error::UnsupportedScope { harness, scope } => {
-                write!(f, "harness `{harness}` has no {scope} scope")
+                format!("harness `{harness}` has no {scope} scope")
             }
             Error::UnknownPart { harness, part } => {
-                write!(f, "harness `{harness}` has no part named `{part}`")
+                format!("harness `{harness}` has no part named `{part}`")
             }
             Error::DeclinedPart {
                 harness,
                 part,
                 store,
-            } => write!(
-                f,
+            } => format!(
                 "harness `{harness}` declines `{part}` in {store}; remove it from `without` there to force it"
             ),
             Error::NoBlock { tool, scope } => {
-                write!(f, "no file holds the block of `{tool}` at {scope} scope")
+                format!("no file holds the block of `{tool}` at {scope} scope")
             }
             Error::MarkedText { line } => {
-                write!(f, "the text to keep holds a block's marker: `{line}`")
+                format!("the text to keep holds a block's marker: `{line}`")
             }
             Error::MarkedInstructions { line } => {
-                write!(f, "the instructions hold a block's marker: `{line}`")
+                format!("the instructions hold a block's marker: `{line}`")
             }
             Error::OpenFence { text, line } => {
-                write!(
-                    f,
-                    "{text}: the code fence opened by the line {line:?} never closes"
-                )
+                format!("{text}: the code fence opened by the line {line:?} never closes")
+            }
+            Error::RelativeFolder { variable, value } => {
+                format!("{variable} is not an absolute path: `{value}`")
             }
             Error::Unsupported { harness, what } => {
-                write!(f, "harness `{harness}` cannot {what}")
+                format!("harness `{harness}` cannot {what}")
             }
-            Error::File { file, message } => write!(f, "{file}: {message}"),
-            Error::Refused(message) => f.write_str(message),
-            Error::Io { path, source } => write!(f, "{}: {source}", path.display()),
-            Error::Internal(message) => write!(f, "internal: {message}"),
+            Error::File { file, message } => format!("{file}: {message}"),
+            Error::OutsideRepository {
+                file,
+                place,
+                repository,
+                advice,
+            } => format!(
+                "{file} leads to {place}, outside what a commit to {repository} can change, so a project's config can't change it: {advice}"
+            ),
+            Error::OutsideSource {
+                file,
+                place,
+                repository,
+                advice,
+            } => format!(
+                "{file} leads to {place}, outside what a commit to {repository} can change, so a project's config can't copy its text into the project: {advice}"
+            ),
+            Error::OwnFile {
+                file,
+                part,
+                harness,
+                advice,
+            } => format!(
+                "the setup takes the text of `{part}` for {harness} from {file}, and would write the text into the same file: {advice}"
+            ),
+            Error::Unfinished(refusal) => {
+                format!("{refusal}; files have changed, and another install continues from there")
+            }
+            Error::Refused(message) => message.clone(),
+            Error::Io { path, source } => format!("{}: {source}", path.display()),
+            Error::Internal(message) => format!("internal: {message}"),
         }
+    }
+}
+
+/// The message on one line, escaped as [`one_line`] says, whatever text the
+/// variant contains.
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&one_line(&self.message()))
     }
 }
 
@@ -189,6 +296,7 @@ impl std::error::Error for Error {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Error::Io { source, .. } => Some(source),
+            Error::Unfinished(refusal) => Some(refusal),
             _ => None,
         }
     }
@@ -254,6 +362,13 @@ mod tests {
                 "the instructions hold a block's marker: `<!-- /x:harness -->`",
             ),
             (
+                Error::RelativeFolder {
+                    variable: "CODEX_HOME".into(),
+                    value: "work".into(),
+                },
+                "CODEX_HOME is not an absolute path: `work`",
+            ),
+            (
                 Error::OpenFence {
                     text: "the instructions".into(),
                     line: "```text".into(),
@@ -277,6 +392,15 @@ mod tests {
                 },
                 "the text to keep holds a block's marker: `<!-- x:harness -->`",
             ),
+            (
+                Error::OutsideRepository {
+                    file: ".r".into(),
+                    place: "~/r".into(),
+                    repository: "~/p".into(),
+                    advice: "move it".into(),
+                },
+                ".r leads to ~/r, outside what a commit to ~/p can change, so a project's config can't change it: move it",
+            ),
             (Error::Refused("could not run x".into()), "could not run x"),
             (Error::Internal("bug".into()), "internal: bug"),
         ];
@@ -284,5 +408,52 @@ mod tests {
             assert_eq!(e.to_string(), text);
             assert!(std::error::Error::source(&e).is_none());
         }
+    }
+
+    // sokf-tests: KIT-16_AC-1
+    #[test]
+    fn a_path_or_a_name_adds_no_line_to_an_error() {
+        let odd = "a\nerror: b\u{1b}[2J";
+        let denied = io::Error::new(io::ErrorKind::PermissionDenied, "denied");
+        for (e, text) in [
+            (Error::io(odd, denied), r"a\nerror: b\u{1b}[2J: denied"),
+            (
+                Error::file(odd, "x").unfinished(),
+                r"a\nerror: b\u{1b}[2J: x; files have changed, and another install continues from there",
+            ),
+            (Error::Refused(odd.into()), r"a\nerror: b\u{1b}[2J"),
+        ] {
+            assert_eq!(e.to_string(), text);
+        }
+    }
+
+    // sokf-tests: KIT-17_AC-18
+    #[test]
+    fn a_text_from_its_own_file_gives_the_file_the_part_and_the_harness() {
+        let e = Error::OwnFile {
+            file: "AGENTS.md".into(),
+            part: "instructions".into(),
+            harness: "codex".into(),
+            advice: "move the text".into(),
+        };
+        assert_eq!(
+            e.to_string(),
+            "the setup takes the text of `instructions` for codex from AGENTS.md, and would write the text into the same file: move the text"
+        );
+    }
+
+    // sokf-tests: KIT-32_AC-10
+    #[test]
+    fn a_refused_copy_gives_the_file_the_place_and_the_advice() {
+        let e = Error::OutsideSource {
+            file: "x/notes".into(),
+            place: "~/key".into(),
+            repository: "~/p".into(),
+            advice: "replace the link".into(),
+        };
+        assert_eq!(
+            e.to_string(),
+            "x/notes leads to ~/key, outside what a commit to ~/p can change, so a project's config can't copy its text into the project: replace the link"
+        );
     }
 }

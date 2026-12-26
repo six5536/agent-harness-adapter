@@ -509,6 +509,7 @@ export async function writeArchive(
 // Extracts an archive into `base` with each mode as it was saved, makes again each link
 // recorded in an archive made on Windows, and returns the error that stopped it, or
 // undefined.
+// sokf-implements: six5536/ci-cache-s3:#cache-3_ac-1
 export async function readArchive(
   context: Context,
   base: string,

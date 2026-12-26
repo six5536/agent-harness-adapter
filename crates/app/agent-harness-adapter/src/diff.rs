@@ -1,7 +1,7 @@
 //! `agent-harness-adapter diff` prints a unified diff of each part edited by
 //! hand, from the text that `install` would write to the text found.
 
-use agent_harness_adapter_core::{Edit, cli, edits, harness::expand, installed};
+use agent_harness_adapter_core::{Edit, cli, fs::one_line};
 use clap::Args;
 use similar::TextDiff;
 
@@ -24,24 +24,20 @@ pub struct DiffArgs {
 
 // sokf-implements: AHA-3_AC-7
 pub fn run(args: &DiffArgs) -> Result<u8> {
-    let loaded = load(&args.common, None)?;
-    let tool = &loaded.tool;
-    let scope = args.common.scope;
-    let ids = if args.harness.is_empty() {
-        installed(tool, scope)?
-    } else {
-        expand(tool, &args.harness, scope)
-    };
-    let text: String = edits(tool, ids, scope)?.iter().map(patch).collect();
+    let setup = load(&args.common, None)?;
+    let text: String = setup.edits(&args.harness)?.iter().map(patch).collect();
     cli::write_stdout(text.as_bytes())?;
     Ok(cli::EXIT_OK)
 }
 
-/// `edit` as a unified diff with three lines of context.
+/// `edit` as a unified diff with three lines of context. The path in the header
+/// is escaped, but the text of the file stays as it is.
+// sokf-implements: AHA-3_AC-12
 fn patch(edit: &Edit) -> String {
+    let path = one_line(&edit.path);
     TextDiff::from_lines(&edit.expected, &edit.found)
         .unified_diff()
         .context_radius(3)
-        .header(&format!("a/{}", edit.path), &format!("b/{}", edit.path))
+        .header(&format!("a/{path}"), &format!("b/{path}"))
         .to_string()
 }

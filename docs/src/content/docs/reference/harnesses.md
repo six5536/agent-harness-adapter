@@ -19,8 +19,8 @@ Each harness installs the items in these places:
 | GitHub Copilot | `copilot` | `AGENTS.md` | `.github/hooks/<tool>.json` | `.agents/skills` | `.mcp.json` | – | yes | – |
 | Cursor | `cursor` | `AGENTS.md` | `.cursor/hooks.json` | `.agents/skills` | `.cursor/mcp.json` | yes | yes | yes |
 | Pi | `pi` | `AGENTS.md` (first of `AGENTS.override.md`, `AGENTS.md`, `CLAUDE.md`) | a generated extension, `.pi/extensions/<tool>.ts` | `.agents/skills` | `.pi/mcp.json` | – | – | yes |
-| OpenCode | `opencode` | `AGENTS.md` (first of `AGENTS.md`, `CLAUDE.md`) | a generated plugin, `.opencode/plugins/<tool>.ts` | `.agents/skills` | `opencode.json` | yes | yes | yes |
-| Kilo Code | `kilo` | as OpenCode | a generated plugin, `.kilo/plugins/<tool>.ts` | `.agents/skills` | `kilo.json` (or a shared `opencode.json`) | yes | yes | yes |
+| OpenCode | `opencode` | `AGENTS.md` (first of `AGENTS.md`, `CLAUDE.md`), or your source's path in `opencode.json` | a generated plugin, `.opencode/plugins/<tool>.ts` | `.agents/skills` | `opencode.json` | yes | yes | yes |
+| Kilo Code | `kilo` | as OpenCode, but with `kilo.json` | a generated plugin, `.kilo/plugins/<tool>.ts` | `.agents/skills` | `kilo.json` (or a shared `opencode.json`) | yes | yes | yes |
 | Qwen Code | `qwen` | `AGENTS.md` (or the first file listed in `context.fileName`) | `.qwen/settings.json` | `.agents/skills` | `.qwen/settings.json` | yes | yes | yes |
 | Devin CLI and Devin Local | `devin` | `AGENTS.md` | `.devin/hooks.v1.json` | `.agents/skills` | `.devin/mcp_config.json` | yes | yes | – |
 | Any `AGENTS.md` agent | `agents` | `AGENTS.md` | – | `.agents/skills` | – | – | – | – |
@@ -70,7 +70,8 @@ Some agents need a step after an install before they load the new files, and
 | Gemini CLI, Qwen Code | Trust the folder, when folder trust is on. Qwen Code also asks you to approve the project's MCP servers. Restart Qwen Code. |
 | Copilot | The repository's hooks run only in a trusted folder. |
 | Pi | Trust the project, and run `/reload`. |
-| OpenCode, Kilo Code | Restart. |
+| OpenCode | Restart. The hooks need OpenCode 2. |
+| Kilo Code | Restart. |
 | Devin | Trust the folder. A new session loads the changes. |
 
 The facts about each harness, such as its event names, its input fields, its

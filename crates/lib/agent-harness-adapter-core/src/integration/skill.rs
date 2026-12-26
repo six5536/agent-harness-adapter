@@ -6,7 +6,7 @@ use std::{
 };
 
 use super::items::yaml_scalar;
-use crate::{Error, Result};
+use crate::{Error, Result, fs::is_executable};
 
 /// An agent skill: `<name>/SKILL.md`, whose frontmatter has the keys `name`
 /// and `description`, and extra files beside it.
@@ -19,6 +19,9 @@ pub struct Skill {
     /// `SKILL.md` as read from a skill directory, written unchanged by the
     /// library.
     original: Option<String>,
+    /// The files that came from an executable file, by their paths relative to
+    /// the skill's directory.
+    executable: Vec<String>,
 }
 
 impl Skill {
@@ -35,6 +38,7 @@ impl Skill {
             body: body.into(),
             files: Vec::new(),
             original: None,
+            executable: Vec::new(),
         }
     }
 
@@ -46,9 +50,10 @@ impl Skill {
     ///
     /// [`Error::File`] when `SKILL.md` is missing or has no frontmatter, when
     /// its frontmatter has no `name` of lowercase letters, digits, and `-`,
-    /// when a file isn't UTF-8 text, or when a symbolic link leads back to a
-    /// directory above it. [`Error::Io`] when a file or a directory can't be
-    /// read.
+    /// when a file isn't UTF-8 text, when a file or a directory, other than a
+    /// hidden one, has a name that isn't valid UTF-8, or when a symbolic link
+    /// leads back to a directory above it. [`Error::Io`] when a file or a
+    /// directory can't be read.
     // sokf-implements: KIT-17_AC-5
     // sokf-implements: KIT-17_AC-6
     pub fn from_dir(dir: impl AsRef<Path>) -> Result<Self> {
@@ -58,14 +63,43 @@ impl Skill {
         if !path.is_file() {
             return Err(Error::file(display, "no such file"));
         }
-        let skill_md = read(&path)?;
-        let (front, body) = split_frontmatter(&skill_md).ok_or_else(|| {
-            Error::file(&display, "no frontmatter between `---` lines at the top")
-        })?;
+        let mut files = Vec::new();
+        collect(dir, "", &mut Vec::new(), &mut files)?;
+        let mut skill = Self::from_texts(&display, read(&path)?, files)?;
+        let rels = skill.files.iter().map(|(rel, _)| rel.as_str());
+        skill.executable = std::iter::once("SKILL.md")
+            .chain(rels)
+            .filter(|rel| is_executable(&dir.join(rel)))
+            .map(str::to_string)
+            .collect();
+        Ok(skill)
+    }
+
+    /// The skill in `text`, the text of the `SKILL.md` at `path`, which error
+    /// messages give. The skill has no extra files.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::File`] when `text` has no frontmatter, or when its frontmatter
+    /// has no `name` of lowercase letters, digits, and `-`.
+    // sokf-implements: KIT-17_AC-6
+    pub fn from_markdown(text: &str, path: &Path) -> Result<Self> {
+        Self::from_texts(&path.display().to_string(), text.to_string(), Vec::new())
+    }
+
+    /// The skill whose `SKILL.md`, shown as `display` in an error, contains
+    /// `skill_md`, with the extra files `files`.
+    pub(super) fn from_texts(
+        display: &str,
+        skill_md: String,
+        files: Vec<(String, String)>,
+    ) -> Result<Self> {
+        let (front, body) = split_frontmatter(&skill_md)
+            .ok_or_else(|| Error::file(display, "no frontmatter between `---` lines at the top"))?;
         let name = field(front, "name").filter(|n| is_name(n)).ok_or_else(|| {
             Error::file(
-                &display,
-                "the frontmatter has no `name` of lowercase letters, digits and `-`",
+                display,
+                "the frontmatter has no `name` of lowercase letters, digits, and `-`",
             )
         })?;
         let description = field(front, "description").unwrap_or_default();
@@ -74,14 +108,13 @@ impl Skill {
             .or_else(|| body.strip_prefix('\n'))
             .unwrap_or(body)
             .to_string();
-        let mut files = Vec::new();
-        collect(dir, "", &mut Vec::new(), &mut files)?;
         Ok(Skill {
             name,
             description,
             body,
             files,
             original: Some(skill_md),
+            executable: Vec::new(),
         })
     }
 
@@ -91,6 +124,20 @@ impl Skill {
     pub fn file(mut self, path: impl Into<String>, text: impl Into<String>) -> Self {
         self.files.push((path.into(), text.into()));
         self
+    }
+
+    /// The skill, with its extra file at `path` as one that came from an
+    /// executable file.
+    pub(crate) fn with_executable(mut self, path: impl Into<String>) -> Self {
+        self.executable.push(path.into());
+        self
+    }
+
+    /// The files of [`dir_files`](Skill::dir_files) that came from an executable
+    /// file, by their paths there.
+    pub(crate) fn executable_files(&self) -> impl Iterator<Item = String> {
+        let files = self.executable.iter();
+        files.map(|rel| format!("{}/{rel}", self.name))
     }
 
     /// The skill's name.
@@ -139,7 +186,7 @@ impl Skill {
 /// The text of the file `path`, or an error when the file can't be read or
 /// isn't UTF-8 text.
 pub(super) fn read(path: &Path) -> Result<String> {
-    let bytes = fs::read(path).map_err(|e| Error::io(path, e))?;
+    let bytes = crate::fs::read(path).map_err(|e| Error::io(path, e))?;
     String::from_utf8(bytes).map_err(|_| Error::file(path.display().to_string(), "not UTF-8 text"))
 }
 
@@ -168,10 +215,12 @@ fn collect(
         .map_err(|e| Error::io(dir, e))?;
     entries.sort_by_key(fs::DirEntry::file_name);
     for e in entries {
-        let name = e.file_name().to_string_lossy().into_owned();
+        if e.file_name().to_string_lossy().starts_with('.') {
+            continue;
+        }
         let path = e.path();
-        let at = format!("{rel}{name}");
-        if name.starts_with('.') || at == "SKILL.md" {
+        let at = format!("{rel}{}", crate::fs::utf8_name(&path)?);
+        if at == "SKILL.md" {
             continue;
         }
         if path.is_dir() {
@@ -329,6 +378,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(Skill::from_dir(&dir).unwrap().body(), "body\r\n");
+        #[cfg(target_os = "linux")]
+        {
+            use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _};
+            let odd = dir.join(OsStr::from_bytes(b"a\xff"));
+            fs::create_dir(&odd).unwrap();
+            let e = refused(&dir);
+            assert!(e.contains("a\u{fffd}: the name is not UTF-8"), "{e}");
+            fs::rename(odd, dir.join(OsStr::from_bytes(b".a\xff"))).unwrap();
+            assert_eq!(Skill::from_dir(&dir).unwrap().files(), []);
+        }
         #[cfg(unix)]
         {
             fs::create_dir_all(dir.join("sub")).unwrap();
@@ -337,6 +396,21 @@ mod tests {
             assert!(e.contains("links back to a directory above it"), "{e}");
         }
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // sokf-tests: KIT-17_AC-6
+    #[test]
+    fn a_text_of_a_skill_gives_a_skill_without_files() {
+        let path = Path::new("s/SKILL.md");
+        let text = "---\nname: s\ndescription: S.\n---\n\nLook.\n";
+        let s = Skill::from_markdown(text, path).unwrap();
+        assert_eq!(
+            (s.name(), s.description(), s.body()),
+            ("s", "S.", "Look.\n")
+        );
+        assert_eq!(s.dir_files(), [("s/SKILL.md".into(), text.into())]);
+        let e = Skill::from_markdown("# S\n", path).unwrap_err();
+        assert!(e.to_string().starts_with("s/SKILL.md: no frontmatter"));
     }
 
     #[test]

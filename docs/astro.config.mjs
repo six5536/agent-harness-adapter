@@ -14,7 +14,7 @@ export default defineConfig({
     starlight({
       title: "agent-harness-adapter",
       description:
-        "One agent setup. Every coding agent. Write instructions, skills and hooks once; every coding agent uses them.",
+        "One agent setup. Every coding agent. Write instructions, skills, and hooks once, and every coding agent uses them.",
       social: [{ icon: "github", label: "GitHub", href: repo }],
       customCss: ["./src/styles/custom.css"],
       components: { Hero: "./src/components/Hero.astro" },

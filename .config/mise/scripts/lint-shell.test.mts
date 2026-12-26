@@ -89,6 +89,7 @@ test("a finding of shellcheck in a script whose name holds a space fails, and na
   assert.match(result.stdout, /SC2086/u);
 });
 
+// sokf-tests: six5536/project-core:#tasks-5_ac-3
 test("a script with a finding that git ignores passes", () => {
   const result = lintIn({
     ".gitignore": "node_modules/\n",
@@ -104,6 +105,7 @@ test("a finding of shellcheck in a script whose name starts with a dash fails, a
   assert.match(result.stdout, /SC2086/u);
 });
 
+// sokf-tests: six5536/project-core:#tasks-5_ac-4
 test("outside a git repository the lint fails, and says that it needs one", () => {
   const result = inScratch(
     { "bad.sh": "#!/bin/sh\necho $1\n" },

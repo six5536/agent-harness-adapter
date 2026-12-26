@@ -3,32 +3,38 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { testEnv } from "./lib/test-env.mts";
 import { childEnv, inCoverage, parseOptions, reportTask, tierRun, tiersOf } from "./run-tests.mts";
 
 const script = fileURLToPath(new URL("run-tests.mts", import.meta.url));
-// An empty folder as the PATH and as the working directory, so that a run can't start
-// mise. An empty PATH would make the search use the working directory instead.
-const empty = mkdtempSync(join(tmpdir(), "run-tests-"));
+// An empty folder in the scratch folder as the PATH and as the working directory, so
+// that a run can't start mise. An empty PATH would make the search use the working
+// directory instead.
+const scratch = mkdtempSync(join(tmpdir(), "run-tests-"));
 after(() => {
-  rmSync(empty, { recursive: true, force: true });
+  rmSync(scratch, { recursive: true, force: true });
 });
+const empty = join(scratch, "empty");
+mkdirSync(empty);
 
-// Runs the script with only the variables `env`, where no mise can start.
+// Runs the script with the environment of a test and the variables `env`, where no mise
+// can start.
 function runScript(tier: string, env: Record<string, string>) {
   return spawnSync(process.execPath, [script, tier], {
     cwd: empty,
     encoding: "utf8",
-    env: { PATH: empty, SystemRoot: process.env.SystemRoot ?? "", ...env },
+    env: { ...testEnv(scratch), PATH: empty, ...env },
     timeout: 30_000,
   });
 }
 
+// sokf-tests: six5536/project-core:#tasks-1_ac-11
 test("in CI the tests run nextest's CI profile, which reports every failure", () => {
   assert.equal(childEnv({ CI: "true" }).NEXTEST_PROFILE, "ci");
   assert.equal(childEnv({ CI: "1", NEXTEST_PROFILE: "mine" }).NEXTEST_PROFILE, "mine");
@@ -59,12 +65,14 @@ test("the doc tier runs its members without a limit of time", () => {
   assert.deepEqual(tierRun("doc", { CI: "true" }), { task: "test:doc:*" });
 });
 
+// sokf-tests: six5536/project-core:#tasks-1_ac-1
 test("platform runs the fast, the slow, the doc, the CI, and the local tiers in that order, and any other tier itself", () => {
   assert.deepEqual(tiersOf("platform"), ["fast", "slow", "doc", "ci", "local"]);
   assert.deepEqual(tiersOf("slow"), ["slow"]);
   assert.deepEqual(tiersOf(), [undefined]);
 });
 
+// sokf-tests: six5536/project-core:#tasks-1_ac-12
 test("a run with coverage reports through the tasks coverage:report:<name>", () => {
   assert.equal(reportTask, "coverage:report:*");
 });
@@ -108,10 +116,13 @@ test("the slow tier runs the slow members under the limit that the variable sets
   });
 });
 
+// sokf-tests: six5536/project-core:#tasks-1_ac-4
 test("the CI tier runs its members without a limit where the variable CI is set", () => {
   assert.deepEqual(tierRun("ci", { CI: "true" }), { task: "test:ci:*" });
 });
 
+// sokf-tests: six5536/project-core:#tasks-1_ac-2
+// sokf-tests: six5536/project-core:#tasks-1_ac-3
 test("the CI tier is skipped with a message where the variable CI is unset", () => {
   const run = tierRun("ci", {});
   assert.ok("skipped" in run);
@@ -131,6 +142,8 @@ test("the CI tier runs where the variable CI holds any other value", () => {
   }
 });
 
+// sokf-tests: six5536/project-core:#tasks-1_ac-7
+// sokf-tests: six5536/project-core:#tasks-1_ac-9
 test("the local tier runs the local members under their limit where the variable CI is unset", () => {
   for (const ci of [undefined, "", " ", "false", "FALSE", "0"]) {
     assert.deepEqual(
@@ -148,6 +161,8 @@ test("the local tier runs under the limit that the variable sets", () => {
   });
 });
 
+// sokf-tests: six5536/project-core:#tasks-1_ac-5
+// sokf-tests: six5536/project-core:#tasks-1_ac-6
 test("the local tier is skipped with a message where the variable CI is set", () => {
   for (const value of ["true", "1", "yes", "woodpecker"]) {
     const run = tierRun("local", { CI: value });
@@ -171,6 +186,7 @@ test("an empty limit counts as unset", () => {
   assert.deepEqual(tierRun("fast", { TEST_FAST_TOTAL_SECONDS: "" }), tierRun("fast", {}));
 });
 
+// sokf-tests: six5536/project-core:#tasks-1_ac-10
 test("a limit that isn't a number of seconds is an error that names the variable", () => {
   for (const value of [" ", "15s", "-1", "0x10", "1e9"]) {
     assert.throws(

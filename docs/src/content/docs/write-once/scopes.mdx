@@ -20,9 +20,68 @@ Every command takes `--scope`:
 agent-harness-adapter install --scope user --harness claude,codex
 ```
 
+At the user scope, `install` and `uninstall` work on the agents that you name,
+because the config in your home directory has no
+[list of agents](/agent-harness-adapter/reference/config/#the-list-of-agents)
+unless you add one. The local scope never uses the list.
+
 A command looks for the project config from the working directory upwards to
 the repository's root (outside git, up to the first `.agents`), and never at
-or above your home directory.
+or above your home directory. It refuses a config that
+[another user of the machine](/agent-harness-adapter/reference/config/#files-of-another-user)
+might have put there.
+
+## Moved settings folders
+
+Some agents let you move their settings out of the default folder with an
+environment variable, for example to use two accounts side by side. At user
+scope, every command follows each of these variables that is set where the
+command runs:
+
+| Agent | Variable | Moves |
+| --- | --- | --- |
+| Claude Code | `CLAUDE_CONFIG_DIR` | `~/.claude` |
+| Codex | `CODEX_HOME` | `~/.codex` |
+| Copilot | `COPILOT_HOME` | `~/.copilot`, and the skills from `~/.agents/skills` to `skills` in the moved folder |
+| Gemini CLI | `GEMINI_CLI_HOME` | the directory that contains `.gemini` and `.agents` |
+| Kilo Code | `KILO_CONFIG_DIR`, else `XDG_CONFIG_HOME` | `~/.config/kilo` |
+| OpenCode | `OPENCODE_CONFIG_DIR`, else `XDG_CONFIG_HOME` | `~/.config/opencode` |
+| Pi | `PI_CODING_AGENT_DIR` | `~/.pi/agent` |
+| Qwen Code | `QWEN_HOME` | `~/.qwen` |
+
+For example, this command installs into `~/.claude-work`:
+
+```sh
+CLAUDE_CONFIG_DIR=~/.claude-work agent-harness-adapter install --scope user --harness claude
+```
+
+- Each folder has a separate install. To update, check, or uninstall the
+  parts in a folder, set the variable to that folder. To use the default
+  folder, run the command without the variable.
+- A [list of agents](/agent-harness-adapter/reference/config/#the-list-of-agents)
+  in the config applies to every folder. `uninstall --harness` keeps an agent on
+  the list while another of its folders has your setup, and `install` skips an
+  agent whose setup is only in another folder, unless you name the agent with
+  `--harness`.
+- The value must be an absolute path. A command refuses any other value,
+  because such a folder depends on where the agent starts. Only Qwen Code and
+  Pi expand a leading `~` themselves. For the other agents, your shell must
+  expand it.
+- If `COPILOT_HOME` is set, even to `~/.copilot`, Copilot doesn't load
+  `~/.agents/skills`, so `install` writes Copilot's skills to `skills` in the
+  folder that the variable gives.
+- Two agents can use one folder, such as with the same path in
+  `CLAUDE_CONFIG_DIR` and `QWEN_HOME`. Claude Code and Qwen Code then have
+  [one settings file](#two-agents-with-one-file).
+- Your sources and the config stay under `~/.agents`, and every folder gets
+  the same content.
+- A part in a place that no variable moves, such as `~/.agents/skills`, stays
+  until you uninstall from the last folder whose agent uses it (`kept … used by
+  codex@.codex-work`).
+- Kilo Code loads its global folder as well as the one given by
+  `KILO_CONFIG_DIR`. The global folder is in `XDG_CONFIG_HOME` if that
+  variable is set, or else is the default folder. If both folders contain the
+  parts, a hook runs twice, and `install` warns you.
 
 ## Shared content
 
@@ -49,9 +108,11 @@ When an agent could load something twice, the install warns.
 
 `status` exits with code 1 when any part is not `current`, `shared`, or
 `skipped`: a copy out of date, a part missing, or a file edited by hand. It also
-exits with 1 when a file that an install creates for an agent is missing, such
-as the `CLAUDE.md` that imports `AGENTS.md`, which its JSON lists under
-`pending`. CI can use it to check that every agent's copy is current.
+exits with 1 when your setup is installed in an agent that the config's list
+leaves out, or isn't installed in an agent on the list, and when a file that an install creates for an agent is missing, such
+as the `CLAUDE.md` that imports `AGENTS.md`. The JSON of `status` lists such a
+file under `pending`. CI can use `status` to check that every agent's copy is
+current.
 
 ## Edits and uninstall
 
@@ -60,16 +121,145 @@ as the `CLAUDE.md` that imports `AGENTS.md`, which its JSON lists under
   hooks beside them stay.
 - A part changed by hand is `edited`. `diff` shows how it differs.
   `install --force <part>` overwrites it (`--force all` overwrites every
-  part), and `uninstall --force` removes it.
+  part).
+- `uninstall --force` removes an `edited` part, but can leave a changed file
+  [behind a link](#a-folder-or-file-replaced-by-a-link). It also leaves a skill,
+  an agent, or another whole file that you wrote before the first `install`, if
+  its text differs from that in your sources. A plain `uninstall` leaves the part,
+  but takes the agent out of the
+  [record](/agent-harness-adapter/how-it-works/), so a later
+  `uninstall --force` leaves the MCP servers, the permissions, and the changed
+  files in the part. If you don't need them, delete them by hand. A warning gives
+  each file.
 - `uninstall` takes out what it wrote, then removes the files and folders
-  left empty. It leaves a `CLAUDE.md` created by `install` with only the
-  line `@AGENTS.md`, which Claude Code needs to load `AGENTS.md`
+  left empty. If an instructions or settings file left empty is a symbolic
+  link, `uninstall` keeps the link and the file to which it leads, which is
+  then empty or contains only `{}`. `uninstall` leaves a `CLAUDE.md`
+  created by `install` with only the line `@AGENTS.md`, which Claude Code
+  needs to load `AGENTS.md`
   ([Harnesses](/agent-harness-adapter/reference/harnesses/)). Content that
   another installed agent still reads stays (`kept … used by <agent>`).
-  `AGENTS.md`, `.agents/`, and the config are never removed.
+  When another agent shared what `uninstall` removes, and then needs its own
+  part, `uninstall` writes that part, and lists it under that agent.
+  Where an agent needs them to load another tool's block, `uninstall` keeps
+  the line `@AGENTS.md` for Claude Code, and the file names in
+  `context.fileName` for Gemini CLI and Qwen Code, unless you take the agent
+  off the list. If Gemini CLI or Qwen Code stays on the list but no longer
+  loads another tool's block, a note tells you to run that tool's install
+  again.
+  If you added a file to a list that `install` wrote to `context.fileName`,
+  `uninstall` leaves your file's name and the names of the agent's default
+  files, such as `GEMINI.md`, because the agent loads only the files on that
+  list.
+  `AGENTS.md`, `.agents/`, and the config are never removed, and with
+  `--harness`, `uninstall` also removes the agent from the config's list.
 - A refused install writes nothing, and every write is atomic and only made
   when the content changes.
 - To leave parts out, list them for each agent in `.agents/config.toml`, as
   `[harness.claude] without = ["hooks", "mcp"]`. No command writes that file,
   and a declined part keeps its record, so the part is up to date again when
   you take it off the list.
+
+## A folder or file replaced by a link
+
+You can replace an agent's folder or file with a symbolic link, for example to
+keep `~/.claude` in a folder of dotfiles, or to use one skill from another
+folder. For each skill, agent, and MCP server file behind a link, the record
+gives the place to which the link leads. If you make or change a link after the
+last `install`, the files behind it might be your own, so the adapter handles
+them as follows:
+
+- A file or an MCP server with the content that `install` would write is
+  `current`. The next `install` records its place, and later installs update it.
+  `uninstall` removes it, but if the agent's file is itself a link, it can leave
+  the file to which the link leads, as described below.
+- If you remove or rename a skill or an agent in your sources after an `install`
+  recorded its place, its file in the linked folder stays, with one warning,
+  even with `--force`, unless the record shows that `install` created the file.
+  An `uninstall` leaves the file too. If your sources still contain its text,
+  both commands delete the file. If you don't need a file that stays, delete it
+  by hand.
+- If a file or an MCP server has other content, the part is `edited`, with a
+  warning. `install --force <part>` overwrites the content, and `uninstall`
+  leaves it, even with `--force`.
+- A skill, an agent, or an MCP server that you removed from your sources or your
+  config before an `install` recorded its place stays, with one warning, even
+  with `--force`. If you don't need it, delete it by hand.
+- If an agent's file is a link to the source of your MCP servers, such as
+  `.mcp.json`, no run changes the servers there, not even with `--force`. If the
+  adapter would write the servers in another form for the agent, the part is
+  `edited`, and a warning says how to give the agent a separate file.
+- If you run `install` while an agent's file is a link to the source of your MCP
+  servers, such as `.mcp.json`, and later replace the link with a copy of the
+  source, the servers in the copy count as your own. After you change the
+  source, the part is `edited`, and only `install --force mcp` updates the copy.
+
+After you move an agent's folder and leave a link in its place, run `install`
+before you change your sources. The adapter then updates the files at the new
+place as before.
+
+In a project, the record and the links can come from someone else, such as the
+author of a repository that you cloned. If a link leads out of the project's
+repository, or, with `--scope project`, to a file with `.local.` in its name,
+the record therefore doesn't count for the skills, the agents, the MCP servers,
+and the other entries behind the link, except the hooks. If you change such a
+skill, agent, or MCP server in your sources, the part is `edited` until you run
+`install --force <part>`. An `uninstall` leaves the servers, the permissions,
+and the other entries, and a warning gives the file, unless another installed
+agent uses it. In a linked folder, the `uninstall` still deletes the file of a
+skill or an agent if the file has the text of your sources. If a skill's or an
+agent's file is itself such a link, the `uninstall` deletes only the link.
+
+In a project, an `install` from the project's config
+[changes nothing outside the repository](/agent-harness-adapter/reference/config/#what-a-projects-config-can-change),
+so if your link leads outside the repository and the `install` would write there,
+it stops with an error. A plain `install` doesn't write an `edited` part, so for
+such a part, only `install --force <part>` stops with the error. If you only
+removed content from your sources, the `install` leaves the old content there,
+and a warning says what to delete.
+
+If a skill's, an agent's, or a command's file is itself a link, `uninstall`
+deletes the link. It also deletes the file to which the link leads, even in a
+folder of dotfiles, but only if the record shows that `install` created that
+file and that nobody has changed it since. Otherwise, the file might be your
+own, so it stays, even with `--force`, and a warning gives its place. For
+example, a file that was there before the first `install` stays, even if a later
+`install` updated it. The same applies when `install` removes a file that you
+took out of your sources.
+
+The file also stays if [another agent uses it](#two-agents-with-one-file). If
+another project or scope uses a deleted file, run `install` there to write the
+file again.
+
+Don't move a source, such as `.mcp.json`, to an agent's own path, such as
+`.cursor/mcp.json`. The adapter can't tell the moved file from a copy that
+`install` wrote, so `uninstall` can delete your only copy of the source.
+
+## Two agents with one file
+
+You can give two agents one file through a symbolic link, such as a
+`.qwen/settings.json` that leads to `.claude/settings.json`, or through a
+[variable](#moved-settings-folders) that gives both agents one folder. `install`
+then writes the entries of both agents into the file, and keeps the link, if
+there is one. If you uninstall your setup from one of the agents, the entries and
+the files that the other one uses stay. If a file of the uninstalled agent, such
+as `.opencode/agents/review.md`, is itself a link to one of those files, only the
+link goes, so that the uninstalled agent no longer loads the file.
+
+Where the two agents need different versions of an entry or of a file, the file
+can contain only one version. Factory Droid, for example, needs a `type` in each
+MCP server, and Claude Code doesn't. When one `install` writes for both agents,
+the agent that it lists last gets its version. An `install` for only one of them
+leaves the other's version. Both parts then count as `current`, and `install` and
+`status` print a warning:
+
+```text
+warning: claude: .mcp.json (mcp) has the version of factory, because both agents use one file, and claude might not be able to read it: to give each agent its own file, run uninstall for both agents, replace the link between them with a separate file, and run install again
+```
+
+To choose the version of the other agent, force the part for that agent, for
+example with `install --harness claude --force mcp`. To give each agent its own
+version, run `uninstall` for both agents. Then replace the link with a separate
+file, or give each agent its own folder with the variables, and run `install`
+again. Without the `uninstall`, entries of one agent, such as its hooks, can stay
+in the file of the other.

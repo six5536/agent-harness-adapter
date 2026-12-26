@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import process from "node:process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { inTempFolder, testEnv } from "./lib/test-env.mts";
 import type { Package } from "./lib/cargo-metadata.mts";
 import { featureRuns } from "./rust-every-feature.mts";
 
@@ -21,6 +22,7 @@ function crate(name: string, metadata: unknown = null): Package {
 
 const skip = { coverage: { skip: true } };
 
+// sokf-tests: six5536/rust:#rust-2_ac-1
 test("a subcommand runs over the workspace with every feature", () => {
   assert.deepEqual(featureRuns(["doc", "--no-deps", "--locked"], [crate("lib")]), [
     ["doc", "--no-deps", "--locked", "--workspace", "--all-features"],
@@ -34,6 +36,7 @@ test("the options of the tool stay after the --", () => {
   );
 });
 
+// sokf-tests: six5536/rust:#rust-2_ac-2
 test("a skipped crate runs with its default features, in a run of its own", () => {
   const packages = [crate("lib"), crate("py", skip), crate("node", skip)];
   assert.deepEqual(featureRuns(["clippy", "--all-targets", "--", "-D", "warnings"], packages), [
@@ -63,12 +66,14 @@ test("where every crate is skipped, only the skipped crates run, and a workspace
 
 test("the script stops without a subcommand with its usage, before cargo runs", () => {
   const path = fileURLToPath(new URL("rust-every-feature.mts", import.meta.url));
-  for (const args of [[], ["--locked"]]) {
-    const result = spawnSync(process.execPath, [path, ...args], {
-      encoding: "utf8",
-      env: { ...process.env, PATH: "" },
-    });
-    assert.equal(result.status, 2, args.join(" "));
-    assert.match(result.stderr, /^usage: rust-every-feature\.mts <subcommand>/u);
-  }
+  inTempFolder((dir) => {
+    for (const args of [[], ["--locked"]]) {
+      const result = spawnSync(process.execPath, [path, ...args], {
+        encoding: "utf8",
+        env: { ...testEnv(dir), PATH: "" },
+      });
+      assert.equal(result.status, 2, args.join(" "));
+      assert.match(result.stderr, /^usage: rust-every-feature\.mts <subcommand>/u);
+    }
+  });
 });

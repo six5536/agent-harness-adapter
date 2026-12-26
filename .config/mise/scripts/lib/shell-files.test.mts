@@ -52,6 +52,9 @@ test("batches keeps paths together up to the limit, counting the spaces between 
   assert.deepEqual(batches([]), []);
 });
 
+// sokf-tests: six5536/project-core:#tasks-5_ac-1
+// sokf-tests: six5536/project-core:#tasks-5_ac-2
+// sokf-tests: six5536/project-core:#tasks-5_ac-3
 test("git lists the files that it tracks or would add, and shfmt keeps the shell scripts", () => {
   const { run, calls } = fakeRunner({ status: 0, stdout: "a.sh\0-n.sh\0" });
   assert.deepEqual(listShellFiles(run, undefined, anyFile), {
@@ -151,6 +154,8 @@ console.log(JSON.stringify({ status, files: files.toSorted() }));`;
   return JSON.parse(result.stdout);
 }
 
+// sokf-tests: six5536/project-core:#tasks-5_ac-1
+// sokf-tests: six5536/project-core:#tasks-5_ac-3
 test("the real tools list the tracked and new scripts, and leave out the ignored ones", () => {
   inScratch(
     {

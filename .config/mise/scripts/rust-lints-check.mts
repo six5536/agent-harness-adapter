@@ -16,6 +16,7 @@ export function inherits(text: string): boolean {
   return typeof lints === "object" && "workspace" in lints && lints.workspace === true;
 }
 
+// sokf-implements: six5536/rust:#rust-6_ac-1
 if (import.meta.main) {
   const missing = workspacePackages().filter((c) => !inherits(readFileSync(c.manifest, "utf8")));
   for (const c of missing) {

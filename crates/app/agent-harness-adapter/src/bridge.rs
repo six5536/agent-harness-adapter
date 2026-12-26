@@ -18,11 +18,12 @@ use agent_harness_adapter_core::{
     cli::EXIT_ERRORS,
     harness,
     hook::{Answer, Event, HookInput, ToolKind, emit, wire},
+    integration::Background,
 };
 use clap::Args;
 use serde_json::Value;
 
-use crate::dispatch;
+use crate::{background, dispatch};
 
 // sokf:begin args
 /// `agent-harness-adapter hook`.
@@ -37,22 +38,39 @@ pub struct HookArgs {
     pub tools: Option<ToolKind>,
     /// Run the matching entries of this hooks file, in Claude Code's format,
     /// instead of a command. A relative path is looked for from the hook's
-    /// working directory upwards, and `~/` is the home directory.
-    #[arg(long, value_name = "PATH", conflicts_with_all = ["tool", "tools"])]
+    /// working directory upwards, or, in OpenCode and Kilo Code, in the project
+    /// of the plugin that runs the hook, and `~/` is the home directory.
+    // sokf-implements: AHA-10_AC-16
+    #[arg(long, value_name = "PATH", conflicts_with_all = ["tool", "tools", "command"])]
     pub hooks: Option<String>,
+    /// Run the command, or, with `--hooks`, only the Nth of the event's `async`
+    /// entries, as a background hook: the harness gets the output and the exit
+    /// code unchanged. Give N with `--hooks`, but not with a command.
+    #[arg(long, value_name = "N", num_args = 0..=1, value_parser = clap::value_parser!(u32).range(1..))]
+    #[expect(
+        clippy::option_option,
+        reason = "clap's type for an option whose value is optional"
+    )]
+    pub background: Option<Option<u32>>,
+    /// Like `--background N`, for the event's `asyncRewake` entries, which
+    /// wake the agent when they exit with the code 2.
+    // clap doesn't apply `requires` when the command, which `--hooks` excludes,
+    // is present.
+    #[arg(long, value_name = "N", requires = "hooks", conflicts_with_all = ["background", "command"], value_parser = clap::value_parser!(u32).range(1..))]
+    pub wake: Option<u32>,
     /// The harness that runs the hook, for example claude.
     pub harness: String,
     /// The event, for example pre-tool.
     pub event: String,
-    /// The command and its arguments, after `--`.
+    /// The command and its arguments, after `--`. Not with `--hooks`.
     #[arg(last = true, required_unless_present = "hooks", value_name = "COMMAND")]
     pub command: Vec<OsString>,
 }
 // sokf:end args
 
 /// Run one hook: pass the process's stdin to the command or to the entries
-/// of the hooks file, and give their answer back in the harness's form.
-/// Returns the exit code.
+/// of the hooks file, and give their answer back in the harness's form, or, for
+/// a background hook, the command's output unchanged. Returns the exit code.
 pub fn run(args: &HookArgs) -> io::Result<u8> {
     let mut input = String::new();
     // If the harness sends nothing, or something that can't be read or
@@ -63,8 +81,25 @@ pub fn run(args: &HookArgs) -> io::Result<u8> {
     let Some((h, event)) = target(args, &mut err)? else {
         return Ok(EXIT_ERRORS);
     };
+    let only = match (args.background, args.wake) {
+        (Some(Some(n)), _) => Some((Background::Run, n)),
+        (_, Some(n)) => Some((Background::Wake, n)),
+        _ => None,
+    };
+    // sokf-implements: AHA-4_AC-6
+    let wrong = match (&args.hooks, args.background) {
+        (Some(_), Some(None)) => Some("with `--hooks`, `--background` needs an entry's number"),
+        (None, Some(Some(_))) => Some("`--background` takes a number only with `--hooks`"),
+        _ => None,
+    };
+    if let Some(wrong) = wrong {
+        writeln!(err, "error: {wrong}")?;
+        return Ok(EXIT_ERRORS);
+    }
     match &args.hooks {
-        Some(hooks) => dispatch::dispatch(hooks, h.as_ref(), event, &input, &mut out, &mut err),
+        Some(hooks) => {
+            dispatch::dispatch(hooks, only, h.as_ref(), event, &input, &mut out, &mut err)
+        }
         None => bridge(args, h.as_ref(), event, &input, &mut out, &mut err),
     }
 }
@@ -100,37 +135,38 @@ fn bridge(
 ) -> io::Result<u8> {
     let input = parse(h, event, text);
     let tool = args.tool.clone().unwrap_or_else(|| name(&args.command[0]));
+    let background = args.background.is_some();
+    if background && background::waits(h, event, &input) {
+        return allow(h, event, &tool, None, stdout, stderr);
+    }
     if other_kind(args.tools, &input) {
-        return answer(
-            h,
-            event,
-            &tool,
-            Answer::Allow { stderr: None },
-            stdout,
-            stderr,
-        );
+        return if background {
+            background::allow(None, stderr)
+        } else {
+            allow(h, event, &tool, None, stdout, stderr)
+        };
     }
     let program = &args.command[0];
     let mut cmd = Command::new(resolve(program));
     cmd.args(&args.command[1..]);
-    match run_child(&mut cmd, &stdin_text(h, &input), None) {
+    let run = if background {
+        background::run
+    } else {
+        run_child
+    };
+    match run(&mut cmd, &stdin_text(h, &input), None) {
         Err(reason) => {
             let reason = format!(
                 "{tool}: could not run `{}`: {reason}\n",
                 program.to_string_lossy()
             );
-            answer(
-                h,
-                event,
-                &tool,
-                Answer::Allow {
-                    stderr: Some(reason),
-                },
-                stdout,
-                stderr,
-            )
+            if background {
+                background::allow(Some(&reason), stderr)
+            } else {
+                allow(h, event, &tool, Some(reason), stdout, stderr)
+            }
         }
-        Ok(ran) if h.id() == "claude" => pass_through(&ran, stdout, stderr),
+        Ok(ran) if background || h.id() == "claude" => pass_through(&ran, stdout, stderr),
         Ok(ran) => {
             let reply = read(event, &tool, &ran);
             for d in &reply.dropped {
@@ -163,8 +199,9 @@ pub(crate) fn read(event: Event, tool: &str, ran: &Ran) -> wire::Reply {
     reply
 }
 
-/// Pass the command's stderr, stdout, and exit code to Claude Code unchanged
-/// (`AHA-2_AC-5`). An exit code outside 0 to 255 becomes 1.
+/// Pass the command's stderr, stdout, and exit code to the harness unchanged,
+/// for Claude Code (`AHA-2_AC-5`) and for a background hook. An exit code
+/// outside 0 to 255 becomes 1.
 // sokf-implements: AHA-2_AC-5
 pub(crate) fn pass_through(
     ran: &Ran,
@@ -204,6 +241,25 @@ pub(crate) fn answer(
         h,
         event,
         Ok::<_, std::convert::Infallible>(answer),
+        stdout,
+        stderr,
+    )
+}
+
+/// Allow in the harness's form, with `note` on stderr.
+pub(crate) fn allow(
+    h: &dyn Harness,
+    event: Event,
+    tool: &str,
+    note: Option<String>,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> io::Result<u8> {
+    answer(
+        h,
+        event,
+        tool,
+        Answer::Allow { stderr: note },
         stdout,
         stderr,
     )

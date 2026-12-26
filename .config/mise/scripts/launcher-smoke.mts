@@ -3,38 +3,11 @@
 
 import { spawnSync } from "node:child_process";
 import type { SpawnSyncReturns } from "node:child_process";
-import {
-  copyFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-} from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
-
-interface Manifest {
-  name: string;
-  bin?: Record<string, string>;
-  os?: string[];
-  cpu?: string[];
-}
-
-function isManifest(value: unknown): value is Manifest {
-  return typeof value === "object" && value !== null && "name" in value;
-}
-
-function read(directory: string): Manifest {
-  const parsed: unknown = JSON.parse(readFileSync(join(directory, "package.json"), "utf8"));
-  if (!isManifest(parsed)) {
-    throw new Error(`${directory}/package.json has no name`);
-  }
-  return parsed;
-}
+import { platformPackages, readManifest } from "./lib/launcher-packages.mts";
 
 function fail(message: string): never {
   console.error(`smoke: ${message}`);
@@ -50,17 +23,22 @@ function run(command: string, args: string[], cwd = "."): SpawnSyncReturns<strin
   return result;
 }
 
+// sokf-implements: six5536/rust-cli-npm:#clinpm-3_ac-5
 function hostPackageDirectory(): string {
-  const found = readdirSync("packages")
-    .map((name) => join("packages", name))
-    .find((directory) => {
-      const manifest = read(directory);
-      return (
-        manifest.os?.includes(process.platform) === true &&
-        manifest.cpu?.includes(process.arch) === true
-      );
-    });
-  return found ?? fail(`no package under packages/ is for ${process.platform}-${process.arch}`);
+  // sokf-implements: six5536/rust-cli-npm:#clinpm-3_ac-6
+  const found = platformPackages().directories.find((directory) => {
+    const manifest = readManifest(directory);
+    return (
+      manifest.os?.includes(process.platform) === true &&
+      manifest.cpu?.includes(process.arch) === true
+    );
+  });
+  return (
+    found ??
+    fail(
+      `the launcher's optionalDependencies list no package under packages/ for ${process.platform}-${process.arch}`,
+    )
+  );
 }
 
 function checkLauncher(
@@ -69,8 +47,9 @@ function checkLauncher(
   binary: string,
   base: string,
 ): void {
-  const launcherName = read(launcherDirectory).name;
-  const hostName = read(hostDirectory).name;
+  const launcherName = readManifest(launcherDirectory).name;
+  const hostName = readManifest(hostDirectory).name;
+  // sokf-implements: six5536/rust-cli-npm:#clinpm-3_ac-1
   const packed = run("npm", [
     "pack",
     `./${launcherDirectory}`,
@@ -98,11 +77,13 @@ function checkLauncher(
   }
 
   const launcher = join(destinations[0] ?? "", "bin", "cli.js");
+  // sokf-implements: six5536/rust-cli-npm:#clinpm-3_ac-2
   const direct = run(binary, ["--version"]);
   const viaLauncher = run(process.execPath, [launcher, "--version"]);
   if (viaLauncher.status !== 0 || viaLauncher.stdout !== direct.stdout) {
     fail(`the launcher printed "${viaLauncher.stdout}${viaLauncher.stderr}" for --version`);
   }
+  // sokf-implements: six5536/rust-cli-npm:#clinpm-3_ac-3
   const directBad = run(binary, ["--definitely-not-a-flag"]);
   const launcherBad = run(process.execPath, [launcher, "--definitely-not-a-flag"]);
   if (directBad.status === 0 || launcherBad.status !== directBad.status) {
@@ -112,12 +93,13 @@ function checkLauncher(
 
 const launcherDirectory = join("packages", "cli");
 const command =
-  Object.keys(read(launcherDirectory).bin ?? {})[0] ?? fail("the launcher has no bin");
+  Object.keys(readManifest(launcherDirectory).bin ?? {})[0] ?? fail("the launcher has no bin");
 const binaryName = process.platform === "win32" ? `${command}.exe` : command;
 const hostDirectory = hostPackageDirectory();
 const staged = join(hostDirectory, "bin", binaryName);
 const stagedHere = !existsSync(staged);
 
+// sokf-implements: six5536/rust-cli-npm:#clinpm-3_ac-4
 if (stagedHere) {
   const built = spawnSync("cargo", ["build", "--release", "--locked", "--bin", command], {
     stdio: "inherit",

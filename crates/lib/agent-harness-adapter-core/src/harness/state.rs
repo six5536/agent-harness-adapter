@@ -1,7 +1,7 @@
 //! The state of a part, from a comparison of its content with the tool's by
 //! meaning, and the value that the record keeps for a content.
 
-use std::{collections::BTreeMap, path::Path};
+use std::collections::BTreeMap;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -10,9 +10,9 @@ use crate::{
     Result,
     fs::read_text,
     harness::{
-        Markers, meaning,
+        Context, Markers, meaning,
         meaning::{Unusable, Vouch},
-        merge::observe_entries,
+        merge::{digest, observe_entries},
         part::{Kind, Part},
         record::Recorded,
     },
@@ -38,9 +38,13 @@ pub enum State {
     Current,
     /// Differs from the tool's content and matches the recorded value: the
     /// tool wrote the content, and the tool's content has changed since.
+    /// A part that isn't edited is also stale when content that the tool
+    /// wrote for it, and no longer writes, is still there and unchanged, or
+    /// when one of its files lacks the permission to execute that its source
+    /// has.
     Stale,
-    /// Differs from both, or is present without a recorded value that can
-    /// vouch for it.
+    /// Differs from the tool's content and from the recorded value, or is
+    /// present without a recorded value that can vouch for it.
     Edited,
 }
 // sokf:end state
@@ -115,10 +119,15 @@ pub(crate) fn expected(part: &Part) -> Found {
     }
 }
 
-/// Reads a part's content at `path`, relative to `root`, by the part's
-/// kind. Returns a refusal for a `merge` file that doesn't parse.
-pub(crate) fn observe(root: &Path, part: &Part, path: &str, markers: &Markers) -> Result<Observed> {
-    let fs_path = root.join(path);
+/// Reads a part's content at the location `path` in the context `cx`, by the
+/// part's kind. Returns a refusal for a `merge` file that doesn't parse.
+pub(crate) fn observe(
+    cx: &Context,
+    part: &Part,
+    path: &str,
+    markers: &Markers,
+) -> Result<Observed> {
+    let fs_path = cx.path(path);
     Ok(match &part.kind {
         // Only the files that exist. A part with some of its files missing
         // differs from the tool's content, so that an edited file among the
@@ -168,14 +177,6 @@ enum Prints {
     Files(Vec<(String, same_same::Fingerprint)>),
 }
 
-/// A merge part's entries as compact JSON with the keys of each object
-/// sorted, whose plain hash the record keeps.
-fn entries_text(entries: &[Value]) -> String {
-    let mut value = Value::Array(entries.to_vec());
-    value.sort_all_objects();
-    value.to_string()
-}
-
 /// The fingerprints of a content: each file's in the format chosen by its
 /// name, a block's as a fragment in the format chosen by its file's name,
 /// an external text's by its bytes, and the plain hash of a merge part's
@@ -189,7 +190,7 @@ fn prints(content: &Found) -> Prints {
                 .collect(),
         ),
         Found::Block { file, text } => Prints::One(meaning::block(file, text)),
-        Found::Entries(entries) => Prints::One(meaning::plain(entries_text(entries).as_bytes())),
+        Found::Entries(entries) => Prints::One(digest(&Value::Array(entries.clone()))),
         Found::Text(text) => Prints::One(meaning::text(text)),
     }
 }
@@ -316,6 +317,18 @@ pub(crate) fn hash(content: &Found) -> Recorded {
                 .collect::<BTreeMap<_, _>>(),
         ),
     }
+}
+
+/// Whether `recorded` is the value of `content`. `false` for a value that the
+/// library can't compare.
+pub(crate) fn holds(recorded: &Recorded, content: &Found) -> bool {
+    vouch(recorded, &prints(content), content) == Vouch::Holds
+}
+
+/// Whether `recorded` is the value of content other than `content`. `false`
+/// for a value that the library can't compare.
+pub(crate) fn differs(recorded: &Recorded, content: &Found) -> bool {
+    vouch(recorded, &prints(content), content) == Vouch::Differs
 }
 
 #[cfg(test)]

@@ -42,6 +42,9 @@ description: Reviews a change.
 Review the diff for bugs.
 ```
 
+You can keep a document beside your subagents, such as a `README.md`. A Markdown
+file whose first line isn't `---` has no frontmatter, so no agent gets it.
+
 No agent reads `.agents/agents` yet, so each gets a copy in its own folder
 (`.claude/agents`, `.cursor/agents`, `.opencode/agents`, …), with every
 frontmatter key kept. Codex gets `.codex/agents/<name>.toml`. Pi has no

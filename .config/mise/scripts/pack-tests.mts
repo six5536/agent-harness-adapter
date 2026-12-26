@@ -98,15 +98,18 @@ export function packTests(pack: string, report: PackReport[], env: Env): PackTes
   const ids = asked(env);
   const known = new Set(report.map((entry) => entry.name));
   const unknown = ids.filter((id) => id !== "all" && !known.has(id));
+  // sokf-implements: six5536/project-core:#tasks-4_ac-7
   if (unknown.length > 0) {
     throw new RangeError(
       `PACK_TESTS names ${unknown.join(", ")}, which pakf status doesn't report; it holds all, or pack ids that commas separate`,
     );
   }
+  // sokf-implements: six5536/project-core:#tasks-4_ac-4
   if (ids.includes("all") || ids.includes(pack)) {
     return { run: true };
   }
   const entry = report.find((candidate) => candidate.name === pack);
+  // sokf-implements: six5536/project-core:#tasks-4_ac-6
   if (entry === undefined) {
     return {
       run: true,
@@ -114,10 +117,13 @@ export function packTests(pack: string, report: PackReport[], env: Env): PackTes
     };
   }
   // A document doesn't count, because the tests read no document.
+  // sokf-implements: six5536/project-core:#tasks-4_ac-2
   const code = entry.files.filter((file) => DIFFERS.has(file.state) && !isDocument(file.path));
   if (code.some((file) => !isEditableEdit(file))) {
     return { run: true };
   }
+  // sokf-implements: six5536/project-core:#tasks-4_ac-1
+  // sokf-implements: six5536/project-core:#tasks-4_ac-8
   const editable =
     code.length === 0 ? "" : ` other than the editable ${code.map((file) => file.path).join(", ")}`;
   return {
@@ -131,6 +137,7 @@ function messageOf(error: unknown): string {
 }
 
 // Reads the report of pakf, which lib/npm-tool.mts runs through a shell on Windows.
+// sokf-implements: six5536/project-core:#tasks-4_ac-5
 function readReport(pack: string): PackReport[] {
   const status = runNpmTool("pakf", ["status", "--json"], { maxBuffer: 2 ** 26 });
   const failure = `pakf failed to report the state of the files of ${pack}`;
@@ -167,6 +174,7 @@ function main(): number {
     return 1;
   }
   if (!tests.run) {
+    // sokf-implements: six5536/project-core:#tasks-4_ac-3
     console.log(tests.skipped);
     return 0;
   }

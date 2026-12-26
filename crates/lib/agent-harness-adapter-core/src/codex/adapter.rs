@@ -17,9 +17,9 @@ use crate::{
         parts::{self, GroupHooks},
         protocol, toml_out,
     },
-    harness::{Context, Harness, Part, PartResult, Reads, Scope},
+    harness::{Context, FolderVariable, Harness, Part, PartResult, Reads, Scope},
     hook::{Answer, Event, HookInput, Output, ToolCall, ToolKind, claude_names},
-    integration::{Integration, Item, McpServer, Transport},
+    integration::{Background, Integration, Item, McpServer, Transport},
 };
 
 /// OpenAI Codex CLI (`codex`).
@@ -125,6 +125,16 @@ impl Harness for Codex {
         &Event::ALL
     }
 
+    /// Hooks that only run in the background, at every event but the
+    /// session's end, where Codex runs each hook as an ordinary one.
+    // sokf-implements: HAR-2_AC-8
+    fn background_hooks(&self, event: Event) -> &[Background] {
+        match event {
+            Event::SessionEnd => &[],
+            _ => &[Background::Run],
+        }
+    }
+
     // sokf-implements: HAR-15_AC-1
     fn program(&self) -> Option<&str> {
         Some("codex")
@@ -137,6 +147,16 @@ impl Harness for Codex {
     // sokf-implements: HAR-2_AC-1
     fn scopes(&self) -> &[Scope] {
         &[Scope::Project, Scope::User]
+    }
+
+    // sokf-implements: HAR-18_AC-5
+    fn default_user_folder(&self) -> Option<&str> {
+        Some(".codex")
+    }
+
+    // sokf-implements: HAR-18_AC-1
+    fn folder_variables(&self) -> &[FolderVariable] {
+        const { &[FolderVariable::new("CODEX_HOME", ".codex")] }
     }
 
     // sokf-implements: HAR-16_AC-2

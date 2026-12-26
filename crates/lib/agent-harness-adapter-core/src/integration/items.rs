@@ -1,14 +1,11 @@
 //! The items of an integration, and the standard renderings shared by
 //! several harnesses.
 
-use std::{fmt::Write as _, time::Duration};
+use std::fmt::Write as _;
 
 use serde_json::{Map, Value, json};
 
-use crate::{
-    harness::{self, EntryMatch},
-    hook::{Event, ToolKind},
-};
+use crate::harness;
 
 /// `text` in double quotes, with JSON's escapes, and with escapes for the
 /// characters that a YAML 1.1 reader reads as a line break inside quotes:
@@ -38,218 +35,6 @@ pub(super) fn yaml_scalar(text: &str) -> String {
     } else {
         quoted
     }
-}
-
-/// A hook: an event, and the command run by a harness for it.
-///
-/// The command is any command line. The harness id replaces each
-/// `{harness}` in it, and the event's name replaces each `{event}`. Both
-/// placeholders can appear anywhere, in any order, or not at all. `{{` and
-/// `}}` give literal braces.
-// sokf-implements: KIT-11_AC-2
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Hook {
-    event: Event,
-    template: String,
-    kind: Option<ToolKind>,
-    tool: Option<String>,
-    timeout: Option<Duration>,
-    owned: Option<EntryMatch>,
-    overrides: Vec<(String, String)>,
-}
-
-impl Hook {
-    /// A hook that runs the command template `command` on `event`.
-    pub fn new(event: Event, command: impl Into<String>) -> Self {
-        Hook {
-            event,
-            template: command.into(),
-            kind: None,
-            tool: None,
-            timeout: None,
-            owned: None,
-            overrides: Vec::new(),
-        }
-    }
-
-    /// The hook with the command template `command` for the harness
-    /// `harness` instead of the hook's template, such as a template with a
-    /// path through an environment variable that only that harness sets. It
-    /// replaces any earlier template for the same harness.
-    #[must_use]
-    pub fn command_for(mut self, harness: impl Into<String>, command: impl Into<String>) -> Self {
-        let harness = harness.into();
-        self.overrides.retain(|(h, _)| *h != harness);
-        self.overrides.push((harness, command.into()));
-        self
-    }
-
-    /// The hook, limited to tool calls of `kind`, at pre tool and post tool.
-    /// A harness that can match tool names installs the kind as the hook's
-    /// matcher. Any other harness runs the hook for every tool, and the hook
-    /// checks [`HookInput::tool`](crate::hook::HookInput::tool). It
-    /// replaces a tool set by [`Hook::tool`].
-    #[must_use]
-    pub fn tools(mut self, kind: ToolKind) -> Self {
-        self.kind = Some(kind);
-        self.tool = None;
-        self
-    }
-
-    /// The hook, limited to the tool that Claude Code names `name`, such as
-    /// `SubagentHandback`, at pre tool and post tool. A harness that has a
-    /// matcher for the tool
-    /// ([`Harness::tool_matcher`](crate::harness::Harness::tool_matcher))
-    /// installs that matcher as the hook's matcher, and every other harness
-    /// leaves the hook out ([`Hook::left_out_by`]). An empty name matches no
-    /// tool, so every harness leaves the hook out. It replaces a kind set
-    /// by [`Hook::tools`].
-    // sokf-implements: KIT-11_AC-10
-    #[must_use]
-    pub fn tool(mut self, name: impl Into<String>) -> Self {
-        self.tool = Some(name.into());
-        self.kind = None;
-        self
-    }
-
-    /// The hook with a timeout.
-    #[must_use]
-    pub fn timeout(mut self, timeout: Duration) -> Self {
-        self.timeout = Some(timeout);
-        self
-    }
-
-    /// The hook with `owned` as the match of its entries in a harness's
-    /// file, instead of the default: an entry is the hook's when `owned`
-    /// matches its command (see
-    /// [`Integration::hook_owner`](crate::integration::Integration::hook_owner)).
-    #[must_use]
-    pub fn owned(mut self, owned: EntryMatch) -> Self {
-        self.owned = Some(owned);
-        self
-    }
-
-    /// The event.
-    pub fn event(&self) -> Event {
-        self.event
-    }
-
-    /// The command template as given.
-    pub fn template(&self) -> &str {
-        &self.template
-    }
-
-    /// The template run by `harness`: the harness's own, else the hook's.
-    pub fn template_for(&self, harness: &str) -> &str {
-        self.overrides
-            .iter()
-            .find(|(h, _)| h == harness)
-            .map_or(&self.template, |(_, t)| t)
-    }
-
-    /// The command run by `harness`, with its placeholders filled and its
-    /// braces unescaped.
-    pub fn command(&self, harness: &str) -> String {
-        fill(self.template_for(harness), harness, self.event.as_str())
-    }
-
-    /// The kind of tool call to which the hook is limited.
-    pub fn tool_kind(&self) -> Option<ToolKind> {
-        self.kind
-    }
-
-    /// Claude Code's name for the tool to which the hook is limited.
-    pub fn tool_name(&self) -> Option<&str> {
-        self.tool.as_deref()
-    }
-
-    /// Whether `harness` leaves the hook out of its files: at pre tool and
-    /// post tool, when the hook is limited to a named tool ([`Hook::tool`])
-    /// for which
-    /// [`Harness::tool_matcher`](crate::harness::Harness::tool_matcher)
-    /// gives no matcher. A harness's `render` leaves out each such hook, and
-    /// an install's note says so.
-    // sokf-implements: KIT-11_AC-10
-    pub fn left_out_by(&self, harness: &dyn harness::Harness) -> bool {
-        self.lacks_matcher(|name| harness.tool_matcher(name).is_some())
-    }
-
-    /// Whether a harness leaves the hook out, by the rule of
-    /// [`Hook::left_out_by`], where `has` is true for exactly the named
-    /// tools that the harness has a matcher for.
-    pub(crate) fn lacks_matcher(&self, has: impl Fn(&str) -> bool) -> bool {
-        matches!(self.event, Event::PreTool | Event::PostTool)
-            && self.tool.as_deref().is_some_and(|name| !has(name))
-    }
-
-    /// The timeout.
-    pub fn timeout_value(&self) -> Option<Duration> {
-        self.timeout
-    }
-
-    /// The entry match set on this hook.
-    pub fn owned_by(&self) -> Option<&EntryMatch> {
-        self.owned.as_ref()
-    }
-
-    /// For each template, the hook's and then each harness's own, its text
-    /// before its first placeholder, unescaped, or the whole template when it
-    /// has none.
-    pub(crate) fn prefixes(&self) -> Vec<String> {
-        std::iter::once(self.template.as_str())
-            .chain(self.overrides.iter().map(|(_, t)| t.as_str()))
-            .map(prefix)
-            .collect()
-    }
-}
-
-/// `template`'s text before its first placeholder, unescaped.
-fn prefix(template: &str) -> String {
-    let mut out = String::new();
-    let mut rest = template;
-    while !rest.is_empty() {
-        if let Some(r) = rest.strip_prefix("{{") {
-            out.push('{');
-            rest = r;
-        } else if let Some(r) = rest.strip_prefix("}}") {
-            out.push('}');
-            rest = r;
-        } else if rest.starts_with("{harness}") || rest.starts_with("{event}") {
-            break;
-        } else {
-            let c = rest.chars().next().expect("not empty");
-            out.push(c);
-            rest = &rest[c.len_utf8()..];
-        }
-    }
-    out
-}
-
-/// `template` with `{harness}` and `{event}` replaced, and `{{` and `}}`
-/// unescaped. Any other brace stays as written.
-fn fill(template: &str, harness: &str, event: &str) -> String {
-    let mut out = String::new();
-    let mut rest = template;
-    while !rest.is_empty() {
-        if let Some(r) = rest.strip_prefix("{{") {
-            out.push('{');
-            rest = r;
-        } else if let Some(r) = rest.strip_prefix("}}") {
-            out.push('}');
-            rest = r;
-        } else if let Some(r) = rest.strip_prefix("{harness}") {
-            out.push_str(harness);
-            rest = r;
-        } else if let Some(r) = rest.strip_prefix("{event}") {
-            out.push_str(event);
-            rest = r;
-        } else {
-            let c = rest.chars().next().expect("not empty");
-            out.push(c);
-            rest = &rest[c.len_utf8()..];
-        }
-    }
-    out
 }
 
 /// How a harness connects to an MCP server.
@@ -397,6 +182,17 @@ impl Agent {
         }
     }
 
+    /// Whether `text`, the text of a Markdown file among the agents, is a
+    /// document, such as a `README.md`, and not an agent: its first line isn't
+    /// `---`. A text with a byte order mark before the `---`, or with spaces after
+    /// it, isn't a document, although [`from_markdown`](Agent::from_markdown)
+    /// refuses the text.
+    // sokf-implements: KIT-17_AC-21
+    pub fn is_document(text: &str) -> bool {
+        let first = text.lines().next().unwrap_or_default();
+        first.trim_start_matches('\u{feff}').trim_end() != "---"
+    }
+
     /// The agent in the Markdown agent `text`, read from the file `path`,
     /// which error messages give. The agent's name is the frontmatter's
     /// `name`, else the file's stem. Its description is the frontmatter's
@@ -405,8 +201,10 @@ impl Agent {
     ///
     /// # Errors
     ///
-    /// [`Error::File`](crate::Error::File) when `text` has no frontmatter.
+    /// [`Error::File`](crate::Error::File) when `text` has no frontmatter, or
+    /// when its frontmatter has no `name` and the file's name isn't valid UTF-8.
     // sokf-implements: KIT-17_AC-10
+    // sokf-implements: KIT-17_AC-20
     pub fn from_markdown(text: &str, path: &std::path::Path) -> crate::Result<Self> {
         let (front, body) = super::skill::split_frontmatter(text).ok_or_else(|| {
             crate::Error::file(
@@ -414,10 +212,18 @@ impl Agent {
                 "no frontmatter between `---` lines at the top",
             )
         })?;
-        let stem = path.file_stem().map(|s| s.to_string_lossy().into_owned());
-        let name = super::skill::field(front, "name")
-            .or(stem)
-            .unwrap_or_default();
+        let name = if let Some(name) = super::skill::field(front, "name") {
+            name
+        } else {
+            let stem = path.file_stem().unwrap_or_default();
+            let stem = stem.to_str().ok_or_else(|| {
+                crate::Error::file(
+                    path.display().to_string(),
+                    "the frontmatter has no `name`, and the file's name is not UTF-8: rename the file",
+                )
+            })?;
+            stem.to_string()
+        };
         let body = body
             .strip_prefix("\r\n")
             .or_else(|| body.strip_prefix('\n'))
@@ -544,34 +350,36 @@ impl Command {
 mod tests {
     use super::*;
 
-    // sokf-tests: KIT-11_AC-10
+    // sokf-tests: KIT-17_AC-21
     #[test]
-    fn a_harness_without_a_matcher_for_a_named_tool_leaves_its_hook_out() {
-        let (claude, gemini) = (&crate::claude::Claude, &crate::gemini::Gemini);
-        let handback = Hook::new(Event::PreTool, "t").tool("SubagentHandback");
-        assert!(!handback.left_out_by(claude));
-        assert!(handback.left_out_by(gemini));
-        let after = Hook::new(Event::PostTool, "t").tool("SubagentHandback");
-        assert!(after.left_out_by(gemini));
-        // Claude Code has no matcher for a name with other characters.
-        assert!(
-            Hook::new(Event::PreTool, "t")
-                .tool("mcp__a__b")
-                .left_out_by(claude)
+    fn the_first_line_makes_a_file_a_document() {
+        for text in [
+            "",
+            "# Agents\n",
+            "\n---\nname: a\n---\n",
+            "----\n",
+            " ---\n",
+        ] {
+            assert!(Agent::is_document(text), "{text:?}");
+        }
+        for text in ["---", "---\n", "---\r\nname: a", "--- \n", "\u{feff}---\n"] {
+            assert!(!Agent::is_document(text), "{text:?}");
+        }
+    }
+
+    // sokf-tests: KIT-17_AC-20
+    #[cfg(unix)]
+    #[test]
+    fn a_file_name_that_is_no_text_gives_no_agent_a_name() {
+        use std::{ffi::OsStr, os::unix::ffi::OsStrExt as _, path::Path};
+        let path = Path::new(OsStr::from_bytes(b"x/a\xff.md"));
+        let e = Agent::from_markdown("---\ndescription: A.\n---\n", path).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "x/a\u{fffd}.md: the frontmatter has no `name`, and the file's name is not UTF-8: rename the file"
         );
-        // A named tool matters only before and after a tool, and a kind
-        // never leaves a hook out.
-        assert!(
-            !Hook::new(Event::Stop, "t")
-                .tool("SubagentHandback")
-                .left_out_by(gemini)
-        );
-        assert!(
-            !Hook::new(Event::PreTool, "t")
-                .tools(ToolKind::Shell)
-                .left_out_by(gemini)
-        );
-        assert!(!Hook::new(Event::PreTool, "t").left_out_by(gemini));
+        let named = Agent::from_markdown("---\nname: b\n---\n", path).unwrap();
+        assert_eq!(named.name(), "b");
     }
 
     // sokf-tests: KIT-17_AC-11
@@ -715,35 +523,6 @@ mod tests {
             // pair by their meaning.
             proptest::prop_assert!(ours == quoted || matches!(answer.method, Method::Meaning { .. }), "{:?}", answer.method);
         }
-    }
-
-    // sokf-tests: KIT-11_AC-2
-    #[test]
-    fn hook_commands_fill_placeholders_anywhere() {
-        let h = Hook::new(Event::Stop, "mytool hook {harness} {event}");
-        assert_eq!(h.command("codex"), "mytool hook codex stop");
-        assert_eq!(h.prefixes()[0], "mytool hook ");
-        let h = Hook::new(Event::PreTool, "guard --event={event} --agent={harness}");
-        assert_eq!(h.command("cursor"), "guard --event=pre-tool --agent=cursor");
-        assert_eq!(h.prefixes()[0], "guard --event=");
-        let h = Hook::new(Event::Stop, "mytool-stop");
-        assert_eq!(h.command("pi"), "mytool-stop");
-        assert_eq!(h.prefixes()[0], "mytool-stop");
-        let h = Hook::new(Event::Stop, "sh -c 'x {{a}} {y}' {event}");
-        assert_eq!(h.command("claude"), "sh -c 'x {a} {y}' stop");
-        assert_eq!(h.prefixes()[0], "sh -c 'x {a} {y}' ");
-        let h = Hook::new(Event::Stop, "{harness}-hook")
-            .tools(ToolKind::Shell)
-            .timeout(Duration::from_secs(5))
-            .owned(EntryMatch::Contains("-hook".into()));
-        assert_eq!(h.prefixes()[0], "");
-        assert_eq!(h.command("gemini"), "gemini-hook");
-        assert_eq!(h.template(), "{harness}-hook");
-        assert_eq!(h.tool_kind(), Some(ToolKind::Shell));
-        assert_eq!(h.timeout_value(), Some(Duration::from_secs(5)));
-        assert_eq!(h.owned_by(), Some(&EntryMatch::Contains("-hook".into())));
-        assert_eq!(h.event(), Event::Stop);
-        assert_eq!(fill("é{event}", "c", "stop"), "éstop");
     }
 
     #[test]

@@ -7,10 +7,14 @@ use serde_json::Value;
 
 use crate::{
     Result,
+    fs::read_text,
     harness::{
-        Scope, State, Tool,
-        install::{Force, run},
+        Bounds, InstallOptions, Scope, State, Tool,
+        examine::Examined,
+        install::{Run, run},
+        leftover::{Fate, For, leftovers},
         meaning,
+        merge::entries_forced,
         state::{Found, Observed, expected, observe},
     },
 };
@@ -27,9 +31,11 @@ pub struct Edit {
     /// The part's name.
     pub part: String,
     /// The file's path, relative to the root and `/`-separated, or the
-    /// location of an external part.
+    /// location of an external part. The path is a whole path when a
+    /// variable moved the harness's folder out of the root.
     pub path: String,
-    /// The text that `install` would write.
+    /// The text that `install` would write, or an empty text for a part
+    /// that the tool no longer declares.
     pub expected: String,
     /// The text found, or an empty text when the file is missing.
     pub found: String,
@@ -45,35 +51,95 @@ pub fn edits<T: Tool + ?Sized, I: IntoIterator<Item = S>, S: AsRef<str>>(
     harnesses: I,
     scope: Scope,
 ) -> Result<Vec<Edit>> {
-    let named: Vec<String> = harnesses
-        .into_iter()
-        .map(|s| s.as_ref().to_string())
-        .collect();
-    let mut run = run(tool, &named, scope, &Force::None)?;
+    edits_within(tool, harnesses, scope, None)
+}
+
+/// [`edits`] of a setup with the limit `bounds`. Returns an error instead of
+/// the text of a file outside the limit.
+pub(crate) fn edits_within<T: Tool + ?Sized, I: IntoIterator<Item = S>, S: AsRef<str>>(
+    tool: &T,
+    harnesses: I,
+    scope: Scope,
+    bounds: Option<Bounds>,
+) -> Result<Vec<Edit>> {
+    let named = harnesses.into_iter().map(|s| s.as_ref().to_string());
+    let options = InstallOptions {
+        bounds,
+        ..InstallOptions::new(named, scope)
+    };
+    let mut run = run(tool, &options)?;
     let shared = run.share()?;
+    let examined = run.examine(&shared)?;
+    let left = leftovers(&run, &shared, &examined, For::Install, |_, _, _| false);
     let mut out = Vec::new();
-    for e in run.examine(&shared)? {
-        let m = &run.members[e.member];
-        if !m.named || e.state != State::Edited {
-            continue;
+    for (i, m) in run.members.iter().enumerate().filter(|(_, m)| m.named) {
+        let id = m.harness.id();
+        for e in examined
+            .iter()
+            .filter(|e| e.member == i && e.state == State::Edited)
+        {
+            let found = match observe(&run.cx, &e.observed_part(), &e.path, &run.markers)? {
+                Observed::Present(f) => Some(f),
+                Observed::Absent => None,
+            };
+            let (want, found) = match rule_entries(&run, e)? {
+                Some((want, found)) => (want, Some(found)),
+                None => (expected(e.part), found),
+            };
+            for text in texts(&e.path, want, found) {
+                if !text.same {
+                    run.check_shown(e, &text.path)?;
+                    out.push(Edit {
+                        harness: id.to_string(),
+                        part: e.part.name().to_string(),
+                        path: text.path,
+                        expected: text.expected,
+                        found: text.found,
+                    });
+                }
+            }
         }
-        let found = match observe(&run.cx.root, e.part, &e.path, &run.markers)? {
-            Observed::Present(f) => Some(f),
-            Observed::Absent => None,
-        };
-        for text in texts(&e.path, expected(e.part), found) {
-            if !text.same {
-                out.push(Edit {
-                    harness: m.harness.id().to_string(),
-                    part: e.part.name().to_string(),
-                    path: text.path,
-                    expected: text.expected,
-                    found: text.found,
-                });
+        // A forced install removes a part that the tool no longer declares,
+        // so the expected text of such a part is empty.
+        for part in left.report_dropped(i, For::Install, false).0 {
+            if part.state != State::Edited {
+                continue;
+            }
+            for l in left.of(i, &part.part) {
+                let mut texts: Vec<(String, String)> = Vec::new();
+                for p in l.pieces.iter().filter(|p| p.fate == Fate::Changed) {
+                    let path = l.file(p);
+                    // The changed entries of one file are one edit.
+                    match texts.iter_mut().find(|(file, _)| *file == path) {
+                        Some((_, found)) => found.push_str(&p.found),
+                        None => texts.push((path, p.found.clone())),
+                    }
+                }
+                out.extend(texts.into_iter().map(|(path, found)| Edit {
+                    harness: id.to_string(),
+                    part: part.part.clone(),
+                    path,
+                    expected: String::new(),
+                    found,
+                }));
             }
         }
     }
     Ok(out)
+}
+
+/// The entries that a forced install would leave for `e`, and those that the
+/// file has now, for a merge part with ordered rules, whose effects in the file
+/// can be the user's. `None` for another part, or for a file that is absent.
+fn rule_entries(run: &Run, e: &Examined<'_>) -> Result<Option<(Found, Found)>> {
+    if !e.merged.has_rules() {
+        return Ok(None);
+    }
+    let Some(text) = read_text(&run.cx.path(&e.path))? else {
+        return Ok(None);
+    };
+    let (want, found) = entries_forced(&e.path, &text, &e.merged.write)?;
+    Ok(Some((Found::Entries(want), Found::Entries(found))))
 }
 
 /// One file's path, its expected text, its found text, and whether the two

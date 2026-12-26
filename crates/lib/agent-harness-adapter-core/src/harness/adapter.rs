@@ -10,9 +10,11 @@ use std::{
 
 use crate::{
     Result,
-    harness::{Part, PartResult, Scope},
+    fs::{read_text, without_parents},
+    harness::{FolderVariable, Folders, Part, PartResult, Remarks, Scope},
     hook::{Answer, Event, HookInput, Output, ToolCall, claude_names},
-    integration::{Integration, Item},
+    integration::{Background, Integration, Item},
+    manifest::OwnSetup,
 };
 
 // sokf:begin harness
@@ -62,6 +64,15 @@ pub trait Harness: Debug + Send + Sync {
         None
     }
 
+    /// The kinds of background hook that the harness has at `event`. An install
+    /// leaves out each background hook of any other kind before the harness
+    /// renders the integration, because the harness would run the hook as an
+    /// ordinary one, which the agent waits for. By default, none.
+    // sokf-implements: KIT-18_AC-5
+    fn background_hooks(&self, _event: Event) -> &[Background] {
+        &[]
+    }
+
     /// Whether `render` writes the integration's denied commands
     /// ([`Integration::denied_commands`]) as deny rules in the harness's
     /// permissions part. If this is false, an install notes that the
@@ -88,6 +99,25 @@ pub trait Harness: Debug + Send + Sync {
         Vec::new()
     }
 
+    /// What to tell the user about the harness's files after an install at
+    /// `cx`, such as a rule in them that undoes a denied command of
+    /// `integration`. `parts` are the results of the harness's parts. `after`
+    /// takes the path of a file relative to the root, and returns the file's
+    /// text as the install leaves it, or `None` when the file is absent. A
+    /// status calls this method too, with the files as they are, and gives only
+    /// the [`Remarks::status_warnings`]. By default, there are no remarks.
+    // sokf-implements: KIT-20_AC-6
+    fn remarks(
+        &self,
+        cx: &Context,
+        integration: &Integration,
+        parts: &[PartResult],
+        after: &dyn Fn(&str) -> Option<String>,
+    ) -> Remarks {
+        let _ = (cx, integration, parts, after);
+        Remarks::default()
+    }
+
     /// The files needed by the harness to load `parts`, which an install at
     /// `cx` creates if they are absent. `parts` are the parts of the
     /// harness's profile not declined by the user. For example, Claude
@@ -102,13 +132,13 @@ pub trait Harness: Debug + Send + Sync {
         Vec::new()
     }
 
-    /// The companion files kept by an uninstall at `cx`, so that the harness
-    /// still loads what the uninstall leaves for other tools. For example,
-    /// Claude Code needs a `CLAUDE.md` that imports `AGENTS.md` when
-    /// `AGENTS.md` still contains another tool's block. Given a path relative
-    /// to the root, `before` returns the file's text before the uninstall,
-    /// and `after` the text planned for the file by the uninstall. Each
-    /// returns `None` when the file is absent at that point. By default,
+    /// The companion files kept at `cx` by an uninstall, or by an install that
+    /// removes content, so that the harness still loads what the run leaves
+    /// for other tools. For example, Claude Code needs a `CLAUDE.md` that
+    /// imports `AGENTS.md` when `AGENTS.md` still contains another tool's
+    /// block. Given a path relative to the root, `before` returns the file's
+    /// text before the run, and `after` the file's text as the run leaves it.
+    /// Each returns `None` when the file is absent at that point. By default,
     /// none.
     // sokf-implements: HAR-1_AC-10
     fn kept_companions(
@@ -117,6 +147,25 @@ pub trait Harness: Debug + Send + Sync {
         before: &dyn Fn(&str) -> Option<String>,
         after: &dyn Fn(&str) -> Option<String>,
     ) -> Vec<Companion> {
+        let _ = (cx, before, after);
+        Vec::new()
+    }
+
+    /// A note for each other tool whose block the harness loaded before an
+    /// install or an uninstall at `cx`, but loads from no file after the run,
+    /// so that the user knows which tool to install again. An install can also
+    /// give a note about the project's own instructions, or about the user's
+    /// own text. `before` and `after` return the same texts as for
+    /// [`Harness::kept_companions`], except that the texts of `after` include
+    /// the companion files kept by the run, and the changes made by the later
+    /// plans of an install. By default, none.
+    // sokf-implements: HAR-14_AC-11
+    fn lost_blocks(
+        &self,
+        cx: &Context,
+        before: &dyn Fn(&str) -> Option<String>,
+        after: &dyn Fn(&str) -> Option<String>,
+    ) -> Vec<String> {
         let _ = (cx, before, after);
         Vec::new()
     }
@@ -134,6 +183,38 @@ pub trait Harness: Debug + Send + Sync {
     /// named after its kind.
     fn claude_tool(&self, call: &ToolCall) -> ToolCall {
         claude_names::by_kind(call)
+    }
+
+    /// The harness's default folder at the user scope, relative to the home
+    /// directory, such as `.claude`. A tool gets the folder in use from
+    /// [`user_folder`](crate::harness::user_folder). By default, `None`.
+    // sokf-implements: KIT-29_AC-12
+    fn default_user_folder(&self) -> Option<&str> {
+        None
+    }
+
+    /// The variables of the environment with which a user moves the
+    /// harness's folders at the user scope, such as `CLAUDE_CONFIG_DIR` for
+    /// `.claude`. The harness's other methods give only default locations,
+    /// and the library replaces them with those in the moved folders. When
+    /// several variables move the same folder, only the first one that is
+    /// set and not empty counts. The first variable moves the harness's main
+    /// folder. The name of the harness's table in the record contains that
+    /// folder when it is moved. By default, none.
+    // sokf-implements: KIT-29_AC-1
+    fn folder_variables(&self) -> &[FolderVariable] {
+        &[]
+    }
+
+    /// The files among which the harness chooses one for its block of `item`
+    /// at `scope`, in the order in which it looks for them. The record of a
+    /// version up to 0.7.1 doesn't give the place of a block, so the library
+    /// looks for the block in these files. By default, none, and the library
+    /// looks only where the harness has the part now.
+    // sokf-implements: KIT-30_AC-11
+    fn earlier_locations(&self, item: Item, scope: Scope) -> Vec<String> {
+        let _ = (item, scope);
+        Vec::new()
     }
 
     /// Whether the files under the root of `cx`, such as the harness's own
@@ -163,13 +244,30 @@ pub struct Context {
     /// The home directory, when known. A setting of a project can be in a
     /// file there.
     pub user_root: Option<PathBuf>,
-    /// The locations, relative to the root, where the other harnesses of
-    /// the run render their parts that the user didn't decline, as they
-    /// render them at a context with this set empty. These are the locations
-    /// that an install can create besides the harness's own parts. A
-    /// location that a harness chooses because of this set isn't in it.
-    /// Empty outside a run.
+    /// The locations where the other harnesses of the run render their parts
+    /// that the user didn't decline, as they render them at a context with
+    /// this set empty. A location is relative to the root, or a whole path
+    /// when a variable moved the harness's folder out of the root. These are
+    /// the locations that an install can create besides the harness's own
+    /// parts. A location that a harness chooses because of this set isn't
+    /// in it. Empty outside a run.
     pub rendered: BTreeSet<String>,
+    /// The harness's folders moved by a variable. Empty outside a run.
+    pub(crate) folders: Folders,
+    /// The location of a settings file, and the text that a harness reads
+    /// instead of the file's own. For the choice of the shared locations, this
+    /// is the file's text without the tool's entries. For the choice of the
+    /// context file names to keep, it is the file's text as the run leaves it.
+    /// `None` outside these choices.
+    pub(crate) replaced: Option<(String, String)>,
+    /// Whether the run is an install that still gives the harness the tool's
+    /// instructions, in any form. Always false outside
+    /// [`Harness::kept_companions`].
+    pub(crate) still_instructed: bool,
+    /// The project's own setup, when the run created a file at the project
+    /// scope and the library can read the project's config. Always `None`
+    /// outside [`Harness::lost_blocks`].
+    pub(crate) own_setup: Option<OwnSetup>,
 }
 // sokf:end context
 
@@ -187,13 +285,62 @@ impl Context {
             root: root.into(),
             user_root,
             rendered: BTreeSet::new(),
+            folders: Folders::default(),
+            replaced: None,
+            still_instructed: false,
+            own_setup: None,
         }
     }
 
-    /// `rel`, a `/`-separated path relative to the root, as a path under
-    /// the root.
+    /// The context for a harness whose moved folders are `folders`.
+    pub(crate) fn with_folders(&self, folders: Folders) -> Self {
+        Context {
+            folders,
+            ..self.clone()
+        }
+    }
+
+    /// The path of `rel`, a `/`-separated path relative to the root: under
+    /// the root, or, at the user scope, in the moved folder when a variable
+    /// moves the folder of `rel`. The function removes each `..` of `rel`,
+    /// because the operating system finds nothing at `none/../a` when no `none`
+    /// exists, but a write goes to `a`.
+    // sokf-implements: KIT-15_AC-11
     pub fn path(&self, rel: &str) -> PathBuf {
-        self.root.join(rel)
+        without_parents(&self.given_path(rel))
+    }
+
+    /// The path that [`Context::path`] gives for `rel`, but with each `..` of
+    /// `rel` kept.
+    pub(crate) fn given_path(&self, rel: &str) -> PathBuf {
+        let moved = match self.scope {
+            Scope::User => self.folders.path(&self.root, rel),
+            _ => None,
+        };
+        moved.unwrap_or_else(|| self.root.join(rel))
+    }
+
+    /// The location in use for `rel`, a location that a harness gives: `rel`
+    /// itself, or, at the user scope, the location in the moved folder when
+    /// a variable moves the folder of `rel`.
+    // sokf-implements: KIT-29_AC-4
+    pub(crate) fn location(&self, rel: &str) -> String {
+        match self.scope {
+            Scope::User => self.folders.location(&self.root, rel),
+            _ => rel.to_string(),
+        }
+    }
+
+    /// The text of the settings file at the path that [`Context::path`] gives
+    /// for `rel`, or the text that `replaced` gives for that file. `None` when
+    /// the file doesn't exist, or when the text in `replaced` is empty.
+    pub(crate) fn settings(&self, rel: &str) -> Result<Option<String>> {
+        match &self.replaced {
+            Some((at, text)) if *at == self.location(rel) => {
+                Ok(Some(text.clone()).filter(|t| !t.is_empty()))
+            }
+            _ => read_text(&self.path(rel)),
+        }
     }
 
     /// `path` relative to the root and `/`-separated, when the path is
@@ -202,23 +349,40 @@ impl Context {
         crate::fs::relative(&self.root, path)
     }
 
-    /// Whether `rel` is a file under the root.
+    /// Whether the path that [`Context::path`] gives for `rel` is a file.
     pub fn is_file(&self, rel: &str) -> bool {
         self.path(rel).is_file()
     }
 
-    /// Whether `rel` is a file under the root, or a location where another
-    /// harness of the run renders a part, and so a file after the run
-    /// installs.
+    /// Whether `rel` is a file ([`Context::is_file`]), or a location where
+    /// another harness of the run renders a part, and so a file after the
+    /// run installs.
     // sokf-implements: KIT-19_AC-9
     pub fn is_file_or_rendered(&self, rel: &str) -> bool {
-        self.is_file(rel) || self.rendered.contains(rel)
+        self.is_file(rel) || self.rendered.contains(&self.location(rel))
     }
 
-    /// The home directory joined with `rel`, when the home directory is
-    /// known.
+    /// The instructions file that a harness uses. `names` are the files that
+    /// the harness looks for, in that order. The result is the first of them
+    /// that exists, or the first one before it that another harness of the
+    /// run renders. When none exists, the result is `default`, whatever the
+    /// other harnesses render, because the install then creates `default`,
+    /// and the harness loads that file.
+    // sokf-implements: KIT-19_AC-9
+    pub(crate) fn first_file(&self, names: &[String], default: &str) -> String {
+        let present = names.iter().position(|n| self.is_file(n));
+        present
+            .and_then(|i| names[..=i].iter().find(|n| self.is_file_or_rendered(n)))
+            .map_or_else(|| default.to_string(), Clone::clone)
+    }
+
+    /// The path of `rel`, a path relative to the home directory: under the
+    /// home directory, or in the moved folder when a variable moves the
+    /// folder of `rel`. `None` when the home directory isn't known, or when
+    /// the variable's value isn't an absolute path.
+    // sokf-implements: KIT-29_AC-6
     pub fn user_path(&self, rel: &str) -> Option<PathBuf> {
-        self.user_root.as_deref().map(|h: &Path| h.join(rel))
+        self.folders.path(self.user_root.as_deref()?, rel)
     }
 }
 

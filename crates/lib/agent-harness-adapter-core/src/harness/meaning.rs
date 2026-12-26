@@ -180,22 +180,33 @@ pub(crate) enum Unusable {
     Rules,
 }
 
+/// What a user can do about an edited part for which the record can't vouch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Remedy {
+    /// A forced install, which writes the tool's version.
+    ForcedInstall,
+    /// A forced uninstall, which removes the part.
+    ForcedUninstall,
+    /// A deletion by hand, because the uninstall also takes the harness out of
+    /// the record, after which no later uninstall removes the part.
+    ByHand,
+}
+
 impl Unusable {
-    /// The warning about the part `part` of `harness` in `path`. The warning
-    /// gives the forced install that writes the tool's version, or, with
-    /// `uninstall`, the forced uninstall that removes the part.
+    /// The warning about the part `part` of `harness` in `path`, which gives
+    /// the user the remedy `remedy`.
     // sokf-implements: KIT-3_AC-10
-    pub(crate) fn warning(&self, harness: &str, part: &str, path: &str, uninstall: bool) -> String {
+    pub(crate) fn warning(&self, harness: &str, part: &str, path: &str, remedy: Remedy) -> String {
         let why = match self {
             Unusable::Old => "its record is from an older version",
             Unusable::Later => "its record is from a later version",
             Unusable::Rules => "its record was made under other rules",
             Unusable::Shape => "its record doesn't fit the part",
         };
-        let remedy = if uninstall {
-            format!("a forced uninstall of {harness} removes it")
-        } else {
-            format!("install --force {part} writes the tool's version")
+        let remedy = match remedy {
+            Remedy::ForcedInstall => format!("install --force {part} writes the tool's version"),
+            Remedy::ForcedUninstall => format!("a forced uninstall of {harness} removes it"),
+            Remedy::ByHand => "delete it by hand if you don't need it".to_string(),
         };
         format!("{harness}: {part} in {path} may not be an edit, as {why}; {remedy}")
     }

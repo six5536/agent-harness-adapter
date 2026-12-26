@@ -28,7 +28,10 @@ import {
   walkTree,
   writeArchive,
 } from "./archive.mts";
+import { testEnv } from "../../../.config/mise/scripts/lib/test-env.mts";
 import { type Context, runCommand } from "./cache-s3.mts";
+// The import of the shared environment of a test's child processes takes the file past the limit of 10 imports.
+// oxlint-disable-next-line import/max-dependencies
 import { snapshot, toolsTree } from "./test-tree.mts";
 
 const roots: string[] = [];
@@ -39,12 +42,13 @@ after(() => {
   }
 });
 
-// A context that runs the real commands, with new home, workspace, and temporary folders.
+// A context that runs the real commands in the environment of a test, with new home,
+// workspace, and temporary folders.
 function scratch(): Context {
   const root = mkdtempSync(join(tmpdir(), "cache-s3-archive-"));
   roots.push(root);
   const context: Context = {
-    env: { ...process.env },
+    env: testEnv(root),
     home: join(root, "home"),
     workspace: join(root, "workspace"),
     temp: join(root, "temp"),
@@ -92,6 +96,7 @@ test("the walk of a tree finds its links without following any, and lists every 
   assert.equal(entries[0], ".tools");
 });
 
+// sokf-tests: six5536/ci-cache-s3:#cache-3_ac-2
 test("a save whose tar fails midway leaves the tree as it was, and names the failure", async () => {
   const context = scratch();
   toolsTree(context.home);
@@ -117,17 +122,19 @@ test("a save whose tar fails midway leaves the tree as it was, and names the fai
   assert.deepEqual(snapshot(tools, context), before);
 });
 
-const hasZstd = spawnSync("zstd", ["--version"]).status === 0;
+const hasZstd = spawnSync("zstd", ["--version"], { env: scratch().env }).status === 0;
 
 // This round trip decides whether the archives of a platform are exact. archivesExact turns
 // on the save for Windows only after this test passes in a full run of CI, because no
 // developer's machine runs the test on Windows.
+// sokf-tests: six5536/ci-cache-s3:#cache-3_ac-1
 test(
   "an archive restores a tree with junctions, links, links that lead nowhere, nested node_modules, a long path, and modes exactly",
   { skip: hasZstd ? false : "no zstd on the PATH" },
   async (t) => {
     const context = scratch();
-    const tar = spawnSync(tarProgram(process.platform, process.env), ["--version"], {
+    const tar = spawnSync(tarProgram(process.platform, context.env), ["--version"], {
+      env: context.env,
       encoding: "utf8",
     });
     t.diagnostic(`tar: ${tar.stdout.split(/\r?\n/u)[0] ?? tar.stderr}`);

@@ -134,7 +134,15 @@
         },
         {
           "kind": "out",
-          "text": "warning: opencode may load the skills twice: .agents/skills, .claude/skills"
+          "text": "  note: the hooks need OpenCode 2"
+        },
+        {
+          "kind": "out",
+          "text": "warning: opencode might load the skills twice: .agents/skills, .claude/skills"
+        },
+        {
+          "kind": "out",
+          "text": "list: claude, codex, opencode (.agents/agent-harness-adapter.toml)"
         }
       ]
     },
@@ -184,7 +192,7 @@
         },
         {
           "kind": "note",
-          "text": "# OpenCode: {\"tool_name\":\"bash\",\"tool_input\":{\"command\":\"rm -rf build\"}}"
+          "text": "# OpenCode: {\"tool_name\":\"shell\",\"tool_input\":{\"command\":\"rm -rf build\"}}"
         },
         {
           "kind": "cmd",
@@ -282,7 +290,7 @@
         },
         {
           "kind": "out",
-          "text": "warning: opencode may load the skills twice: .agents/skills, .claude/skills"
+          "text": "warning: opencode might load the skills twice: .agents/skills, .claude/skills"
         },
         {
           "kind": "exit",
@@ -374,7 +382,7 @@
         },
         {
           "kind": "out",
-          "text": "warning: opencode may load the skills twice: .agents/skills, .claude/skills"
+          "text": "warning: opencode might load the skills twice: .agents/skills, .claude/skills"
         },
         {
           "kind": "out",
@@ -458,7 +466,7 @@
         },
         {
           "kind": "out",
-          "text": "warning: opencode may load the skills twice: .agents/skills, .claude/skills"
+          "text": "warning: opencode might load the skills twice: .agents/skills, .claude/skills"
         },
         {
           "kind": "out",
@@ -560,7 +568,7 @@
         },
         {
           "kind": "note",
-          "text": "# It took out only what it wrote: CLAUDE.md held just its @AGENTS.md line"
+          "text": "# It took out only what it wrote: CLAUDE.md contained only the line @AGENTS.md"
         },
         {
           "kind": "note",

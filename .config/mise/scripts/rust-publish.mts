@@ -28,10 +28,13 @@ export async function unpublished(crates: Package[], fetcher: Fetch): Promise<Pa
   return crates.filter((_, index) => statuses[index] !== 200);
 }
 
+// sokf-implements: six5536/rust:#rust-4_ac-1
+// sokf-implements: six5536/rust:#rust-4_ac-2
+// sokf-implements: six5536/rust:#rust-7_ac-1
 // Returns whether any crate of `crates` is left to publish. If crates.io doesn't
-// answer, it returns `true`, because `publish:rust` asks crates.io again when it
-// runs, while a wrong `false` would make the publish job skip the step that obtains
-// the token for crates.io. In that case, it also writes the error to standard error.
+// answer, it writes the error to standard error, and it returns `true` because
+// `publish:rust` asks crates.io again when it runs, while a wrong `false` would make
+// the publish job skip the step that obtains the token for crates.io.
 export async function needed(crates: Package[], fetcher: Fetch): Promise<boolean> {
   try {
     return (await unpublished(crates, fetcher)).length > 0;

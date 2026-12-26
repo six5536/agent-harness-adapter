@@ -83,6 +83,9 @@ cannot do (`permissionDecision: "ask"`, `updatedInput`, `continue: false`, …)
 with a note on stderr. [The table on Hooks](/agent-harness-adapter/write-once/hooks/#what-each-agent-can-do)
 shows what each agent can do.
 
+The output of a [background hook](/agent-harness-adapter/write-once/hooks/#run-a-hook-in-the-background)
+passes through unchanged in every agent that runs it.
+
 ## Failure allows
 
 A command that cannot start, exits with a code other than 0 or 2, or runs

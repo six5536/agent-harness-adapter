@@ -27,14 +27,33 @@ Then install (`status` and `uninstall` take the same arguments):
 notes and warnings, as text (`to_text`) or JSON (serde).
 
 A tool that should name no agent at all calls `follow` with a `Request`
-(its name, a scope, its instructions) and prints the `Outcome`'s report,
-exiting with its code (see
+(its name, a scope, its instructions, and its allowed commands), prints the
+`Outcome`'s report, and exits with its code (see
 [Instructions](/agent-harness-adapter/write-once/instructions/#hand-them-over-and-name-no-harness)).
+With `Request::keep`, the `Outcome`'s `kept` says whether your tool can delete
+its copy of the text (see
+[Delete your copy of a kept text](/agent-harness-adapter/write-once/instructions/#delete-your-copy-of-a-kept-text)).
 
 `keep_instructions(&tool, text, scope)` keeps a text your tool no longer
 manages as the project's own (see
 [Instructions](/agent-harness-adapter/write-once/instructions/#keep-a-tools-text-as-the-projects-own)),
 and returns `Kept`, a report to print as it stands (`to_text`).
+
+## Moved settings folders
+
+At user scope, `install` follows the variables that move an agent's folder,
+such as `CLAUDE_CONFIG_DIR` (see
+[Moved settings folders](/agent-harness-adapter/write-once/scopes/#moved-settings-folders)).
+`harness::user_folder(&harness, &home)` returns the folder that a harness uses,
+moved or not, so that your tool can find a file that the library doesn't write,
+such as Claude Code's `.claude.json` in a moved folder.
+
+The library follows the variables only when the home directory that your `Tool`
+returns is the user's own. A test that passes a temporary home directory to the
+library therefore never writes to the real settings. A test that runs your
+command with another `HOME` must also remove the variables from the command's
+environment, or the command writes to the folders that they give. Get their
+names from `Harness::folder_variables` of each harness.
 
 ## Answer a hook
 
@@ -49,8 +68,11 @@ a command that speaks the contract itself.
 ## The config, from Rust
 
 `manifest::Manifest` reads a manifest or the config
-(`manifest::find_config`) and `manifest::ManifestTool` makes it a `Tool`, as
-the command does.
+(`manifest::find_config`) and `manifest::ManifestTool` makes it a `Tool`.
+`manifest::Setup` works as the command does: it finds the config, plans and makes
+an install or an uninstall, and keeps the project's
+[list of agents](/agent-harness-adapter/reference/config/#the-list-of-agents) up
+to date.
 
 This page's example is `crates/lib/agent-harness-adapter-core/examples/mytool.rs`;
 CI builds and runs it.

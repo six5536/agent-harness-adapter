@@ -4,7 +4,7 @@
 use crate::{
     Result,
     fs::shown,
-    harness::{Scope, Tool, read_record},
+    harness::{Scope, Tool, installed_in, read_record, record_of, root_of},
 };
 
 /// The harness ids of `names` at `scope`. When `names` contains `all`,
@@ -24,16 +24,21 @@ pub fn expand<T: Tool + ?Sized, S: AsRef<str>>(tool: &T, names: &[S], scope: Sco
 }
 
 /// The ids of the harnesses installed at `scope`, which are those in the
-/// record, in the tool's order. Writes nothing.
+/// record, in the tool's order. A harness whose folder a variable moved is
+/// installed only when the record lists it in that folder. Writes nothing.
 // sokf-implements: KIT-5_AC-2
+// sokf-implements: KIT-29_AC-8
 pub fn installed<T: Tool + ?Sized>(tool: &T, scope: Scope) -> Result<Vec<String>> {
-    let root = tool.root(scope)?;
-    let path = tool.record_path(scope)?;
+    let root = root_of(tool, scope)?;
+    let path = record_of(tool, scope)?;
     let record = read_record(&path, &shown(&root, &path))?;
-    Ok(tool
-        .harnesses()
-        .iter()
-        .map(|h| h.id().to_string())
-        .filter(|id| record.harnesses.contains_key(id))
-        .collect())
+    let home = root_of(tool, Scope::User).ok();
+    let mut out = Vec::new();
+    for h in tool.harnesses() {
+        let tables = record.harnesses.keys();
+        if installed_in(h.as_ref(), scope, &root, home.as_deref(), tables)?.is_some() {
+            out.push(h.id().to_string());
+        }
+    }
+    Ok(out)
 }

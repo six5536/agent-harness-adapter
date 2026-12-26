@@ -49,6 +49,7 @@ test("a crate whose version crates.io lacks is left to publish", async () => {
   );
 });
 
+// sokf-tests: six5536/rust:#rust-4_ac-1
 test("needed is false where crates.io has the version of every crate", async () => {
   assert.equal(await needed(crates, registry({ "demo-core": 200, "demo-cli": 200 })), false);
 });
@@ -57,6 +58,7 @@ test("needed is false where the workspace has no crate to publish", async () => 
   assert.equal(await needed([], silent), false);
 });
 
+// sokf-tests: six5536/rust:#rust-4_ac-2
 test("needed is true where crates.io lacks the version of a crate", async () => {
   assert.equal(await needed(crates, registry({ "demo-core": 200 })), true);
 });
@@ -65,12 +67,14 @@ test("needed is true where crates.io answers with an error", async () => {
   assert.equal(await needed(crates, registry({ "demo-core": 200, "demo-cli": 500 })), true);
 });
 
+// sokf-tests: six5536/rust:#rust-7_ac-1
 test("needed is true where crates.io doesn't answer, and writes the cause", async (t) => {
   const error = t.mock.method(console, "error", () => {});
   assert.equal(await needed(crates, silent), true);
   assert.match(String(error.mock.calls[0]?.arguments[0]), /didn't answer: TypeError: fetch failed/);
 });
 
+// sokf-tests: six5536/rust:#rust-7_ac-1
 test("each request has a time limit", async () => {
   const signals: (AbortSignal | null | undefined)[] = [];
   const fetcher: Fetch = (_, init) => {

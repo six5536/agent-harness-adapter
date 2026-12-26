@@ -1,24 +1,31 @@
 //! The TOML merge, which sets object members in the user's TOML file with
-//! `toml_edit`, and keeps the file's comments, order, and formatting.
+//! `toml_edit`, and keeps the comments, the order, and the formatting of the
+//! rest of the file.
 
 use serde_json::{Map, Number, Value};
-use toml_edit::{Array, DocumentMut, InlineTable, Item, Table};
+use toml_edit::{Array, Document, DocumentMut, InlineTable, Item, Table};
 
 use crate::{
     Error, Result,
     harness::merge::{MergeOp, op::Op},
+    parse,
 };
+
+/// Parse TOML and keep the place of each item in `text`. A refusal gives
+/// `display` as the file's name.
+pub(super) fn read_toml(display: &str, text: &str) -> Result<Document<String>> {
+    parse::toml_document(text).map_err(|e| Error::file(display, e))
+}
 
 /// Parse TOML and keep its formatting. A refusal gives `display` as the
 /// file's name.
 pub(crate) fn parse_toml(display: &str, text: &str) -> Result<DocumentMut> {
-    text.parse()
-        .map_err(|e: toml_edit::TomlError| Error::file(display, e.message()))
+    read_toml(display, text).map(Document::into_mut)
 }
 
 /// The JSON form of a TOML item, for comparison and hashing, with dates as
 /// strings.
-fn to_json(item: &Item) -> Option<Value> {
+pub(super) fn to_json(item: &Item) -> Option<Value> {
     Some(match item {
         Item::None => return None,
         Item::Value(v) => value_to_json(v),
@@ -97,6 +104,37 @@ fn item_from_json(v: &Value) -> Result<Item> {
     }
 }
 
+/// Sets the member `key` of `table` to `value`. A member that is already
+/// there keeps its place and its form, and the comments above it and after it
+/// on its line. In a table, the same applies to each member that `value` also
+/// has, and every other member goes, with its comments. The comments inside a
+/// changed value go with the old value. An array of tables, and a table for
+/// which `value` isn't an object, are replaced whole.
+fn set_member(table: &mut Table, key: &str, value: &Value) -> Result<()> {
+    match (table.get_mut(key), value) {
+        (Some(item), _) if to_json(item).as_ref() == Some(value) => {}
+        (Some(Item::Table(old)), Value::Object(members)) => {
+            old.retain(|k, _| members.contains_key(k));
+            for (k, v) in members {
+                if old.contains_key(k) {
+                    set_member(old, k, v)?;
+                } else {
+                    old.insert(k, Item::Value(from_json(v)?));
+                }
+            }
+        }
+        (Some(Item::Value(old)), _) => {
+            let mut new = from_json(value)?;
+            *new.decor_mut() = old.decor().clone();
+            *old = new;
+        }
+        _ => {
+            table.insert(key, item_from_json(value)?);
+        }
+    }
+    Ok(())
+}
+
 /// The table at `path`, with each missing table on the way created as an
 /// implicit table.
 fn table_at<'a>(doc: &'a mut DocumentMut, path: &[String], display: &str) -> Result<&'a mut Table> {
@@ -173,8 +211,7 @@ pub(crate) fn render_toml_merge(
         if extract_toml(&doc, op)?.as_ref() == Some(value) {
             continue;
         }
-        let item = item_from_json(value)?;
-        table_at(&mut doc, path, display)?.insert(key, item);
+        set_member(table_at(&mut doc, path, display)?, key, value)?;
     }
     let out = format!("{lead}{doc}");
     Ok((Some(out.as_str()) != existing).then_some(out))
@@ -234,6 +271,24 @@ mod tests {
         assert_eq!(
             extract_toml(&parse_toml(P, existing).unwrap(), &server("tool", "t")).unwrap(),
             None
+        );
+    }
+
+    // sokf-tests: KIT-10_AC-5
+    #[test]
+    fn a_changed_table_keeps_its_place_and_its_comments() {
+        let existing = "# a\n[mcp_servers.tool]\n# b\ncommand = \"old\" # c\nold = 1\n\n[mcp_servers.tool.env]\n# d\nA = \"1\" # e\n\n[mcp_servers.other]\ncommand = \"x\"\n";
+        let op = MergeOp::object_member(
+            ["mcp_servers"],
+            "tool",
+            json!({ "command": "tool", "args": ["mcp"], "env": { "A": "2", "B": "3" } }),
+        );
+        let out = render_toml_merge(Some(existing), &[op], P).unwrap();
+        assert_eq!(
+            out.as_deref(),
+            Some(
+                "# a\n[mcp_servers.tool]\n# b\ncommand = \"tool\" # c\nargs = [\"mcp\"]\n\n[mcp_servers.tool.env]\n# d\nA = \"2\" # e\nB = \"3\"\n\n[mcp_servers.other]\ncommand = \"x\"\n"
+            )
         );
     }
 

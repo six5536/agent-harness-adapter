@@ -83,8 +83,8 @@ fn keep_instructions(
         .map_err(err)
 }
 
-/// Follow the project (KIT-28), with `options` as JSON, and return
-/// `{report, exit}` as JSON.
+/// Follow the project (`KIT-28`), with `options` as JSON, and return
+/// `{report, exit, kept}` as JSON.
 // sokf-implements: BND-1_AC-7
 #[pyfunction]
 fn follow(tool: &str, options: &str) -> String {

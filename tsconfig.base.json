@@ -19,5 +19,6 @@
     ".config/**/*",
     ".github/**/*",
     ".smllm/**/*"
-  ]
+  ],
+  "exclude": ["apps/**", "libs/**"]
 }

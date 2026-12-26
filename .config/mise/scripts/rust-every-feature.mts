@@ -14,6 +14,8 @@ import process from "node:process";
 import { type Package, workspacePackages } from "./lib/cargo-metadata.mts";
 import { measuredCrates, skippedCrates } from "./rust-tests.mts";
 
+// sokf-implements: six5536/rust:#rust-2_ac-1
+// sokf-implements: six5536/rust:#rust-2_ac-2
 // Returns the arguments of each run of cargo for the arguments `args` over the crates
 // `packages`: one run with every feature for the crates that aren't skipped, and one
 // with the default features for the skipped ones. It leaves out a run without a crate.

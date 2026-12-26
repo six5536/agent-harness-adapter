@@ -43,17 +43,24 @@ agent-harness-adapter install   [--manifest <file>] [--harness <ids|all>] [--sco
 agent-harness-adapter uninstall [--manifest <file>] [--harness <ids|all>] [--scope ..] [--root <dir>] [--force] [--json]
 agent-harness-adapter status    [--manifest <file>] [--harness <ids|all>] [--scope ..] [--root <dir>] [--json]
 agent-harness-adapter diff      [--manifest <file>] [--harness <ids|all>] [--scope ..] [--root <dir>]
-agent-harness-adapter hook [--tool <name>] [--tools <kind>] <harness> <event> -- <command> [args..]
-agent-harness-adapter hook --hooks <path> <harness> <event>
+agent-harness-adapter hook [--tool <name>] [--tools <kind>] <harness> <event> [--background] -- <command> [args..]
+agent-harness-adapter hook --hooks <path> <harness> <event> [--background <n> | --wake <n>]
 agent-harness-adapter schema <manifest|hooks|hook-input|hook-answer|result>
 ```
 
 - Without `--manifest`, the commands use [the config](/agent-harness-adapter/reference/config/);
   the first `install` writes it.
-- Harnesses: `--harness`, else the ones installed before, else (in a
-  terminal) a question with the agents found on `PATH` picked. Without a
-  terminal, the first `install` needs `--harness`. `uninstall` without it
-  removes them all.
+- From the config, `install` takes the harnesses from
+  [the list](/agent-harness-adapter/reference/config/#the-list-of-agents), adds
+  those of `--harness` to it, and makes the setup match the whole list.
+  `uninstall --harness` removes harnesses from the list. When nothing says yet
+  which harnesses the project uses, `install` asks, with the agents found in the
+  repository and on `PATH` picked. Without a terminal, it needs `--harness` then.
+- With `--manifest`, at the local scope, and in a home directory without a list,
+  the harnesses are those of `--harness`, else the ones installed before.
+- `uninstall` without `--harness` removes the setup from every harness, and keeps
+  the list.
+- `--force <part>` with `--harness` overwrites the part in those harnesses only.
 - Harness ids: `claude`, `codex`, `factory`, `gemini`, `copilot`, `cursor`,
   `pi`, `opencode`, `kilo`, `qwen`, `devin`, `agents`; `all` is every one with
   files at the scope.
@@ -68,6 +75,6 @@ agent-harness-adapter schema <manifest|hooks|hook-input|hook-answer|result>
 | 2 | refused: `error: <message>` on stderr |
 
 `hook` exits with the code that the agent reads for the hook's answer, which
-in Claude Code is the hook's own code. It exits with 1 when its command line
-doesn't parse or when it doesn't know the harness or the event, so that these
-errors don't block the agent.
+in Claude Code, or for a background hook, is the hook's own code. It exits with
+1 when its command line doesn't parse or when it doesn't know the harness or
+the event, so that these errors don't block the agent.

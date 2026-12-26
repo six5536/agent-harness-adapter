@@ -76,6 +76,7 @@ export function lineCoverage(text: string): Lines {
   return { count: lines.count, covered: lines.covered, percent: lines.percent };
 }
 
+// sokf-implements: six5536/rust:#rust-3_ac-1
 // The line printed for the crate `name` from its line totals `lines`: its coverage
 // with two decimals, or the note of a crate without lines to measure.
 export function coverageLine(name: string, lines: Lines): string {
@@ -95,8 +96,11 @@ export interface Report {
   error: (line: string) => void;
 }
 
+// sokf-implements: six5536/rust:#rust-3_ac-2
+// sokf-implements: six5536/rust:#rust-3_ac-3
 // Prints the coverage of each measured crate and writes the HTML report, and returns
-// the exit code: 1 when a report of cargo fails.
+// the exit code: 1 when a run of `cargo llvm-cov report` fails, or gives a summary
+// without line coverage.
 export function reportCoverage({ packages, cargo, toolchain, log, error }: Report): number {
   const measured = measuredCrates(packages);
   for (const name of skippedCrates(packages)) {

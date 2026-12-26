@@ -5,6 +5,10 @@
 mod build;
 mod config;
 mod file;
+pub(crate) mod list;
+mod own_setup;
+mod setup;
+mod trust;
 
 use std::{
     path::{Path, PathBuf},
@@ -12,16 +16,23 @@ use std::{
 };
 
 pub use config::{
-    CONFIG_DIR, CONFIG_NAME, Found, config_text, find_config, project_dirs, standard_sources,
+    CONFIG_DIR, CONFIG_NAME, Found, NEW_NAME, config_text, find_config, project_dirs,
+    standard_sources,
 };
 use file::{Harnesses, ManifestFile, ScopeFile, VersionOnly};
+pub(crate) use own_setup::OwnSetup;
+use serde::de::DeserializeOwned;
 use serde_json::Value;
+pub use setup::{Asked, Change, Setup};
+pub(crate) use setup::{bounds, shown_config, unknown_note};
+pub use trust::{repository, why_untrusted};
 
 use crate::{
     Error, Result,
-    fs::read_text,
+    fs::{read_any, read_text, resolve_parents},
     harness::{self, DeclinedStore, Harness, Scope, TomlDeclined, Tool},
     integration::Integration,
+    parse,
 };
 
 /// The version of the manifest format read by the library.
@@ -45,62 +56,89 @@ struct ScopeData {
 pub struct Manifest {
     name: String,
     harnesses: Vec<String>,
+    /// The harnesses that the project uses, when the manifest is a config
+    /// that lists them.
+    list: Option<Vec<String>>,
     scopes: Vec<ScopeData>,
+    /// The file from which [`Manifest::load`] read the manifest, or `None` for
+    /// a manifest that another function made.
+    file: Option<PathBuf>,
 }
 // sokf:end manifest
 
 impl Manifest {
     /// The manifest at `path`: TOML, or JSON when the file's extension is
-    /// `.json`.
+    /// `.json`. The file can be of any kind, such as the pipe of a shell's
+    /// `<(…)`.
     // sokf-implements: AHA-1_AC-1
+    // sokf-implements: KIT-15_AC-7
     pub fn load(path: &Path) -> Result<Manifest> {
-        Self::load_in(path, path.parent().unwrap_or(Path::new(".")))
+        let display = path.display().to_string();
+        let text = read_any(path)?.ok_or_else(|| Error::file(&display, "no such file"))?;
+        let json = path.extension().is_some_and(|e| e == "json");
+        let dir = path.parent().unwrap_or(Path::new("."));
+        let manifest = read(&text, json, &display)?;
+        Ok(Manifest {
+            file: Some(path.to_path_buf()),
+            ..Self::build(manifest, dir, &display, Some(path), false)?
+        })
     }
 
-    /// The manifest at `path`, with its paths resolved against `dir` instead
-    /// of its own directory, as for the config, whose paths resolve against
-    /// the project's root (`AHA-1_AC-12`).
+    /// The config at `path`, whose paths resolve against `dir`, the
+    /// project's root or, at the user scope, the home directory, instead of
+    /// the config's own directory (`AHA-1_AC-12`). A config's `harnesses`
+    /// lists the harnesses that the project uses, so the manifest supports
+    /// every harness of the library, with the listed ones first, and skips an
+    /// id that the library doesn't know (`AHA-8_AC-16`).
     // sokf-implements: AHA-1_AC-12
     pub fn load_in(path: &Path, dir: &Path) -> Result<Manifest> {
         let display = path.display().to_string();
         let text = read_text(path)?.ok_or_else(|| Error::file(&display, "no such file"))?;
         let json = path.extension().is_some_and(|e| e == "json");
-        Self::from_text(&text, json, dir, &display)
+        Self::from_config(&text, json, dir, path)
     }
 
-    /// The manifest in `text`, such as a config not yet written: JSON when
-    /// `json` is true, else TOML. Its paths resolve against `dir`, and
-    /// errors give it as `display`.
+    /// The config in `text`, as [`load_in`](Manifest::load_in) reads it from
+    /// the file `path`.
+    pub(crate) fn from_config(text: &str, json: bool, dir: &Path, path: &Path) -> Result<Self> {
+        let display = path.display().to_string();
+        let manifest = read(text, json, &display)?;
+        Self::build(manifest, dir, &display, Some(path), true)
+    }
+
+    /// The manifest in `text`: JSON when `json` is true, else TOML. Its paths
+    /// resolve against `dir`, and errors give it as `display`.
     pub fn from_text(text: &str, json: bool, dir: &Path, display: &str) -> Result<Manifest> {
-        let display = display.to_string();
-        let manifest = if json {
-            parse(&display, serde_json::from_str(text), || {
-                serde_json::from_str(text)
-            })?
-        } else {
-            parse(&display, toml_edit::de::from_str(text), || {
-                toml_edit::de::from_str(text)
-            })?
-        };
-        Self::build(manifest, dir, &display)
+        Self::build(read(text, json, display)?, dir, display, None, false)
     }
 
     /// The manifest in `value`, such as one given by a binding. Its paths
     /// resolve against `dir`, and errors give it as `display`.
     pub fn from_json(value: Value, dir: &Path, display: &str) -> Result<Manifest> {
-        let manifest = parse(display, serde_json::from_value(value.clone()), || {
-            serde_json::from_value(value)
-        })?;
-        Self::build(manifest, dir, display)
+        // The caller has the value, so an error can quote it.
+        fn from<T: DeserializeOwned>(value: Value) -> std::result::Result<T, String> {
+            serde_json::from_value(value).map_err(|e| e.to_string())
+        }
+        let manifest = versioned(display, from(value.clone()), || from(value))?;
+        Self::build(manifest, dir, display, None, false)
     }
 
+    /// The manifest of `m`. `file` is the file from which `m` was read, if any.
+    /// `config` says whether `m` is a config, whose `harnesses` is the project's
+    /// list.
     // sokf-implements: AHA-1_AC-3
     // sokf-implements: AHA-1_AC-6
-    fn build(m: ManifestFile, dir: &Path, display: &str) -> Result<Manifest> {
+    fn build(
+        m: ManifestFile,
+        dir: &Path,
+        display: &str,
+        file: Option<&Path>,
+        config: bool,
+    ) -> Result<Manifest> {
         let err = |message: String| Error::file(display, message);
         if !crate::harness::is_tool_name(&m.name) {
             return Err(err(format!(
-                "`name`: `{}` is not letters, digits, `-`, `_` and `.`, nor dots alone",
+                "`name`: `{}` isn't a tool name: use only letters, digits, `-`, `_`, and `.`, with at least one that isn't a dot",
                 m.name
             )));
         }
@@ -108,12 +146,17 @@ impl Manifest {
             .iter()
             .map(|h| h.id().to_string())
             .collect();
+        let list = match &m.harnesses {
+            Some(Harnesses::List(ids)) if config => list::chosen(ids.clone()),
+            _ => None,
+        };
         let harnesses = match &m.harnesses {
+            Some(Harnesses::List(ids)) if config => listed_first(ids),
             None => builtin.clone(),
             Some(Harnesses::All(all)) if all == "all" => builtin.clone(),
             Some(Harnesses::All(other)) => {
                 return Err(err(format!(
-                    "`harnesses`: `{other}` is not `all` or a list"
+                    "`harnesses`: `{other}` is neither `all` nor a list"
                 )));
             }
             Some(Harnesses::List(ids)) => {
@@ -127,6 +170,7 @@ impl Manifest {
         let cx = build::Ctx {
             dir,
             display,
+            file,
             name: &m.name,
             adapter,
             harnesses: &harnesses,
@@ -166,7 +210,9 @@ impl Manifest {
         Ok(Manifest {
             name: m.name,
             harnesses,
+            list,
             scopes: out,
+            file: None,
         })
     }
 
@@ -180,14 +226,24 @@ impl Manifest {
         &self.harnesses
     }
 
+    /// Makes `list` the config's list.
+    fn set_list(&mut self, list: Vec<String>) {
+        self.harnesses = listed_first(&list);
+        self.list = Some(list);
+    }
+
     /// The integration at `scope`.
     pub fn integration(&self, scope: Scope) -> &Integration {
         &self.scope(scope).integration
     }
 
     fn scope(&self, scope: Scope) -> &ScopeData {
-        let n = SCOPES.iter().position(|s| *s == scope).expect("a scope");
-        &self.scopes[n]
+        &self.scopes[scope_index(scope)]
+    }
+
+    /// Makes `integration` the integration at `scope`.
+    fn set_integration(&mut self, scope: Scope, integration: Integration) {
+        self.scopes[scope_index(scope)].integration = integration;
     }
 
     /// The JSON Schema of a manifest file.
@@ -195,6 +251,19 @@ impl Manifest {
     pub fn schema() -> Value {
         serde_json::to_value(schemars::schema_for!(ManifestFile)).expect("a schema serialises")
     }
+}
+
+fn scope_index(scope: Scope) -> usize {
+    SCOPES.iter().position(|s| *s == scope).expect("a scope")
+}
+
+/// Every harness of the library, with those of `list` first and in its
+/// order.
+fn listed_first(list: &[String]) -> Vec<String> {
+    let known = list.iter().filter(|id| list::is_known(id)).cloned();
+    let every = harness::builtin();
+    let every = every.iter().map(|h| h.id().to_string());
+    list::with(Vec::new(), known.chain(every))
 }
 
 /// The path of the record at `scope`, relative to the scope's root, for the
@@ -238,27 +307,36 @@ fn table_name(scope: Scope, table: &ScopeFile) -> Option<&'static str> {
     own.then(|| scope.as_str())
 }
 
+/// The manifest file in `text`: JSON when `json` is true, else TOML.
+fn read(text: &str, json: bool, display: &str) -> Result<ManifestFile> {
+    if json {
+        versioned(display, parse::json(text), || parse::json(text))
+    } else {
+        versioned(display, parse::toml(text), || parse::toml(text))
+    }
+}
+
 /// The manifest file, from its version alone, `version`, and then from the
 /// whole file, `full`. The version comes first, so that a manifest of
 /// another version is refused for its version.
 // sokf-implements: AHA-1_AC-2
 // sokf-implements: AHA-1_AC-7
-fn parse<E: std::fmt::Display>(
+fn versioned(
     display: &str,
-    version: std::result::Result<VersionOnly, E>,
-    full: impl FnOnce() -> std::result::Result<ManifestFile, E>,
+    version: std::result::Result<VersionOnly, String>,
+    full: impl FnOnce() -> std::result::Result<ManifestFile, String>,
 ) -> Result<ManifestFile> {
     let refuse = |v: u64| {
         Error::file(
             display,
-            format!("version {v} is not one agent-harness-adapter reads ({VERSION})"),
+            format!("agent-harness-adapter can't read version {v}, only version {VERSION}"),
         )
     };
     match version {
         Ok(v) if v.version != VERSION => return Err(refuse(v.version)),
         _ => {}
     }
-    let m = full().map_err(|e| Error::file(display, e.to_string().trim_end().to_string()))?;
+    let m = full().map_err(|e| Error::file(display, e))?;
     if m.version != VERSION {
         return Err(refuse(m.version));
     }
@@ -280,11 +358,12 @@ pub struct ManifestTool {
 impl ManifestTool {
     /// The tool of `manifest`, for the project directory `project` and the
     /// home directory `home`.
+    // sokf-implements: KIT-15_AC-9
     pub fn new(manifest: Manifest, project: impl Into<PathBuf>, home: impl Into<PathBuf>) -> Self {
         ManifestTool {
             manifest,
-            project: project.into(),
-            home: home.into(),
+            project: resolve_parents(&project.into()),
+            home: resolve_parents(&home.into()),
         }
     }
 

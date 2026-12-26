@@ -61,11 +61,12 @@ fn tool_kind(name: &str) -> ToolKind {
 }
 
 /// The merge ops of the hooks file: one that sets `"version": 1`, and for
-/// each event one with the tool's entries, each `{"command", "timeout"?}`.
+/// each event one with the tool's entries, each `{"command", "timeout"?}`. A
+/// removal leaves the version while the file still has hooks.
 fn hook_ops(integration: &Integration) -> Result<Vec<MergeOp>> {
     let hooks: Vec<&Hook> = integration.hooks().iter().collect();
     let owned = parts::owner(integration, &hooks)?;
-    let mut ops = vec![MergeOp::object_member(Vec::<String>::new(), "version", 1)];
+    let mut ops = vec![MergeOp::file_member("version", 1, ["hooks"])];
     for event in Event::ALL {
         let Some(name) = event_name(event) else {
             continue;
@@ -143,6 +144,11 @@ impl Harness for Cursor {
     // sokf-implements: HAR-6_AC-1
     fn scopes(&self) -> &[Scope] {
         &[Scope::Project, Scope::User]
+    }
+
+    // sokf-implements: HAR-18_AC-5
+    fn default_user_folder(&self) -> Option<&str> {
+        Some(".cursor")
     }
 
     // sokf-implements: HAR-16_AC-2
@@ -313,10 +319,7 @@ mod tests {
         );
         let hooks = p.part("hooks").unwrap().ops();
         assert_eq!(hooks.len(), 8);
-        assert_eq!(
-            hooks[0],
-            MergeOp::object_member(Vec::<String>::new(), "version", 1)
-        );
+        assert_eq!(hooks[0], MergeOp::file_member("version", 1, ["hooks"]));
         assert_eq!(
             hooks[4],
             MergeOp::owned_entries(

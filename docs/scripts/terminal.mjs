@@ -24,6 +24,20 @@ if (!binArg) {
 const bin = path.resolve(binArg);
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "aha-terminal-"));
 const repo = path.join(tmp, "my-repo");
+// The variables with which a user moves a harness's folder, removed from the
+// environment so that the command reads and writes only below the temporary
+// home directory.
+const FOLDER_VARS = [
+  "CLAUDE_CONFIG_DIR",
+  "CODEX_HOME",
+  "COPILOT_HOME",
+  "GEMINI_CLI_HOME",
+  "KILO_CONFIG_DIR",
+  "OPENCODE_CONFIG_DIR",
+  "PI_CODING_AGENT_DIR",
+  "QWEN_HOME",
+  "XDG_CONFIG_HOME",
+];
 const env = {
   ...process.env,
   HOME: tmp,
@@ -34,6 +48,7 @@ const env = {
   LC_ALL: "C",
 };
 delete env.USERPROFILE;
+for (const name of FOLDER_VARS) delete env[name];
 
 function write(rel, text, mode) {
   const p = path.join(repo, rel);
@@ -87,7 +102,7 @@ write(
 );
 write(
   "scripts/guard.sh",
-  '#!/bin/sh\n# Block rm -rf, in every agent.\nif grep -q "rm -rf"; then\n  echo "guard: no rm -rf here" >&2\n  exit 2\nfi\n',
+  '#!/bin/sh\n# Block rm -rf in every agent.\nif grep -q "rm -rf"; then\n  echo "guard: no rm -rf here" >&2\n  exit 2\nfi\n',
   0o755,
 );
 write(".mcp.json", `${JSON.stringify({ mcpServers: { docs: { command: "npx", args: ["-y", "docs-mcp"] } } }, null, 2)}\n`);
@@ -133,7 +148,7 @@ const scenes = [];
         tool_input: { command: ["bash", "-lc", "rm -rf build"] },
       },
     ],
-    ["OpenCode", opencode, { tool_name: "bash", tool_input: { command: "rm -rf build" }, cwd: repo }],
+    ["OpenCode", opencode, { tool_name: "shell", tool_input: { command: "rm -rf build" }, cwd: repo }],
   ];
   for (const [name, command, input] of calls) {
     note(lines, `${name}: ${JSON.stringify({ tool_name: input.tool_name, tool_input: input.tool_input }).replaceAll(repo, ".")}`);
@@ -161,7 +176,7 @@ const scenes = [];
   const reset = run([], "agent-harness-adapter install --force all");
   if (reset.code !== 0) throw new Error(`install --force all failed:\n${reset.text}`);
   run(lines, "agent-harness-adapter uninstall");
-  note(lines, "It took out only what it wrote: CLAUDE.md held just its @AGENTS.md line");
+  note(lines, "It took out only what it wrote: CLAUDE.md contained only the line @AGENTS.md");
   note(lines, "Your sources stay");
   run(lines, "ls -A . .agents", { shown: "ls -A . .agents" });
   scenes.push({ id: "uninstall", title: "uninstall", lines });

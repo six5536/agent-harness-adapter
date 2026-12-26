@@ -1,6 +1,8 @@
 //! The `region` kind of part: the tool owns one block of the user's file,
 //! between the tool's markers.
 
+use std::collections::BTreeMap;
+
 use crate::{eol::normalise, harness::meaning, integration::BlockOrder};
 
 /// A tool's harness markers: `<!-- <tool>:harness -->` and
@@ -396,12 +398,8 @@ impl Markers {
     // sokf-implements: KIT-27_AC-4
     pub(crate) fn keep(&self, name: &str, existing: Option<&str>, text: &str) -> Option<String> {
         let text = normalise(text);
-        let kept: Vec<&str> = text
-            .trim_end()
-            .split('\n')
-            .skip_while(|l| l.trim().is_empty())
-            .collect();
-        if kept.iter().all(|l| l.trim().is_empty()) {
+        let kept = kept_lines(&text);
+        if kept.is_empty() {
             return None;
         }
         let Some(existing) = existing.filter(|e| !e.is_empty()) else {
@@ -421,23 +419,14 @@ impl Markers {
         // row outside every block and fenced code, so that a retry writes
         // nothing, whatever was kept, moved, or reflowed around the text
         // since.
-        let plain = unfenced(&lines);
         let blocks = self.blocks(&lines);
-        let outside = |k: usize| {
-            region.is_none_or(|(o, c)| k < o || k > c)
-                && !blocks.iter().any(|b| b.open <= k && k <= b.close)
-                && (plain[k] == lines[k] || lines[k].is_empty())
-        };
-        let n = kept.len();
-        let held = lines.len() >= n
-            && (0..=lines.len() - n).any(|i| {
-                (i..i + n).all(outside)
-                    && lines[i..i + n]
-                        .iter()
-                        .zip(&kept)
-                        .all(|(a, b)| a.trim_end() == b.trim_end())
-            });
-        if held || Markers::held_by_meaning(name, &lines, region, &blocks, &kept) {
+        let inside: Vec<bool> = (0..lines.len())
+            .map(|k| {
+                region.is_some_and(|(o, c)| o <= k && k <= c)
+                    || blocks.iter().any(|b| b.open <= k && k <= b.close)
+            })
+            .collect();
+        if held(name, &lines, &inside, &kept) {
             return None;
         }
         // The ending of line `i`: its own, or, for a last line without one,
@@ -486,34 +475,35 @@ impl Markers {
         (out != existing).then_some(out)
     }
 
-    /// Whether `lines` contain, outside the region and every block, a
+    /// Whether the file `name` with the text `existing` contains `text`
+    /// outside fenced code and the lines that a tool could remove
+    /// ([`removable`]), by the comparison of [`keep`](Markers::keep).
+    // sokf-implements: KIT-28_AC-18
+    pub(crate) fn holds(name: &str, existing: &str, text: &str) -> bool {
+        let (existing, text) = (normalise(existing), normalise(text));
+        let lines: Vec<&str> = existing.split('\n').collect();
+        let kept = kept_lines(&text);
+        !kept.is_empty() && held(name, &lines, &removable(&lines), &kept)
+    }
+
+    /// Whether `lines` contain, outside the lines marked in `inside`, a
     /// sequence of runs that means the same as the `kept` lines, with both
     /// read as [`meaning::block`] reads a region's block. A run is a group of
-    /// lines between blank lines outside fenced code. The runs of a sequence
-    /// are all between the same two blocks. A sequence has at most as many
-    /// runs as `kept` has lines that aren't blank, because a formatter that
-    /// adds blank lines between Markdown blocks adds no lines of text.
+    /// lines between blank lines outside fenced code. No line marked in
+    /// `inside` is between two runs of a sequence. A sequence has at most as
+    /// many runs as `kept` has lines that aren't blank, because a formatter
+    /// that adds blank lines between Markdown blocks adds no lines of text.
     // sokf-implements: KIT-27_AC-4
-    fn held_by_meaning(
-        name: &str,
-        lines: &[&str],
-        region: Option<(usize, usize)>,
-        blocks: &[Block],
-        kept: &[&str],
-    ) -> bool {
+    fn held_by_meaning(name: &str, lines: &[&str], inside: &[bool], kept: &[&str]) -> bool {
         let fenced = fenced(lines);
-        let inside = |k: usize| {
-            region.is_some_and(|(o, c)| o <= k && k <= c)
-                || blocks.iter().any(|b| b.open <= k && k <= b.close)
-        };
         // Each run's first line, its last line, and the number of the
-        // stretch between blocks that contains it.
+        // stretch of lines not marked in `inside` that contains it.
         let mut runs: Vec<(usize, usize, usize)> = Vec::new();
         let mut stretch = 0;
         let mut open: Option<usize> = None;
         for k in 0..=lines.len() {
             let separator =
-                k == lines.len() || inside(k) || (lines[k].trim().is_empty() && !fenced[k]);
+                k == lines.len() || inside[k] || (lines[k].trim().is_empty() && !fenced[k]);
             match (open, separator) {
                 (Some(start), true) => {
                     runs.push((start, k - 1, stretch));
@@ -522,7 +512,7 @@ impl Markers {
                 (None, false) => open = Some(k),
                 _ => {}
             }
-            if k < lines.len() && inside(k) {
+            if k < lines.len() && inside[k] {
                 stretch += 1;
             }
         }
@@ -609,38 +599,48 @@ impl Markers {
     /// block, with at most one blank line beside it.
     // sokf-implements: KIT-17_AC-7
     pub(crate) fn without_blocks(text: &str) -> String {
-        let crlf = text.contains("\r\n");
-        let mut out = normalise(text);
-        // Each removal moves the lines after it, so the loop finds the
-        // blocks again after each removal. It looks for the markers only
-        // outside fenced code, so that a marker in a fenced example starts
-        // no block and stays. Each removal cuts every line of the block,
-        // fenced code inside it included.
-        loop {
-            let lines: Vec<&str> = out.split('\n').collect();
-            let plain = unfenced(&lines);
-            let found = plain
-                .iter()
-                .filter_map(|l| opening(l.trim_end()))
-                .find_map(|(name, _)| Markers::new(name).locate(&plain));
-            match found {
-                Some(at) => out = cut(&lines, at),
-                None => break,
-            }
+        let out = cut_blocks(normalise(text), false);
+        if text.contains("\r\n") {
+            out.replace('\n', "\r\n")
+        } else {
+            out
         }
-        if crlf { out.replace('\n', "\r\n") } else { out }
     }
 
-    /// Whether `text` contains, outside fenced code, a whole block of a tool
-    /// other than `except`.
-    pub(crate) fn holds_block(text: &str, except: &str) -> bool {
+    /// Whether `text` contains nothing but whitespace and blocks of tools. A
+    /// block can leave a code fence open, so that the markers after it count as
+    /// fenced code, or show a marker in fenced code as an example. The function
+    /// can't tell the two apart, so it reads the text in three ways, and
+    /// returns `true` when any of them leaves no other text:
+    ///
+    /// - Without the markers in fenced code.
+    /// - With the markers in fenced code.
+    /// - Without the markers in fenced code, after the removal of this tool's
+    ///   region, for a region that leaves a fence open beside another tool's
+    ///   block that shows a marker.
+    // sokf-implements: KIT-30_AC-23
+    pub(crate) fn only_blocks(&self, text: &str) -> bool {
+        let text = normalise(text);
+        let is_blank = |text: String, fenced| cut_blocks(text, fenced).trim().is_empty();
+        let rest = self.remove(&text);
+        rest.is_some_and(|t| is_blank(t, false))
+            || is_blank(text.clone(), false)
+            || is_blank(text, true)
+    }
+
+    /// The name of each tool that has a whole block in `text`, outside fenced
+    /// code.
+    pub(crate) fn tools_with_blocks(text: &str) -> Vec<String> {
         let text = normalise(text);
         let lines: Vec<&str> = text.split('\n').collect();
         let plain = unfenced(&lines);
         plain
             .iter()
             .filter_map(|l| opening(l.trim_end()))
-            .any(|(name, _)| name != except && Markers::new(name).locate(&plain).is_some())
+            .map(|(name, _)| name)
+            .filter(|name| Markers::new(name).locate(&plain).is_some())
+            .map(str::to_string)
+            .collect()
     }
 
     /// The first line of `text` that is a marker of any tool's block, opening
@@ -664,6 +664,92 @@ impl Markers {
         let out = cut(&lines, self.locate(&lines)?);
         Some(if crlf { out.replace('\n', "\r\n") } else { out })
     }
+}
+
+/// The LF `text` without the whole block of every tool, as [`cut`] removes
+/// each. When `fenced` is true, the function also finds the markers in fenced
+/// code. When it is false, a marker in a fenced example starts no block and
+/// stays. Each removal cuts every line of the block, fenced code inside it
+/// included.
+fn cut_blocks(mut text: String, fenced: bool) -> String {
+    // Each removal moves the lines after it, so the loop finds the blocks
+    // again after each removal.
+    loop {
+        let lines: Vec<&str> = text.split('\n').collect();
+        let seen = if fenced {
+            lines.clone()
+        } else {
+            unfenced(&lines)
+        };
+        let found = seen
+            .iter()
+            .filter_map(|l| opening(l.trim_end()))
+            .find_map(|(name, _)| Markers::new(name).locate(&seen));
+        match found {
+            Some(at) => text = cut(&lines, at),
+            None => return text,
+        }
+    }
+}
+
+/// The lines of the LF `text` to keep, without the blank lines before and
+/// after it. Empty for a text of only whitespace.
+fn kept_lines(text: &str) -> Vec<&str> {
+    let text = text.trim_end();
+    text.split('\n')
+        .skip_while(|l| l.trim().is_empty())
+        .collect()
+}
+
+/// Whether `lines` of the file `name` contain the `kept` lines outside
+/// fenced code and the lines marked in `inside`: in a row, or as Markdown
+/// blocks that mean the same.
+// sokf-implements: KIT-27_AC-4
+fn held(name: &str, lines: &[&str], inside: &[bool], kept: &[&str]) -> bool {
+    let fenced = fenced(lines);
+    let outside = |k: usize| !inside[k] && (!fenced[k] || lines[k].is_empty());
+    let in_a_row = |(i, row): (usize, &[&str])| {
+        (i..i + row.len()).all(outside)
+            && row
+                .iter()
+                .zip(kept)
+                .all(|(a, b)| a.trim_end() == b.trim_end())
+    };
+    lines.windows(kept.len()).enumerate().any(in_a_row)
+        || Markers::held_by_meaning(name, lines, inside, kept)
+}
+
+/// For each of `lines`, whether a tool could remove it: whether it is from
+/// the first opening marker of a tool to its last closing marker, in fenced
+/// code or not. A removal cuts the lines from an opening marker to a closing
+/// marker of one tool, so no series of removals takes out a line that this
+/// function doesn't mark, whatever stray markers the file has. When fenced
+/// code contains a marked line, the function marks all of the code, because
+/// the marked lines would otherwise cut the code in two, and the rest of the
+/// code would look like text.
+fn removable(lines: &[&str]) -> Vec<bool> {
+    let mut inside = vec![false; lines.len()];
+    let mut first: BTreeMap<&str, usize> = BTreeMap::new();
+    for (k, line) in lines.iter().map(|l| l.trim_end()).enumerate() {
+        if let Some((name, _)) = opening(line) {
+            first.entry(name).or_insert(k);
+        } else if let Some(o) = closing(line).and_then(|n| first.get(n)) {
+            inside[*o..=k].fill(true);
+        }
+    }
+    let (mut fence, mut start) = (None, 0);
+    for (k, line) in lines.iter().enumerate() {
+        let was = fence;
+        fence = fence_step(fence, line).0;
+        if was.is_none() {
+            start = k;
+        }
+        let ends = fence.is_none() || k + 1 == lines.len();
+        if (was.is_some() || fence.is_some()) && ends && inside[start..=k].contains(&true) {
+            inside[start..=k].fill(true);
+        }
+    }
+    inside
 }
 
 /// LF `lines` without the region at `open`..=`close`: its marker lines, the

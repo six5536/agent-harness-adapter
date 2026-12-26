@@ -23,7 +23,25 @@ Commands (by prefix) and MCP tools the agent may run without asking, in each
 agent's permission list: `Bash(mytool *)` in Claude Code and Qwen Code,
 `run_shell_command(mytool)` in Gemini CLI, `Shell(mytool)` in Cursor,
 `"mytool *": "allow"` in OpenCode, `Exec(mytool)` in Devin. Agents with no
-such list report `unsupported: permissions`.
+such list report `unsupported: permissions`. Cursor allows only whole programs,
+so there the prefix `git status` allows every `git` command.
+
+OpenCode and Kilo Code apply the last rule that matches a command, so the
+order of the rules in `opencode.json` and `kilo.json` matters. The install
+puts an allowed command after your broad rules, such as `"*": "ask"`, and
+before the first later rule that asks about or denies some of its commands,
+such as `"mytool trust *": "ask"`, so that your rule still takes effect. If
+you move the allowed command, it stays where you put it, unless it then
+undoes such a rule. If you have a rule for exactly the same pattern, such as
+`"mytool *": "ask"`, the install keeps your rule and leaves the allowed
+command out. If an OpenCode file has a list `permissions`, which OpenCode
+reads last, the install puts the allowed command in that list, unless the
+first rule that the command would undo comes before the list.
+
+When a rule keeps an allowed command from taking effect, the install prints a
+note with the rule. When a project's allowed command undoes a rule of your own
+settings, such as one in `~/.config/opencode/opencode.json`, the install
+prints a warning with the rule.
 
 <Tabs syncKey="lang">
   <TabItem label="Command">
@@ -63,8 +81,22 @@ tool that only the user should run. Each agent that takes a deny rule for a
 command gets it beside the allowed commands: `Bash(mytool trust *)` in
 `permissions.deny` in Claude Code and Qwen Code, `Exec(mytool trust)` in
 `permissions.deny` in Devin, and `"mytool trust *": "deny"` in OpenCode and
-Kilo Code, after the allowed commands, because those two apply the last
-pattern that matches.
+Kilo Code. OpenCode also gets a statement in `policies`, which takes effect
+over every permission rule in OpenCode, including the rules that you set for a
+single OpenCode agent.
+
+A denied command takes effect over your own rules in the same file. In
+OpenCode and Kilo Code, an install moves the deny after a later rule that
+would undo it. If the file has a rule with exactly its pattern but another
+effect, the install changes the effect to `deny`. Until then, `status` reports
+the permissions as `stale`. In Kilo Code, a rule outside `permission.bash`, such
+as `"*": "allow"` after it, can still undo a denied command, and the install
+warns about such a rule.
+
+To allow the command, remove it from the tool's `deny_commands`. If the tool
+isn't yours, delete its rules from the agent's file, and decline them with
+`[harness.opencode] without = ["permissions"]` in the
+[tool's config](/agent-harness-adapter/write-once/scopes/#edits-and-uninstall).
 
 The adapter leaves the denied commands out of every other agent's files, and
 the install says so in a note, such as

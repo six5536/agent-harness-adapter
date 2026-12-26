@@ -65,7 +65,7 @@ def _options(harnesses, scope, root, home, force=False) -> str:
 
 def install(
     manifest: Optional[Manifest],
-    harnesses: Iterable[str],
+    harnesses: Optional[Iterable[str]] = None,
     *,
     scope: str = "project",
     root: PathLike = None,
@@ -73,6 +73,11 @@ def install(
     force: Union[bool, Iterable[str]] = False,
 ) -> Dict[str, Any]:
     """Install the manifest's integration for ``harnesses`` (ids, or "all").
+
+    From the config, an install follows the project's list of harnesses, the
+    config's key ``harnesses``: it adds the named harnesses to the list,
+    installs into every harness of the list, and takes the setup out of every
+    other harness. Without ``harnesses``, it follows the list as it is.
 
     ``manifest`` is a manifest file's path (TOML, or JSON when the name ends
     in ``.json``), a manifest as a dict (the paths of its text files and
@@ -83,7 +88,8 @@ def install(
     ``manifest`` is ``None``, outside user scope, else the working
     directory). ``home`` is the home directory.
     ``force`` overwrites parts edited by hand: ``True`` for every part not
-    declined, or a list of part names. The config declines a part with
+    declined, or a list of part names, and from the config only in the named
+    harnesses, if any are named. The config declines a part with
     ``[harness.<id>] without = [...]``. Returns the result, as
     ``agent-harness-adapter install --json`` prints it.
     """
@@ -102,7 +108,9 @@ def uninstall(
     force: bool = False,
 ) -> Dict[str, Any]:
     """Take the manifest's integration back out of ``harnesses`` (ids, or
-    "all" for the installed ones). A part edited by hand stays unless
+    "all" for the installed ones). From the config, it also takes the named
+    ids off the project's list of harnesses, and "all" leaves the list as it
+    is. Without a harness, it does nothing. A part edited by hand stays unless
     ``force`` is true. A part that another installed harness reads stays.
     Returns the result, as ``agent-harness-adapter uninstall --json``
     prints it.
@@ -120,7 +128,11 @@ def status(
     root: PathLike = None,
     home: PathLike = None,
 ) -> Dict[str, Any]:
-    """The state of each part, for ``harnesses`` or the installed ones."""
+    """The state of each part, for ``harnesses`` or the installed ones. From
+    a config that lists harnesses, a call without ``harnesses`` also gives
+    the state for the listed ones. ``not_listed`` then gives the harnesses
+    that are only installed, and ``not_installed`` those that are only
+    listed."""
     path, text = _source(manifest)
     return json.loads(_native.status(path, text, _options(harnesses, scope, root, home)))
 
@@ -165,6 +177,7 @@ def follow(
     tool: str,
     instructions: Optional[str] = None,
     *,
+    allow_commands: Optional[Iterable[str]] = None,
     keep: Optional[str] = None,
     block_order: str = "installed",
     scope: str = "project",
@@ -172,16 +185,41 @@ def follow(
     home: PathLike = None,
 ) -> Dict[str, Any]:
     """Hand over the tool's ``instructions`` (``None`` takes its block out
-    of every harness), a text to ``keep`` as the project's own, and whether
-    its block comes ``"last"``. The library chooses every harness and file.
-    Returns ``{"report", "exit"}``: a report to print unchanged, and the
-    command's exit code (0 when done, 1 when a block edited by hand was
-    left as found, 2 for a refusal). It never raises for a refusal."""
+    of every harness), its ``allow_commands`` (the start of each command that
+    an agent can run without asking), a text to ``keep`` as the project's
+    own, and whether its block comes ``"last"``. The library removes each
+    command that an earlier call had and this one leaves out. The library
+    chooses every file, and takes the harnesses from the project's list. For
+    a project without a list, a call with ``instructions`` or
+    ``allow_commands`` at the project scope writes the first one into the
+    config.
+    Returns ``{"report", "exit", "kept"}``: a report to print unchanged, the
+    command's exit code (0 when done, 1 when the block or the allowed
+    commands of a harness were edited by hand and left as found, 2 for a
+    refusal), and whether a file has the text to ``keep``. ``kept`` is
+    ``True`` only when the library found the text in a file from which a
+    harness always loads instructions, outside fenced code and every tool's
+    block, so that the tool can delete its own copy. It is ``False`` when the
+    library didn't find the text or refused the call, and ``None`` without a
+    text to keep. For a call refused because a text or a path isn't valid
+    Unicode, ``kept`` is ``False`` even without a text to keep. The function
+    never raises for a refusal."""
     # sokf-implements: BND-1_AC-7
+    # sokf-implements: BND-1_AC-9
     if not isinstance(tool, str):
-        return {"report": "error: give the tool's name as a string\n", "exit": 2}
+        no_text = keep is None or (isinstance(keep, str) and not keep.strip())
+        return {
+            "report": "error: give the tool's name as a string\n",
+            "exit": 2,
+            "kept": None if no_text else False,
+        }
+    # A single string goes on unchanged, and the native module refuses it.
+    # `list` would make each of its letters a command.
+    if allow_commands is not None and not isinstance(allow_commands, str):
+        allow_commands = list(allow_commands)
     options = {
         "instructions": instructions,
+        "allow_commands": allow_commands,
         "keep": keep,
         "block_order": block_order,
         "scope": scope,

@@ -2,9 +2,13 @@
 //! with one profile for each harness and scope. The library embeds no
 //! content in them.
 
-use std::{fmt, sync::Arc};
+use std::{fmt, path::Path, sync::Arc};
 
-use crate::{Result, harness::MergeOp};
+use crate::{
+    Result,
+    harness::{MergeOp, record::CopyKind},
+    integration::Item,
+};
 
 // sokf:begin external-part
 /// A part that the library doesn't write as a file. The tool reads and
@@ -38,7 +42,7 @@ pub trait ExternalPart: fmt::Debug + Send + Sync {
     /// [`removable`](ExternalPart::removable) returns `true`.
     fn remove(&self) -> Result<()> {
         Err(crate::Error::Refused(format!(
-            "the tool cannot remove {}",
+            "the tool can't remove {}",
             self.location()
         )))
     }
@@ -62,6 +66,18 @@ pub(crate) enum Kind {
     External(Arc<dyn ExternalPart>),
 }
 
+impl Kind {
+    /// The kind that the record gives a copy of a part of this kind.
+    pub(crate) fn copy_kind(&self) -> CopyKind {
+        match self {
+            Kind::Files { .. } => CopyKind::Files,
+            Kind::Region { .. } => CopyKind::Region,
+            Kind::Merge { .. } => CopyKind::Merge,
+            Kind::External(_) => CopyKind::External,
+        }
+    }
+}
+
 /// One part of a profile, built by [`Part::files`], [`Part::region`],
 /// [`Part::merge`], or [`Part::external`].
 #[derive(Debug, Clone)]
@@ -69,6 +85,9 @@ pub struct Part {
     name: String,
     pub(crate) kind: Kind,
     reference: bool,
+    /// The files of a file part that came from an executable file, by their
+    /// relative paths. Some of them might not be in the part.
+    executable: Vec<String>,
 }
 
 impl Part {
@@ -77,18 +96,30 @@ impl Part {
             name: name.into(),
             kind,
             reference: false,
+            executable: Vec::new(),
         }
     }
 
     /// The part as a reference, which points its harness at the item's
-    /// source, such as with `@AGENTS.md`. The library therefore always
-    /// writes the part, and never shares it or leaves it in place
-    /// (`KIT-23`).
+    /// source, such as with `@AGENTS.md`. The library writes the part, unless
+    /// another harness's part is a copy of the source that this harness always
+    /// loads, even without the reference (`KIT-19`).
     // sokf-implements: KIT-23_AC-2
     #[must_use]
     pub fn reference(mut self) -> Self {
         self.reference = true;
         self
+    }
+
+    /// The part, with `files` as the files that came from executable files.
+    pub(crate) fn with_executable(mut self, files: Vec<String>) -> Self {
+        self.executable = files;
+        self
+    }
+
+    /// Whether the file `rel` of the part came from an executable file.
+    pub(crate) fn is_executable(&self, rel: &str) -> bool {
+        self.executable.iter().any(|f| f == rel)
     }
 
     /// Whether the part is a reference.
@@ -152,15 +183,37 @@ impl Part {
         &self.name
     }
 
-    /// Where the part is written, relative to the root and `/`-separated:
-    /// the directory of a `file` part, the file of a region or a merge, or
-    /// the location of an external part.
+    /// Whether this is a file part without files, for which an install writes
+    /// nothing, such as when each of its places leads elsewhere through a link.
+    pub(super) fn has_no_files(&self) -> bool {
+        matches!(&self.kind, Kind::Files { files, .. } if files.is_empty())
+    }
+
+    /// Where the part is written: the directory of a `file` part, the file
+    /// of a region or a merge, or the location of an external part. A
+    /// directory or a file is relative to the root and `/`-separated, or a
+    /// whole path when a variable moved the harness's folder out of the
+    /// root.
     pub fn location(&self) -> String {
         match &self.kind {
             Kind::Files { dir, .. } => dir.clone(),
             Kind::Region { file, .. } | Kind::Merge { file, .. } => file.clone(),
             Kind::External(ext) => ext.location(),
         }
+    }
+
+    /// The part with `at` applied to its location. An external part stays as
+    /// it is, because its location is a text for the report, not a path.
+    pub(crate) fn relocated(mut self, at: impl Fn(&str) -> String) -> Self {
+        match &mut self.kind {
+            Kind::Files { dir: l, .. }
+            | Kind::Region { file: l, .. }
+            | Kind::Merge { file: l, .. } => {
+                *l = at(l);
+            }
+            Kind::External(_) => {}
+        }
+        self
     }
 
     /// A `merge` part's operations.
@@ -190,6 +243,28 @@ impl Part {
             _ => false,
         }
     }
+
+    /// Whether `self` and `other` are both the tool's block in the same file,
+    /// whatever its text.
+    pub(crate) fn same_block(&self, other: &Part) -> bool {
+        match (&self.kind, &other.kind) {
+            (Kind::Region { file: a, .. }, Kind::Region { file: b, .. }) => a == b,
+            _ => false,
+        }
+    }
+
+    /// Whether a harness with the part `other` can read the files of `self`:
+    /// one of them has the extension of one of `other`'s files. Always true
+    /// when `other` has no files, and for parts of other kinds.
+    pub(crate) fn has_file_type_of(&self, other: &Part) -> bool {
+        let (Kind::Files { files: a, .. }, Kind::Files { files: b, .. }) =
+            (&self.kind, &other.kind)
+        else {
+            return true;
+        };
+        let same = |x: &str, y: &str| Path::new(x).extension() == Path::new(y).extension();
+        b.is_empty() || a.iter().any(|(x, _)| b.iter().any(|(y, _)| same(x, y)))
+    }
 }
 
 /// A harness profile at one scope: its parts in profile order, as the
@@ -197,12 +272,37 @@ impl Part {
 #[derive(Debug, Clone)]
 pub(crate) struct Profile {
     parts: Vec<Part>,
+    /// The links that lead to the wrong place in a source, each with the name
+    /// of the part that leaves out the skill or the agent there.
+    other_links: Vec<(String, String)>,
 }
 
 impl Profile {
     /// A profile of `parts` in profile order.
     pub(crate) fn new(parts: Vec<Part>) -> Self {
-        Profile { parts }
+        Profile {
+            parts,
+            other_links: Vec::new(),
+        }
+    }
+
+    /// The profile with the links `other_links`, each with its part's name.
+    pub(super) fn with_other_links(mut self, other_links: Vec<(String, String)>) -> Self {
+        self.other_links = other_links;
+        self
+    }
+
+    /// Whether the part for `item` lacks files because of a link to the wrong
+    /// place in a source.
+    pub(super) fn has_other_link(&self, item: Item) -> bool {
+        let mut links = self.other_links.iter();
+        links.any(|(part, _)| part == item.as_str())
+    }
+
+    /// The links that lead to the wrong place in a source, each with the name
+    /// of the part that leaves out the skill or the agent there.
+    pub(super) fn other_links(&self) -> &[(String, String)] {
+        &self.other_links
     }
 
     /// The parts, in profile order.

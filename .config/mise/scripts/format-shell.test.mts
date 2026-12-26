@@ -97,6 +97,7 @@ test("a failure of the listing's shfmt is the result, and the scripts that it fo
 const unformatted = "#!/bin/sh\nf () {\necho hi\n}\n";
 const formatted = "#!/bin/sh\nf() {\n\techo hi\n}\n";
 
+// sokf-tests: six5536/project-core:#tasks-5_ac-1
 test("check passes over an ignored script that shfmt would change", () => {
   const result = inScratch(
     {
@@ -117,6 +118,7 @@ test("check fails on a script that git would add whose name starts with a dash, 
   assert.match(result.stdout, /-n\.sh/u);
 });
 
+// sokf-tests: six5536/project-core:#tasks-5_ac-2
 test("write formats the scripts that git would add and leaves the ignored ones", () => {
   inScratch(
     {
@@ -133,6 +135,7 @@ test("write formats the scripts that git would add and leaves the ignored ones",
   );
 });
 
+// sokf-tests: six5536/project-core:#tasks-5_ac-4
 test("outside a git repository the script fails, and says that it needs one", () => {
   const result = inScratch(
     { "clean.sh": formatted },

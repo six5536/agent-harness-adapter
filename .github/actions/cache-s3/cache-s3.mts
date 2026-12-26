@@ -198,11 +198,13 @@ export function prefixOf(env: Env): string {
 // restored each tree exactly, including links that lead nowhere and Windows junctions, and
 // keyed each archive by a hash of the files that determined its contents. v3 keeps one
 // archive for each cache, which a job restores whatever the archive contains.
+// sokf-implements: six5536/ci-cache-s3:#cache-1_ac-1
 export const archiveFormat = "v3";
 
 // The key of a cache's archive, a tar compressed by zstd. Each scope, repository, platform,
 // and name has one key, with no hash of any file, so that a job restores what the last save
 // left, and mise and cargo bring it up to date.
+// sokf-implements: six5536/ci-cache-s3:#cache-1_ac-2
 export function archiveKey(prefix: string, name: string): string {
   return `${prefix}${name}/${archiveFormat}/current.tar.zst`;
 }
@@ -622,6 +624,7 @@ async function saveOne(
     );
     return;
   }
+  // sokf-implements: six5536/ci-cache-s3:#cache-3_ac-2
   if (!archivesExact(context.platform)) {
     context.log(
       `::warning::ci-cache-s3: ${cache.name} saves no archive on ${context.platform}, because no full run of CI has shown that an archive there restores junctions and links that lead nowhere exactly, so the next job installs it cold`,
@@ -658,6 +661,7 @@ async function saveOne(
       : compared.unsure[0];
   }
   rmSync(restored, { force: true });
+  // sokf-implements: six5536/ci-cache-s3:#cache-2_ac-1
   if (change === undefined && !cache.replace) {
     context.log(`ci-cache-s3: ${cache.name} unchanged, so ${cache.key} stays`);
     return;
@@ -675,6 +679,7 @@ async function saveOne(
   } catch (error) {
     failed = error instanceof Error ? error.message : String(error);
   }
+  // sokf-implements: six5536/ci-cache-s3:#cache-3_ac-2
   if (failed !== undefined) {
     rmSync(archive, { force: true });
     context.log(
@@ -691,8 +696,10 @@ async function saveOne(
   // would grow past its bound, the save deletes the stored archive instead, so that the next
   // job builds the cache cold from the configuration.
   const size = statSync(archive).size;
+  // sokf-implements: six5536/ci-cache-s3:#cache-2_ac-2
   const baseline = cache.baseline ?? size;
   const limit = limitOf(bound, baseline);
+  // sokf-implements: six5536/ci-cache-s3:#cache-2_ac-3
   if (size > limit) {
     rmSync(archive, { force: true });
     const why = `the archive would be ${String(size)} bytes, past its bound of ${String(limit)} bytes, ${describe(bound, baseline)}`;

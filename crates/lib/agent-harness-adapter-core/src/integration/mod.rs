@@ -5,11 +5,16 @@
 //! files.
 
 mod declaration;
+mod hook;
 mod items;
 mod skill;
 mod source;
+mod text_file;
 
 pub use declaration::{ADAPTER, BlockOrder, Integration, Item};
-pub use items::{Agent, Command, Hook, McpServer, Transport};
+pub use hook::{Background, Hook};
+pub use items::{Agent, Command, McpServer, Transport};
 pub use skill::Skill;
 pub use source::Source;
+pub(crate) use source::{HOOKS, SERVERS, SourceFile, SourceFiles, standard_sources};
+pub(crate) use text_file::{Copies, Given, TextFile, TextOf};

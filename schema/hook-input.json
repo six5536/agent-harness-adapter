@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "AHA hook input",
-  "description": "Claude Code's hook input, in every harness; `harness` and `tool_kind` added.",
+  "description": "Claude Code's hook input, in every harness, with the added fields `harness` and `tool_kind`.",
   "type": "object",
   "properties": {
     "hook_event_name": {
@@ -32,7 +32,7 @@
     },
     "tool_name": {
       "type": "string",
-      "description": "as Claude Code names it, e.g. Bash"
+      "description": "the tool's name in Claude Code, such as Bash"
     },
     "tool_input": {
       "description": "as Claude Code gives it: `command` for Bash, `file_path` for a file tool"
@@ -46,7 +46,7 @@
     },
     "stop_hook_active": {
       "type": "boolean",
-      "description": "stop and sub-agent stop: the agent, or the sub-agent, is already continuing for a stop hook"
+      "description": "stop and sub-agent stop: whether the agent, or the sub-agent, is already continuing because a stop hook asked it to"
     },
     "last_assistant_message": {
       "type": "string"
@@ -57,11 +57,11 @@
     },
     "agent_type": {
       "type": "string",
-      "description": "sub-agent start and stop: the sub-agent's type, e.g. Explore"
+      "description": "sub-agent start and stop: the sub-agent's type, such as Explore"
     },
     "harness": {
       "type": "string",
-      "description": "the harness that ran the hook, e.g. codex"
+      "description": "the harness that ran the hook, such as codex"
     },
     "tool_kind": {
       "enum": [

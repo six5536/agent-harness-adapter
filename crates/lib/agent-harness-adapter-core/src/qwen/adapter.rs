@@ -9,15 +9,21 @@
 //! `memory/memoryDiscovery.ts`, and `permissions/rule-parser.ts`, for
 //! version 0.25.0 (checked 2026-10-07).
 
+use std::time::Duration;
+
+use serde_json::Value;
+
 use crate::{
     Result,
     common::{
         parts::{self, GroupHooks},
         protocol, settings,
     },
-    harness::{Context, Harness, Part, PartResult, Reads, Scope},
+    harness::{
+        Companion, Context, FolderVariable, Harness, Part, PartResult, Reads, Remarks, Scope,
+    },
     hook::{Answer, Event, HookInput, Output, ToolCall, ToolKind, claude_names},
-    integration::{Command, Integration, Item},
+    integration::{Background, Command, Integration, Item},
 };
 
 /// Qwen Code (`qwen`).
@@ -65,12 +71,25 @@ fn tool_kind(name: &str) -> ToolKind {
     }
 }
 
+/// A timeout in seconds, rounded up, or, from 1000 seconds on, in
+/// milliseconds, because Qwen Code reads a value of 1000 or more as
+/// milliseconds.
+// sokf-implements: HAR-13_AC-3
+fn timeout(t: Duration) -> Value {
+    let seconds = t.as_secs() + u64::from(t.subsec_nanos() > 0);
+    if seconds < 1000 {
+        seconds.into()
+    } else {
+        seconds.saturating_mul(1000).into()
+    }
+}
+
 const LAYOUT: GroupHooks = GroupHooks {
     path: |e| vec!["hooks".into(), e.into()],
     event: event_name,
     matcher,
     named: parts::no_named,
-    timeout: parts::seconds,
+    timeout,
     harness: ID,
 };
 
@@ -78,8 +97,9 @@ const LAYOUT: GroupHooks = GroupHooks {
 /// them, the directory of the user scope, and the default files, `QWEN.md`
 /// and `AGENTS.md`, which apply unless `context.fileName` lists others.
 const CONTEXT: settings::ContextLayout = settings::ContextLayout {
+    harness: ID,
+    agent: "Qwen Code",
     settings: SETTINGS,
-    user_display: "~/.qwen/settings.json",
     user_dir: ".qwen/",
     default: &["QWEN.md", "AGENTS.md"],
 };
@@ -128,6 +148,17 @@ impl Harness for Qwen {
         ID
     }
 
+    /// Hooks that only run in the background, at every event at which Qwen Code
+    /// runs hooks.
+    // sokf-implements: HAR-13_AC-9
+    fn background_hooks(&self, event: Event) -> &[Background] {
+        if self.hook_events().contains(&event) {
+            &[Background::Run]
+        } else {
+            &[]
+        }
+    }
+
     // sokf-implements: HAR-15_AC-1
     fn program(&self) -> Option<&str> {
         Some("qwen")
@@ -144,6 +175,47 @@ impl Harness for Qwen {
 
     fn takes_denied_commands(&self) -> bool {
         true
+    }
+
+    // sokf-implements: HAR-18_AC-5
+    fn default_user_folder(&self) -> Option<&str> {
+        Some(".qwen")
+    }
+
+    // sokf-implements: HAR-18_AC-1
+    fn folder_variables(&self) -> &[FolderVariable] {
+        const { &[FolderVariable::new("QWEN_HOME", ".qwen").expands_tilde()] }
+    }
+
+    // sokf-implements: HAR-14_AC-10
+    fn kept_companions(
+        &self,
+        cx: &Context,
+        before: &dyn Fn(&str) -> Option<String>,
+        after: &dyn Fn(&str) -> Option<String>,
+    ) -> Vec<Companion> {
+        settings::kept_names(cx, &CONTEXT, before, after)
+    }
+
+    // sokf-implements: HAR-14_AC-11
+    fn lost_blocks(
+        &self,
+        cx: &Context,
+        before: &dyn Fn(&str) -> Option<String>,
+        after: &dyn Fn(&str) -> Option<String>,
+    ) -> Vec<String> {
+        settings::lost_blocks(cx, &CONTEXT, before, after)
+    }
+
+    // sokf-implements: HAR-14_AC-12
+    fn remarks(
+        &self,
+        cx: &Context,
+        integration: &Integration,
+        parts: &[PartResult],
+        after: &dyn Fn(&str) -> Option<String>,
+    ) -> Remarks {
+        settings::hidden_names(cx, &CONTEXT, integration, parts, after)
     }
 
     // sokf-implements: HAR-16_AC-2

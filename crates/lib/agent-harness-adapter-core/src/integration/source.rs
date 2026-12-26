@@ -5,14 +5,20 @@
 //! reference for a harness that can point at the source (`KIT-23`).
 
 use std::{
+    collections::BTreeMap,
     fs,
     path::{Path, PathBuf},
 };
 
 use serde_json::Value;
 
-use super::{Agent, Item, McpServer, Skill, skill};
-use crate::{Error, Result};
+use super::{Agent, Copies, Given, Item, McpServer, Skill, TextFile, TextOf, skill};
+use crate::{
+    Error, Result,
+    fs::{real, resolve_parents},
+    harness::{Markers, Scope},
+    jsonc,
+};
 
 // sokf:begin source
 /// The file or the directory from which an item is read.
@@ -26,14 +32,101 @@ pub struct Source {
 }
 // sokf:end source
 
+/// A file from which the library read an item.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct SourceFile {
+    pub(crate) item: Item,
+    /// The file's path, with every symbolic link resolved.
+    pub(crate) path: PathBuf,
+    /// The file's path in a directory that has the item in the source's
+    /// format: `<name>/SKILL.md`, `<name>/<file>` for a skill's other files, or
+    /// `<name>.md` for an agent.
+    pub(crate) rel: String,
+    /// The directory of the file's skill, with every symbolic link resolved.
+    pub(crate) skill: Option<PathBuf>,
+}
+
+impl SourceFile {
+    /// The source of `item`, itself a file.
+    pub(crate) fn whole(item: Item, path: &Path) -> Self {
+        SourceFile {
+            item,
+            path: real(path),
+            rel: String::new(),
+            skill: None,
+        }
+    }
+
+    /// Whether `at`, whose symbolic links lead to `to`, is a place of this file
+    /// in the source. Only the links below the nearest directory of `roots`
+    /// that contains `at` count.
+    ///
+    /// A skill's directory can contain the whole project, such as when the
+    /// repository is itself a skill. The library then also reads the files that
+    /// it wrote in the project as files of the skill. So `at` is a place of a
+    /// skill's file only when it leads there from outside the skill's
+    /// directory, leads to the `SKILL.md`, or ends with `rel`. Only the part of
+    /// `at` below the directory of `roots` can match `rel`, because the
+    /// project's directory can have the skill's name.
+    pub(crate) fn is_at(&self, roots: &[PathBuf], at: &Path, to: &Path) -> bool {
+        if self.path != to {
+            return false;
+        }
+        let Some(skill) = &self.skill else {
+            return true;
+        };
+        let is_root = |p: &&Path| roots.iter().any(|r| r == p);
+        let root = at.ancestors().find(is_root);
+        let below = root.and_then(|r| at.strip_prefix(r).ok()).unwrap_or(at);
+        let ancestors = at.ancestors().take_while(|p| !is_root(p));
+        let first = ancestors.filter(|p| p.is_symlink()).last().unwrap_or(at);
+        let is_from_outside = || !first.parent().is_some_and(|p| real(p).starts_with(skill));
+        below.ends_with(&self.rel) || *to == skill.join("SKILL.md") || is_from_outside()
+    }
+}
+
+/// The files from which the library reads an item, by their paths, so that a
+/// run looks up a path without comparing it with that of every file.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct SourceFiles(BTreeMap<PathBuf, Vec<SourceFile>>);
+
+impl FromIterator<SourceFile> for SourceFiles {
+    fn from_iter<I: IntoIterator<Item = SourceFile>>(files: I) -> Self {
+        let mut out: BTreeMap<PathBuf, Vec<SourceFile>> = BTreeMap::new();
+        for file in files {
+            out.entry(file.path.clone()).or_default().push(file);
+        }
+        SourceFiles(out)
+    }
+}
+
+impl SourceFiles {
+    /// Whether one of the files is at `path`, a path with every symbolic link
+    /// resolved.
+    pub(crate) fn has(&self, path: &Path) -> bool {
+        self.0.contains_key(path)
+    }
+
+    /// Whether `at`, whose symbolic links lead to `to`, is a place of one of the
+    /// files in the source ([`SourceFile::is_at`]).
+    pub(crate) fn is_at(&self, roots: &[PathBuf], at: &Path, to: &Path) -> bool {
+        let there = self.0.get(to).into_iter().flatten();
+        there.into_iter().any(|f| f.is_at(roots, at, to))
+    }
+}
+
 impl Source {
     /// The source of `item` at `path`, made absolute against the working
-    /// directory.
+    /// directory. The operating system finds nothing at `none/../a` when no
+    /// `none` exists, so the source is then `a`, if that exists.
+    // sokf-implements: KIT-15_AC-10
     pub fn new(item: Item, path: impl AsRef<Path>) -> Self {
         let path = path.as_ref();
+        let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        let place = Some(resolve_parents(&path)).filter(|p| !path.exists() && p.exists());
         Source {
             item,
-            path: std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()),
+            path: place.unwrap_or(path),
         }
     }
 
@@ -43,25 +136,106 @@ impl Source {
     }
 }
 
+/// The instructions in `text`, the text of a source, or `None` when it has
+/// nothing but whitespace and blocks. The source is the user's file, which can
+/// contain other tools' blocks. A harness that can't read the source in place
+/// gets a copy of this text.
+pub(super) fn instructions(text: &str) -> Option<String> {
+    let text = Markers::without_blocks(text);
+    (!text.trim().is_empty()).then_some(text)
+}
+
+/// The skills in `texts`, as [`skills`] will read them after the texts are
+/// written to `dir`, a directory of skills. Each text has its path relative to
+/// `dir`.
+pub(super) fn written_skills(dir: &Path, texts: &[(&Path, &str)]) -> Result<Vec<Skill>> {
+    let is_hidden = |rel: &Path| {
+        let mut parts = rel.components();
+        parts.any(|c| c.as_os_str().to_string_lossy().starts_with('.'))
+    };
+    let mut out = Vec::new();
+    for (rel, skill_md) in texts {
+        let Some(name) = rel.parent().filter(|_| rel.ends_with("SKILL.md")) else {
+            continue;
+        };
+        if name.components().count() != 1 || is_hidden(name) {
+            continue;
+        }
+        let files = texts
+            .iter()
+            .filter(|(file, _)| file != rel && !is_hidden(file))
+            .filter_map(|(file, text)| {
+                Some((crate::fs::relative(name, file)?, (*text).to_string()))
+            })
+            .collect();
+        let display = dir.join(rel).display().to_string();
+        out.push(Skill::from_texts(&display, (*skill_md).to_string(), files)?);
+    }
+    Ok(out)
+}
+
+/// The items read from a directory, and the files from which they were read.
+#[derive(Debug)]
+pub(super) struct ReadItems<T> {
+    pub(super) items: Vec<T>,
+    pub(super) files: Vec<SourceFile>,
+    /// The files that contain the items' texts.
+    pub(super) texts: Vec<TextFile>,
+    /// The documents beside the items, which give no item.
+    pub(super) documents: Vec<SourceFile>,
+}
+
 /// The skills in `dir`: each directory in it that contains a `SKILL.md`,
 /// except hidden ones, in name order.
 // sokf-implements: KIT-17_AC-7
-pub(super) fn skills(dir: &Path) -> Result<Vec<Skill>> {
-    entries(dir)?
-        .into_iter()
-        .filter(|p| p.join("SKILL.md").is_file())
-        .map(Skill::from_dir)
-        .collect()
+// sokf-implements: KIT-32_AC-11
+pub(super) fn skills(dir: &Path) -> Result<ReadItems<Skill>> {
+    let (mut items, mut files, mut texts) = (Vec::new(), Vec::new(), Vec::new());
+    for at in entries(dir)? {
+        if !at.join("SKILL.md").is_file() {
+            continue;
+        }
+        let skill = Skill::from_dir(&at)?;
+        let dir = real(&at);
+        let extra = skill.files().iter().map(|(rel, _)| rel.as_str());
+        files.extend(
+            std::iter::once("SKILL.md")
+                .chain(extra)
+                .map(|rel| SourceFile {
+                    item: Item::Skills,
+                    path: real(&at.join(rel)),
+                    rel: format!("{}/{rel}", skill.name()),
+                    skill: Some(dir.clone()),
+                }),
+        );
+        texts.extend(TextFile::of_skill(&at, &skill, &Given::Source));
+        items.push(skill);
+    }
+    Ok(ReadItems {
+        items,
+        files,
+        texts,
+        documents: Vec::new(),
+    })
 }
 
-/// The MCP servers in the `mcpServers` object of the MCP JSON file `file`.
+/// The key of the object in a hooks file from which the library reads the
+/// hooks.
+pub(crate) const HOOKS: &str = "hooks";
+
+/// The key of the object in an MCP JSON file from which the library reads the
+/// servers.
+pub(crate) const SERVERS: &str = "mcpServers";
+
+/// The MCP servers in the `mcpServers` object of the MCP JSON file `file`,
+/// which can contain comments and trailing commas.
 // sokf-implements: KIT-17_AC-9
+// sokf-implements: KIT-17_AC-13
 pub(super) fn mcp_servers(file: &Path) -> Result<Vec<McpServer>> {
     let display = file.display().to_string();
     let text = skill::read(file)?;
-    let value: Value =
-        serde_json::from_str(&text).map_err(|e| Error::file(&display, e.to_string()))?;
-    let Some(servers) = value.get("mcpServers") else {
+    let value = jsonc::parse(&text).map_err(|e| Error::file(&display, e.to_string()))?;
+    let Some(servers) = value.get(SERVERS) else {
         return Ok(Vec::new());
     };
     let servers = servers
@@ -114,14 +288,57 @@ pub(super) fn mcp_servers(file: &Path) -> Result<Vec<McpServer>> {
     Ok(out)
 }
 
-/// The agents in `dir`: each Markdown agent `<name>.md`, in name order.
+/// The agents in `dir`: each Markdown agent, in the order of the files' names.
+/// Leaves out a document, such as a `README.md`. Also leaves out a file
+/// `<name>.<suffix>.md` for the agent `<name>` when a file without such a suffix
+/// gives the same agent, because an earlier version wrote the file with the
+/// suffix there through a link.
 // sokf-implements: KIT-17_AC-10
-pub(super) fn agents(dir: &Path) -> Result<Vec<Agent>> {
-    entries(dir)?
-        .into_iter()
-        .filter(|p| p.is_file() && p.extension().is_some_and(|e| e == "md"))
-        .map(|p| Agent::from_markdown(&skill::read(&p)?, &p))
-        .collect()
+// sokf-implements: KIT-17_AC-17
+// sokf-implements: KIT-17_AC-21
+// sokf-implements: KIT-32_AC-11
+pub(super) fn agents(dir: &Path) -> Result<ReadItems<Agent>> {
+    let (mut read, mut documents) = (Vec::new(), Vec::new());
+    for path in entries(dir)? {
+        if path.is_file() && path.extension().is_some_and(|e| e == "md") {
+            let text = skill::read(&path)?;
+            if Agent::is_document(&text) {
+                documents.push(SourceFile::whole(Item::Agents, &path));
+                continue;
+            }
+            let agent = Agent::from_markdown(&text, &path)?;
+            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+            let rest = stem.strip_prefix(agent.name());
+            let has_suffix = rest.is_some_and(|r| r.starts_with('.'));
+            read.push((has_suffix, path, agent));
+        }
+    }
+    let plain = read.iter().filter(|(has_suffix, ..)| !has_suffix);
+    let own: Vec<String> = plain.map(|(.., a)| a.name().to_string()).collect();
+    let is_copy = |has_suffix: bool, a: &Agent| has_suffix && own.iter().any(|n| n == a.name());
+    let (mut items, mut files, mut texts) = (Vec::new(), Vec::new(), Vec::new());
+    for (has_suffix, path, agent) in read {
+        if is_copy(has_suffix, &agent) {
+            continue;
+        }
+        files.push(SourceFile {
+            item: Item::Agents,
+            path: real(&path),
+            rel: format!("{}.md", agent.name()),
+            skill: None,
+        });
+        let text = agent.source_markdown().unwrap_or_default();
+        let copies = Copies::Named(agent.name().to_string());
+        let of = TextOf::Item(Item::Agents);
+        texts.push(TextFile::new(path, of, copies, Given::Source).with_text(text));
+        items.push(agent);
+    }
+    Ok(ReadItems {
+        items,
+        files,
+        texts,
+        documents,
+    })
 }
 
 /// The entries of `dir`, except hidden ones, in name order.
@@ -136,6 +353,22 @@ fn entries(dir: &Path) -> Result<Vec<PathBuf>> {
     });
     out.sort();
     Ok(out)
+}
+
+/// The standard sources at `scope`: each item's path, relative to the scope's
+/// root.
+pub(crate) fn standard_sources(scope: Scope) -> [(Item, &'static str); 5] {
+    let (instructions, mcp) = match scope {
+        Scope::User => (".agents/AGENTS.md", ".agents/mcp.json"),
+        _ => ("AGENTS.md", ".mcp.json"),
+    };
+    [
+        (Item::Instructions, instructions),
+        (Item::Skills, ".agents/skills"),
+        (Item::Hooks, ".agents/hooks.json"),
+        (Item::Mcp, mcp),
+        (Item::Agents, ".agents/agents"),
+    ]
 }
 
 #[cfg(test)]
@@ -174,12 +407,11 @@ mod tests {
             }
         }
         fs::write(d.join("README.md"), "x").unwrap();
-        let names: Vec<String> = skills(&d)
-            .unwrap()
-            .iter()
-            .map(|s| s.name().to_string())
-            .collect();
+        let read = skills(&d).unwrap();
+        let names: Vec<String> = read.items.iter().map(|s| s.name().to_string()).collect();
         assert_eq!(names, ["a-skill", "b-skill"]);
+        let rels: Vec<&str> = read.files.iter().map(|f| f.rel.as_str()).collect();
+        assert_eq!(rels, ["a-skill/SKILL.md", "b-skill/SKILL.md"]);
     }
 
     // sokf-tests: KIT-17_AC-9
@@ -224,6 +456,23 @@ mod tests {
         assert!(servers.is_empty(), "{servers:?}");
     }
 
+    // sokf-tests: KIT-17_AC-13
+    #[test]
+    fn mcp_json_can_have_comments() {
+        let d = tmp("mcp-comments");
+        let f = d.join(".mcp.json");
+        fs::write(
+            &f,
+            "{\n  // Mine.\n  \"mcpServers\": {\n    \"local\": {\"command\": \"srv\"}, /* on */\n  },\n}\n",
+        )
+        .unwrap();
+        let servers = mcp_servers(&f).unwrap();
+        assert_eq!(
+            servers,
+            [McpServer::stdio("local", "srv", Vec::<String>::new())]
+        );
+    }
+
     // sokf-tests: KIT-17_AC-10
     #[test]
     fn agents_keep_their_file() {
@@ -232,7 +481,7 @@ mod tests {
             "---\nname: reviewer\ndescription: Reviews.\ntools: Read, Grep\n---\n\nReview it.\n";
         fs::write(d.join("reviewer.md"), text).unwrap();
         fs::write(d.join("notes.txt"), "x").unwrap();
-        let a = agents(&d).unwrap();
+        let a = agents(&d).unwrap().items;
         assert_eq!(a.len(), 1);
         assert_eq!((a[0].name(), a[0].description()), ("reviewer", "Reviews."));
         assert_eq!(a[0].prompt(), "Review it.\n");

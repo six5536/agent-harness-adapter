@@ -9,6 +9,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { testEnv } from "./lib/test-env.mts";
 import { packTests, parseReport } from "./pack-tests.mts";
 import type { PackFile, PackReport } from "./pack-tests.mts";
 
@@ -25,10 +26,13 @@ function report(...files: PackFile[]): PackReport[] {
   ];
 }
 
+// sokf-tests: six5536/project-core:#tasks-4_ac-1
+// sokf-tests: six5536/project-core:#tasks-4_ac-3
 test("an unedited pack skips its tests and says why, and how to run them", () => {
   assert.deepEqual(packTests(core, report(), task), { run: false, skipped });
 });
 
+// sokf-tests: six5536/project-core:#tasks-4_ac-2
 test("an edited, conflicted, or deleted file of the pack's code runs its tests", () => {
   for (const state of ["edited", "conflicted", "deleted"]) {
     const files = report({ path: "/.config/mise/scripts/run-tests.mts", state });
@@ -46,6 +50,7 @@ test("an accepted edit runs the tests, and an accepted file that holds its base 
   });
 });
 
+// sokf-tests: six5536/project-core:#tasks-4_ac-8
 test("an edited editable file runs no test, and the skip names it", () => {
   const files = report(
     { path: "/Cargo.toml", state: "edited", kind: "editable" },
@@ -78,6 +83,7 @@ test("an edited file without a kind, as pakf 0.1.1 reports it, runs the tests", 
   });
 });
 
+// sokf-tests: six5536/project-core:#tasks-4_ac-1
 test("an edit of a document, under /knowledge/, in a pack's store, or in Markdown, runs no test", () => {
   const files = report(
     { path: "/knowledge/json/issue.schema.json", state: "edited" },
@@ -97,6 +103,7 @@ test("another pack's edit runs none of this pack's tests", () => {
   assert.equal(packTests(ts, report(), { MISE_TASK_NAME: "test:fast:ts-scripts" }).run, true);
 });
 
+// sokf-tests: six5536/project-core:#tasks-4_ac-4
 test("PACK_TESTS=all runs every pack's tests, and a list runs only the packs that it names", () => {
   assert.deepEqual(packTests(core, report(), { ...task, PACK_TESTS: "all" }), { run: true });
   const list = { ...task, PACK_TESTS: ` ${ts} , ${core} ` };
@@ -116,6 +123,7 @@ test("an empty PACK_TESTS counts as unset", () => {
   }
 });
 
+// sokf-tests: six5536/project-core:#tasks-4_ac-7
 test("an id of PACK_TESTS that pakf doesn't report fails with a message that names it", () => {
   assert.throws(
     () => packTests(core, report(), { ...task, PACK_TESTS: `${core},@six5536/nope` }),
@@ -127,6 +135,7 @@ test("an id of PACK_TESTS that pakf doesn't report fails with a message that nam
   );
 });
 
+// sokf-tests: six5536/project-core:#tasks-4_ac-6
 test("a pack that pakf records no base for runs its tests and says so", () => {
   assert.deepEqual(packTests(core, [], task), {
     run: true,
@@ -228,17 +237,15 @@ writeFileSync(
   'import { test } from "node:test";\ntest("fails", () => { throw new Error("ran"); });\n',
 );
 
-// Runs the script in the scratch folder with only the variables `env`, and the double
-// of pakf as the only program on the PATH.
+// Runs the script in the scratch folder with the environment of a test, the variables
+// `env`, and the double of pakf as the only program on the PATH.
 function runScript(args: string[], env: Record<string, string>) {
   return spawnSync(process.execPath, [script, ...args], {
     cwd: scratch,
     encoding: "utf8",
     env: {
+      ...testEnv(scratch),
       PATH: scratch,
-      SystemRoot: process.env.SystemRoot ?? "",
-      ComSpec: process.env.ComSpec ?? "",
-      PATHEXT: process.env.PATHEXT ?? "",
       MISE_TASK_NAME: "test:fast:core",
       ...env,
     },
@@ -302,6 +309,7 @@ test("the script runs the tests of a pack that pakf records no base for, with th
   assert.match(result.stdout, /\bpass 1\b/u);
 });
 
+// sokf-tests: six5536/project-core:#tasks-4_ac-5
 test("a failure of pakf fails the task with a message that names the pack and the cause", () => {
   const result = runScript([core, "pass.test.mjs"], {
     PAKF_OUTPUT: "",

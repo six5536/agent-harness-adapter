@@ -8,6 +8,7 @@ use serde::Serialize;
 
 use crate::{
     Error, Result,
+    fs::resolve_parents,
     harness::{DeclinedStore, Harness},
     integration::Integration,
 };
@@ -112,6 +113,19 @@ pub trait Tool {
     }
 }
 // sokf:end tool
+
+/// The root from [`Tool::root`], as a run uses it: for a path with a `..`, the
+/// directory to which the path leads.
+// sokf-implements: KIT-15_AC-9
+pub(crate) fn root_of<T: Tool + ?Sized>(tool: &T, scope: Scope) -> Result<PathBuf> {
+    tool.root(scope).map(|root| resolve_parents(&root))
+}
+
+/// The path from [`Tool::record_path`], with a `..` resolved as in [`root_of`].
+// sokf-implements: KIT-15_AC-9
+pub(crate) fn record_of<T: Tool + ?Sized>(tool: &T, scope: Scope) -> Result<PathBuf> {
+    tool.record_path(scope).map(|path| resolve_parents(&path))
+}
 
 #[cfg(test)]
 mod tests {

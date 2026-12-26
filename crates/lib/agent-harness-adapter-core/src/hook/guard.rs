@@ -6,7 +6,11 @@
 
 use std::{fs, path::PathBuf};
 
-use crate::{eol::normalise, harness};
+use crate::{
+    eol::normalise,
+    fs::{read_text, replace},
+    harness,
+};
 
 /// A loop guard that keeps its files in one directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -15,9 +19,9 @@ pub struct LoopGuard {
 }
 
 impl LoopGuard {
-    /// A guard that keeps its files in `dir`. A write creates `dir`, and a
-    /// `.gitignore` of `*` in it, when they're missing, so that git ignores
-    /// the directory when it is inside a repository.
+    /// A guard that keeps its files in `dir`. A write creates `dir` when it is
+    /// missing, with a `.gitignore` of `*`, so that git ignores the directory
+    /// when it is inside a repository.
     pub fn new(dir: impl Into<PathBuf>) -> Self {
         LoopGuard { dir: dir.into() }
     }
@@ -41,23 +45,21 @@ impl LoopGuard {
 
     /// The hash last recorded for `key`, or `None` when there is none.
     fn read(&self, key: &str) -> Option<String> {
-        let text = fs::read_to_string(self.path(key)).ok()?;
+        let text = read_text(&self.path(key)).ok()??;
         let text = text.trim().to_string();
         (!text.is_empty()).then_some(text)
     }
 
     /// Records `hash` for `key`, and fails silently, because the guard is a
-    /// cache.
+    /// cache. A clone can contain the guard's directory with links in it, so
+    /// the function follows no link at a file that it writes.
     // sokf-implements: KIT-12_AC-2
+    // sokf-implements: KIT-12_AC-3
     fn write(&self, key: &str, hash: &str) {
-        if fs::create_dir_all(&self.dir).is_err() {
-            return;
+        if !self.dir.is_dir() {
+            let _ = replace(&self.dir.join(".gitignore"), b"*\n");
         }
-        let ignore = self.dir.join(".gitignore");
-        if !ignore.exists() {
-            let _ = fs::write(&ignore, "*\n");
-        }
-        let _ = fs::write(self.path(key), format!("{hash}\n"));
+        let _ = replace(&self.path(key), format!("{hash}\n").as_bytes());
     }
 
     /// Forgets `key`, such as after the hook stops blocking.
@@ -125,6 +127,39 @@ mod tests {
         assert!(!dir.join("cache").join(format!("{long}.hash")).exists());
         guard.clear("repo");
         assert_eq!(guard.read("repo"), None);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // sokf-tests: KIT-12_AC-2
+    #[test]
+    fn a_directory_that_exists_gets_no_gitignore() {
+        let dir = temp_dir("guard-there");
+        LoopGuard::new(&dir).write("k", "h");
+        assert!(dir.join("k.hash").is_file() && !dir.join(".gitignore").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    // sokf-tests: KIT-12_AC-3
+    #[cfg(unix)]
+    #[test]
+    fn a_link_at_a_file_is_replaced() {
+        let dir = temp_dir("guard-link");
+        fs::create_dir(dir.join("cache")).unwrap();
+        fs::write(dir.join("mine"), "mine").unwrap();
+        for (name, to) in [
+            ("k.hash", "../mine"),
+            ("new.hash", "../none"),
+            (".gitignore", "../ignore"),
+        ] {
+            std::os::unix::fs::symlink(to, dir.join("cache").join(name)).unwrap();
+        }
+        let guard = LoopGuard::new(dir.join("cache"));
+        for key in ["k", "new"] {
+            assert!(guard.should_block(key, "t"));
+            assert!(!guard.should_block(key, "t"));
+        }
+        assert_eq!(fs::read_to_string(dir.join("mine")).unwrap(), "mine");
+        assert!(!dir.join("none").exists() && !dir.join("ignore").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 

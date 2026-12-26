@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
 import { after, test } from "node:test";
+import { testEnv } from "../../../.config/mise/scripts/lib/test-env.mts";
 
 const action = join(import.meta.dirname, "action.yml");
 
@@ -52,7 +53,7 @@ function stepEnv(tools: string, env: Record<string, string> = {}): string[] {
   const githubEnv = join(root, "github-env");
   writeFileSync(githubEnv, "");
   const run = spawnSync("bash", ["-e", "-c", stepScript("Keep the tools in one folder")], {
-    env: { PATH: process.env.PATH, HOME: root, GITHUB_ENV: githubEnv, JOB_TOOLS: tools, ...env },
+    env: { ...testEnv(root), GITHUB_ENV: githubEnv, JOB_TOOLS: tools, ...env },
     encoding: "utf8",
   });
   assert.equal(run.status, 0, run.stderr);
@@ -110,7 +111,7 @@ test(
   },
 );
 
-const hasMise = spawnSync("mise", ["--version"]).status === 0;
+const hasMise = spawnSync("mise", ["--version"], { env: testEnv(scratch()) }).status === 0;
 
 // Runs `mise install` of a cargo: tool in a project that pins sccache, with a separate
 // data folder and no network, and returns what mise printed.
@@ -125,7 +126,7 @@ function installCargoTool(env: Record<string, string>): string {
   const run = spawnSync("mise", ["install", "cargo:ci-setup-tools-no-such-crate"], {
     cwd: project,
     env: {
-      ...process.env,
+      ...testEnv(root),
       MISE_DATA_DIR: join(root, "data"),
       MISE_CACHE_DIR: join(root, "cache"),
       MISE_STATE_DIR: join(root, "state"),

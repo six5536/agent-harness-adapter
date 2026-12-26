@@ -9,8 +9,9 @@ name: Docs
 # with TypeDoc, copies the JSON schemas, and builds the site. The release tags
 # from before the move to the house packs have no such task, so a run by hand
 # can't deploy any of them.
-# Both triggers run the workflow on the default branch, from which the
-# environment github-pages allows deploys.
+# A successful run of publish.yml starts the workflow on the default branch.
+# Start a run by hand on that branch too, because the environment github-pages
+# allows deploys only from there.
 
 on:
   workflow_run:

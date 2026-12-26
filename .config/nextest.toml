@@ -1,9 +1,10 @@
 [profile.default]
 slow-timeout = "2s"
-# Every run leaves out the tests of the CI and the local tiers, whichever task starts
-# it, a project's own task included, and the profile ci inherits the filter. Only
-# test:ci:rust and test:local:rust pass --ignore-default-filter, each with a filter
-# that selects its tier.
+# sokf-implements: six5536/rust:#rust-1_ac-4
+# The default filter leaves the tests of the CI and the local tiers out of every run,
+# whichever task starts the run, a project's own task included. The profile ci
+# inherits the filter. Only test:ci:rust and test:local:rust pass
+# --ignore-default-filter, each with a filter that selects its tier.
 default-filter = "not test(/(^|::)(ci_only|local_only)::/)"
 
 [profile.ci]

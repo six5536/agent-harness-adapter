@@ -6,7 +6,13 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::{Error, Item, Result, fs::same_dir, harness::Scope};
+use super::trust::{self, Distrust};
+use crate::{
+    Error, Item, Result,
+    fs::{place, resolve_parents},
+    harness::Scope,
+    integration,
+};
 
 /// The directory of the config, under its root.
 pub const CONFIG_DIR: &str = ".agents";
@@ -25,6 +31,24 @@ pub struct Found {
     pub root: PathBuf,
 }
 
+/// The name in a new config, unless the user gives another.
+pub const NEW_NAME: &str = "agents";
+
+impl Found {
+    /// The place of a new config under `root`.
+    pub(crate) fn new_in(root: &Path) -> Self {
+        Found {
+            path: root.join(CONFIG_DIR).join(format!("{CONFIG_NAME}.toml")),
+            root: root.to_path_buf(),
+        }
+    }
+
+    /// Whether the config is JSON, and not TOML.
+    pub(crate) fn is_json(&self) -> bool {
+        self.path.extension().is_some_and(|e| e == "json")
+    }
+}
+
 /// The config for `scope`: under `home` at the user scope, else in `root`
 /// when it is given, else in the first of the [`project_dirs`] from `cwd`
 /// that has one. `None` when there is none.
@@ -32,44 +56,82 @@ pub struct Found {
 /// # Errors
 ///
 /// [`Error::File`] when one `.agents` contains both a `.toml` and a `.json`
-/// config.
+/// config, or when the search upwards finds a config that the library doesn't
+/// trust ([`why_untrusted`](super::why_untrusted)).
 // sokf-implements: AHA-7_AC-1
 // sokf-implements: AHA-7_AC-2
 // sokf-implements: AHA-7_AC-3
+// sokf-implements: AHA-7_AC-11
 pub fn find_config(
     scope: Scope,
     root: Option<&Path>,
     cwd: &Path,
     home: &Path,
 ) -> Result<Option<Found>> {
+    let home = resolve_parents(home);
     if scope == Scope::User {
-        return at(home);
+        return at(&home);
     }
     if let Some(root) = root {
-        return at(root);
+        return at(&resolve_parents(root));
     }
-    for d in project_dirs(cwd, Some(home), CONFIG_DIR) {
-        if let Some(found) = at(&d)? {
-            return Ok(Some(found));
-        }
-    }
-    Ok(None)
+    search(cwd, &home, &|dir, path| {
+        trust::why_untrusted(cwd, Some(&home), dir, path)
+    })
 }
 // sokf:end find-config
 
+/// The search of [`find_config`] from `cwd` upwards, with `distrust` as the
+/// check of a config and of a `.git`.
+// sokf-implements: AHA-7_AC-9
+fn search(cwd: &Path, home: &Path, distrust: &Distrust) -> Result<Option<Found>> {
+    for dir in dirs(cwd, Some(home), CONFIG_DIR, distrust) {
+        let Some(found) = at(&dir)? else { continue };
+        let path = found.path.strip_prefix(&dir).unwrap_or(&found.path);
+        return match distrust(&dir, path) {
+            None => Ok(Some(found)),
+            Some(why) => Err(Error::file(
+                found.path.display().to_string(),
+                format!(
+                    "not used, because {why}: give the project's folder as the root, such as with --root"
+                ),
+            )),
+        };
+    }
+    Ok(None)
+}
+
+/// Whether `file`, with every link resolved, is the config of the project at
+/// `root` at its default place.
+// sokf-implements: KIT-32_AC-9
+pub(super) fn is_config(file: &Path, root: &Path) -> bool {
+    let base = root.join(CONFIG_DIR);
+    place(file).is_some_and(|file| {
+        let mut configs = ["toml", "json"].iter();
+        configs.any(|ext| place(&base.join(format!("{CONFIG_NAME}.{ext}"))).as_ref() == Some(&file))
+    })
+}
+
 /// The directories in which to look for a project's file under `marker`,
 /// such as `.agents`, from `start` upwards. In a git repository, they end
-/// at its root, the directory that contains `.git`. Outside one, they end
+/// at its root ([`repository`](super::repository)). Outside one, they end
 /// at the first directory that has `marker`, or at the last directory when
 /// none has it. When `home` is above `start`, they never include `home` or
-/// a directory above it. The search therefore never uses a file above the
-/// project, such as another project's file or one planted there.
+/// a directory above it. The search therefore never uses another project's
+/// file above the project. Outside git, the last directory can be a shared
+/// one above the project, in which another user might have put a file, so check
+/// a file found there with [`why_untrusted`](super::why_untrusted).
 pub fn project_dirs(start: &Path, home: Option<&Path>, marker: &str) -> Vec<PathBuf> {
-    let chain: Vec<&Path> = start
-        .ancestors()
-        .take_while(|d| home.is_none_or(|h| !same_dir(d, h)))
-        .collect();
-    let end = match chain.iter().position(|d| d.join(".git").exists()) {
+    dirs(start, home, marker, &|dir, path| {
+        trust::why_untrusted(start, home, dir, path)
+    })
+}
+
+/// [`project_dirs`], with `distrust` as the check of a `.git`.
+fn dirs(start: &Path, home: Option<&Path>, marker: &str, distrust: &Distrust) -> Vec<PathBuf> {
+    let chain: Vec<&Path> = trust::below_home(start, home).collect();
+    let top = trust::repository_by(start, home, distrust);
+    let end = match chain.iter().position(|d| Some(*d) == top.as_deref()) {
         Some(git) => git,
         None => chain
             .iter()
@@ -109,17 +171,7 @@ fn at(dir: &Path) -> Result<Option<Found>> {
 /// each item's path, relative to the config's root, which is the project,
 /// or the home directory at the user scope.
 pub fn standard_sources(scope: Scope) -> [(Item, &'static str); 5] {
-    let (instructions, mcp) = match scope {
-        Scope::User => (".agents/AGENTS.md", ".agents/mcp.json"),
-        _ => ("AGENTS.md", ".mcp.json"),
-    };
-    [
-        (Item::Instructions, instructions),
-        (Item::Skills, ".agents/skills"),
-        (Item::Hooks, ".agents/hooks.json"),
-        (Item::Mcp, mcp),
-        (Item::Agents, ".agents/agents"),
-    ]
+    integration::standard_sources(scope)
 }
 
 /// The text of a new config with the name `name` for `scope`, which reads
@@ -269,6 +321,38 @@ mod tests {
             find_config(Scope::Project, None, &project, &home).unwrap(),
             None
         );
+    }
+
+    // sokf-tests: AHA-7_AC-9
+    // sokf-tests: AHA-7_AC-10
+    #[test]
+    fn a_planted_config_is_refused() {
+        let home = tmp("planted-home");
+        let shared = tmp("planted");
+        let work = shared.join("work");
+        fs::create_dir_all(&work).unwrap();
+        let config = put(&shared, "toml");
+        let planted = |dir: &Path, _: &Path| (*dir == *shared).then(|| "planted".to_string());
+        // A `.git` beside the config changes nothing.
+        for git in [false, true] {
+            if git {
+                fs::create_dir_all(shared.join(".git")).unwrap();
+            }
+            let e = search(&work, &home, &planted).unwrap_err().to_string();
+            assert!(
+                e.starts_with(&config.display().to_string())
+                    && e.contains("because planted")
+                    && e.contains("--root"),
+                "{e}"
+            );
+            let found = search(&work, &home, &|_, _| None).unwrap().unwrap();
+            assert_eq!(found.root, shared);
+        }
+        // The user's own `.agents` ends the search before the planted one.
+        fs::create_dir_all(work.join(CONFIG_DIR)).unwrap();
+        assert_eq!(search(&work, &home, &planted).unwrap(), None);
+        fs::remove_dir_all(&shared).unwrap();
+        fs::remove_dir_all(&home).unwrap();
     }
 
     // The search stops at home when the home is given through a symbolic

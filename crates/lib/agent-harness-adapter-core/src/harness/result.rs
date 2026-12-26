@@ -1,10 +1,11 @@
 //! What `install`, `uninstall`, and `status` report.
 
-use std::{fmt::Write as _, path::PathBuf};
+use std::path::PathBuf;
 
 use serde::Serialize;
 
 use crate::{
+    fs::{one_line, push_line},
     harness::{Scope, State},
     integration::Item,
 };
@@ -19,12 +20,15 @@ use crate::{
 pub enum Action {
     /// Written where nothing was.
     Created,
-    /// A `file` part's files written again.
+    /// A `file` part's files written again, or some of them removed because
+    /// the tool no longer declares them.
     Rewrote,
-    /// A region or merge part written into the existing file, or an
+    /// A region or merge part written into the existing file, some of a merge
+    /// part's entries removed because the tool no longer declares them, or an
     /// external part written again.
     Updated,
-    /// Removed by uninstall.
+    /// Removed by uninstall, or by install because the tool no longer writes
+    /// the part at that path.
     Removed,
     /// Left by uninstall because other installed harnesses, named in `by`,
     /// still read it.
@@ -65,7 +69,11 @@ pub struct PartResult {
     #[cfg_attr(feature = "schemars", schemars(with = "Action"))]
     pub action: Option<Action>,
     /// The part's path, relative to the root and `/`-separated, the location
-    /// of an external part, or the location that covers a shared part.
+    /// of an external part, or the location that covers a shared part. The
+    /// path is a whole path when a variable, such as `CLAUDE_CONFIG_DIR`,
+    /// moved the harness's folder out of the root. When the only change that
+    /// a run makes, or would make, to a part is the removal of its earlier
+    /// copy at another place, this is the path of that copy.
     pub path: String,
     /// The harness that writes a shared part, or, for a part that uninstall
     /// kept, the harnesses that still use it. The JSON leaves it out when it
@@ -105,23 +113,21 @@ impl PartResult {
     /// seven columns. A part in place ends with `(<part>, in place)`, a
     /// shared part gives its writer with `(<part>, by <harness>)`, and a
     /// part kept by uninstall gives its users with
-    /// `(<part>, used by <harnesses>)`.
+    /// `(<part>, used by <harnesses>)`. The line is escaped as
+    /// [`one_line`] says.
     pub fn to_line(&self) -> String {
-        if self.in_place {
-            return format!("{:<7} {} ({}, in place)", self.verb(), self.path, self.part);
-        }
-        match (&self.by, self.action) {
-            (Some(by), Some(Action::Kept)) => {
-                format!(
-                    "{:<7} {} ({}, used by {by})",
-                    self.verb(),
-                    self.path,
-                    self.part
-                )
-            }
-            (Some(by), _) => format!("{:<7} {} ({}, by {by})", self.verb(), self.path, self.part),
-            (None, _) => format!("{:<7} {} ({})", self.verb(), self.path, self.part),
-        }
+        let how = match (&self.by, self.action) {
+            _ if self.in_place => ", in place".to_string(),
+            (Some(by), Some(Action::Kept)) => format!(", used by {by}"),
+            (Some(by), _) => format!(", by {by}"),
+            (None, _) => String::new(),
+        };
+        one_line(&format!(
+            "{:<7} {} ({}{how})",
+            self.verb(),
+            self.path,
+            self.part
+        ))
     }
 }
 
@@ -133,12 +139,15 @@ impl PartResult {
 pub struct HarnessResult {
     /// The harness id.
     pub harness: String,
-    /// One entry for each part, in the order of the profile.
+    /// One entry for each part, in the order of the profile, and then one
+    /// for each part that the tool no longer declares but of which the run
+    /// found something left.
     pub parts: Vec<PartResult>,
     /// The integration's items that the harness doesn't support at the
     /// scope.
     pub unsupported: Vec<Item>,
-    /// What the user still has to do.
+    /// Notes for the user, such as what the user still has to do, or a
+    /// removal that no entry of `parts` gives.
     pub notes: Vec<String>,
     /// The companion files that an install would still create, such as
     /// Claude Code's `CLAUDE.md` that imports `AGENTS.md`. The harnesses are
@@ -165,6 +174,51 @@ pub struct InstallResult {
     // `KIT-17_AC-8` promises this list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<MissingSource>,
+    /// The list of harnesses that the run wrote into the config. The JSON
+    /// leaves it out when the run changed no list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "schemars", schemars(with = "HarnessList"))]
+    pub list: Option<HarnessList>,
+    /// The harnesses in which a status found the setup, but which the
+    /// config's list leaves out. The harnesses are in sync only when there are
+    /// none, and the JSON then leaves out the field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_listed: Vec<String>,
+    /// The harnesses on the config's list in which a status didn't find the
+    /// setup. The harnesses are in sync only when there are none, and the JSON
+    /// then leaves out the field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub not_installed: Vec<String>,
+    /// Whether an uninstall left content that the tool no longer declares,
+    /// because someone changed it. The result reports such content only in a
+    /// warning.
+    #[serde(skip)]
+    pub(crate) left_changed: bool,
+}
+
+/// The list of the harnesses that a project uses, as a run wrote it.
+// sokf-implements: KIT-4_AC-6
+#[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[non_exhaustive]
+pub struct HarnessList {
+    /// The config's path, relative to the root, after `~/` at the user scope.
+    pub config: String,
+    /// The harness ids, in the list's order.
+    pub harnesses: Vec<String>,
+}
+
+impl HarnessList {
+    /// The line of the report: `list: <ids> (<config>)`, with `none` for an
+    /// empty list.
+    pub(crate) fn to_line(&self) -> String {
+        let ids = if self.harnesses.is_empty() {
+            "none".to_string()
+        } else {
+            self.harnesses.join(", ")
+        };
+        format!("list: {ids} ({})", self.config)
+    }
 }
 
 /// A source that doesn't exist, so that its item gets nothing.
@@ -195,58 +249,115 @@ impl InstallResult {
         self.harnesses.iter().find(|h| h.harness == id)
     }
 
-    /// The report as text: for each harness, `<id>:`, one line for each
-    /// part, and the lines `unsupported: <items>` and `note: <text>`; then
-    /// the lines `warning: <text>`; then the lines
-    /// `missing source: <path> (<item>)`.
+    /// The report as text. It starts, for each harness, with `<id>:`, one line
+    /// for each part, and the lines `unsupported: <items>` and
+    /// `note: <text>`. The lines `warning: <text>` follow, and then the lines
+    /// `missing source: <path> (<item>)`. The last lines are
+    /// `not listed: <ids>`, `not installed: <ids>`, and
+    /// `list: <ids> (<config>)`, each only when the result has it. Each line is
+    /// escaped as [`one_line`] says, so that a path or a name from a clone
+    /// can't add a line or change the terminal.
     // sokf-implements: KIT-4_AC-4
     pub fn to_text(&self) -> String {
         let mut out = String::new();
         for h in &self.harnesses {
-            let _ = writeln!(out, "{}:", h.harness);
+            push_line(&mut out, &format!("{}:", h.harness));
             for p in &h.parts {
-                let _ = writeln!(out, "  {}", p.to_line());
+                push_line(&mut out, &format!("  {}", p.to_line()));
             }
             if !h.unsupported.is_empty() {
                 let items: Vec<&str> = h.unsupported.iter().map(|i| i.as_str()).collect();
-                let _ = writeln!(out, "  unsupported: {}", items.join(", "));
+                push_line(&mut out, &format!("  unsupported: {}", items.join(", ")));
             }
             for n in &h.notes {
-                let _ = writeln!(out, "  note: {n}");
+                push_line(&mut out, &format!("  note: {n}"));
             }
         }
         for w in &self.warnings {
-            let _ = writeln!(out, "warning: {w}");
+            push_line(&mut out, &format!("warning: {w}"));
         }
         for m in &self.missing {
-            let _ = writeln!(out, "missing source: {} ({})", m.path, m.item);
+            push_line(
+                &mut out,
+                &format!("missing source: {} ({})", m.path, m.item),
+            );
+        }
+        for (label, ids) in [
+            ("not listed", &self.not_listed),
+            ("not installed", &self.not_installed),
+        ] {
+            if !ids.is_empty() {
+                push_line(&mut out, &format!("{label}: {}", ids.join(", ")));
+            }
+        }
+        if let Some(list) = &self.list {
+            push_line(&mut out, &list.to_line());
         }
         out
     }
 
-    /// Whether a part edited by hand was left as found (`KIT-28_AC-6`).
+    /// The result of an install, with `earlier`, the harnesses of an uninstall
+    /// that ran just before it. A part in both results appears once, with the
+    /// state that it had before both runs, and with the action of the uninstall
+    /// when the install had nothing to do.
+    // sokf-implements: AHA-8_AC-9
+    pub(crate) fn with_earlier(mut self, earlier: Vec<HarnessResult>) -> Self {
+        for before in earlier {
+            let mut own = self.harnesses.iter_mut();
+            let Some(after) = own.find(|h| h.harness == before.harness) else {
+                self.harnesses.push(before);
+                continue;
+            };
+            for part in before.parts {
+                match after.parts.iter_mut().find(|p| p.part == part.part) {
+                    Some(own) => {
+                        own.state = part.state;
+                        own.action = own.action.or(part.action);
+                    }
+                    None => after.parts.push(part),
+                }
+            }
+            for note in before.notes {
+                if !after.notes.contains(&note) {
+                    after.notes.push(note);
+                }
+            }
+        }
+        self
+    }
+
+    /// Whether a part edited by hand was left as found, or an uninstall left
+    /// changed content of the tool (`KIT-28_AC-6`).
     pub(crate) fn edited_left(&self) -> bool {
-        self.harnesses
-            .iter()
-            .flat_map(|h| &h.parts)
-            .any(|p| p.state == State::Edited && !p.changed())
+        self.left_changed
+            || self
+                .harnesses
+                .iter()
+                .flat_map(|h| &h.parts)
+                .any(|p| p.state == State::Edited && !p.changed())
     }
 
     /// Whether every part reported is current, shared, in place, or
-    /// skipped, and no harness has a pending companion file, so that
-    /// `install` has nothing to do (`KIT-5_AC-3`, `KIT-5_AC-4`).
+    /// skipped, no harness has a pending companion file, and the setup is in
+    /// exactly the harnesses that the config lists, so that `install` has
+    /// nothing to do (`KIT-5_AC-3`, `KIT-5_AC-4`, `KIT-5_AC-5`).
     // sokf-implements: KIT-5_AC-3
+    // sokf-implements: KIT-5_AC-5
     pub fn in_sync(&self) -> bool {
         self.harnesses
             .iter()
             .flat_map(|h| &h.parts)
             .all(|p| matches!(p.state, State::Current | State::Shared | State::Skipped))
             && self.harnesses.iter().all(|h| h.pending.is_empty())
+            && self.not_listed.is_empty()
+            && self.not_installed.is_empty()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use proptest::prelude::*;
+
     use super::*;
 
     fn part(name: &str, state: State, action: Option<Action>, path: &str) -> PartResult {
@@ -266,6 +377,10 @@ mod tests {
     fn text_and_json_carry_the_same_content() {
         let r = InstallResult {
             missing: Vec::new(),
+            list: None,
+            not_listed: Vec::new(),
+            not_installed: Vec::new(),
+            left_changed: false,
             scope: Scope::Project,
             root: "/r".into(),
             harnesses: vec![
@@ -295,11 +410,13 @@ mod tests {
                     pending: vec![],
                 },
             ],
-            warnings: vec!["copilot may load the instructions twice: CLAUDE.md, AGENTS.md".into()],
+            warnings: vec![
+                "copilot might load the instructions twice: CLAUDE.md, AGENTS.md".into(),
+            ],
         };
         assert_eq!(
             r.to_text(),
-            "claude:\n  created .claude/settings.json (hooks)\n  edited  CLAUDE.md (instructions)\ncodex:\n  shared  AGENTS.md (instructions, by pi)\n  unsupported: permissions, commands\n  note: approve the hooks in /hooks\nwarning: copilot may load the instructions twice: CLAUDE.md, AGENTS.md\n"
+            "claude:\n  created .claude/settings.json (hooks)\n  edited  CLAUDE.md (instructions)\ncodex:\n  shared  AGENTS.md (instructions, by pi)\n  unsupported: permissions, commands\n  note: approve the hooks in /hooks\nwarning: copilot might load the instructions twice: CLAUDE.md, AGENTS.md\n"
         );
         assert_eq!(
             serde_json::to_value(&r).unwrap(),
@@ -323,11 +440,60 @@ mod tests {
                         "notes": ["approve the hooks in /hooks"]
                     }
                 ],
-                "warnings": ["copilot may load the instructions twice: CLAUDE.md, AGENTS.md"]
+                "warnings": ["copilot might load the instructions twice: CLAUDE.md, AGENTS.md"]
             })
         );
         assert_eq!(r.harness("codex").unwrap().parts.len(), 1);
         assert!(r.harness("pi").is_none());
+    }
+
+    // sokf-tests: KIT-4_AC-6
+    // sokf-tests: KIT-5_AC-5
+    #[test]
+    fn the_list_and_what_differs_from_it_are_reported() {
+        let mut r = InstallResult {
+            scope: Scope::Project,
+            root: "/r".into(),
+            harnesses: vec![],
+            warnings: vec![],
+            missing: vec![],
+            list: None,
+            not_listed: vec![],
+            not_installed: vec![],
+            left_changed: false,
+        };
+        assert!(r.in_sync());
+        assert_eq!(r.to_text(), "");
+        r.list = Some(HarnessList {
+            config: ".agents/agent-harness-adapter.toml".into(),
+            harnesses: vec!["claude".into(), "cursor".into()],
+        });
+        assert!(r.in_sync());
+        r.not_listed = vec!["codex".into()];
+        assert!(!r.in_sync());
+        r.not_installed = vec!["cursor".into()];
+        assert_eq!(
+            r.to_text(),
+            "not listed: codex\nnot installed: cursor\nlist: claude, cursor (.agents/agent-harness-adapter.toml)\n"
+        );
+        r.not_listed.clear();
+        assert!(!r.in_sync());
+        assert_eq!(
+            serde_json::to_value(&r).unwrap(),
+            serde_json::json!({
+                "scope": "project",
+                "root": "/r",
+                "harnesses": [],
+                "warnings": [],
+                "list": {
+                    "config": ".agents/agent-harness-adapter.toml",
+                    "harnesses": ["claude", "cursor"]
+                },
+                "not_installed": ["cursor"]
+            })
+        );
+        r.list.as_mut().unwrap().harnesses.clear();
+        assert!(r.to_text().contains("\nlist: none ("));
     }
 
     #[cfg(feature = "schemars")]
@@ -357,6 +523,63 @@ mod tests {
         let state = schema["$defs"]["State"].to_string();
         for word in ["skipped", "shared", "absent", "current", "stale", "edited"] {
             assert!(state.contains(&format!("\"{word}\"")), "{state}");
+        }
+    }
+
+    /// The result of a run, with `text` in every place that a clone can fill.
+    fn result(text: &str) -> InstallResult {
+        let odd = || text.to_string();
+        let shared = |action, in_place| PartResult {
+            by: Some(odd()),
+            in_place,
+            ..part(text, State::Shared, action, text)
+        };
+        InstallResult {
+            scope: Scope::Project,
+            root: "/r".into(),
+            harnesses: vec![HarnessResult {
+                harness: "claude".into(),
+                parts: vec![
+                    part(text, State::Current, None, text),
+                    shared(None, false),
+                    shared(None, true),
+                    shared(Some(Action::Kept), false),
+                ],
+                unsupported: vec![],
+                notes: vec![odd()],
+                pending: vec![],
+            }],
+            warnings: vec![odd()],
+            missing: vec![MissingSource {
+                item: Item::Skills,
+                path: odd(),
+            }],
+            list: Some(HarnessList {
+                config: odd(),
+                harnesses: vec![odd()],
+            }),
+            not_listed: vec![odd()],
+            not_installed: vec![odd()],
+            left_changed: false,
+        }
+    }
+
+    proptest! {
+        // sokf-tests: KIT-4_AC-4
+        #[test]
+        fn no_text_adds_a_line_or_a_control_character(text in any::<String>()) {
+            let r = result(&text);
+            let lines: Vec<String> = r.to_text().split('\n').map(String::from).collect();
+            prop_assert_eq!(lines.len(), result("a").to_text().split('\n').count());
+            for line in &lines {
+                prop_assert!(!line.contains(char::is_control), "{line:?}");
+            }
+            for p in &r.harnesses[0].parts {
+                let line = format!("  {}", p.to_line());
+                prop_assert!(lines.contains(&line), "{line:?}");
+            }
+            let json = serde_json::to_value(&r).unwrap();
+            prop_assert_eq!(&json["warnings"][0], &serde_json::json!(text));
         }
     }
 }

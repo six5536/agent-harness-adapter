@@ -1,14 +1,29 @@
 //! A tool's integration, declared once without naming a harness.
 
-use std::{fmt, path::PathBuf, str::FromStr, time::Duration};
+mod after;
+mod read;
+
+use std::{
+    borrow::Cow,
+    fmt,
+    path::{Path, PathBuf},
+    str::FromStr,
+    time::Duration,
+};
 
 use serde::{Deserialize, Serialize};
 
 use crate::{
     Error, Result,
     harness::{Context, EntryMatch, Part, Scope},
-    hook::{Event, HooksFile, file::DEFAULT_TIMEOUT},
-    integration::{Agent, Command, Hook, McpServer, Skill, Source, source},
+    hook::{
+        Event, HooksFile,
+        file::{DEFAULT_TIMEOUT, Entry},
+    },
+    integration::{
+        Agent, Background, Command, Hook, McpServer, Skill, Source, TextFile, TextOf,
+        source::SourceFile,
+    },
 };
 
 /// The command run by dispatch hooks when the integration gives none.
@@ -124,13 +139,62 @@ pub struct Integration {
     commands: Vec<Command>,
     parts: Vec<(String, Part)>,
     sources: Vec<Source>,
+    /// The files from which the skills and the agents were read.
+    source_files: Vec<SourceFile>,
+    /// The documents in the source of the agents.
+    documents: Vec<SourceFile>,
+    /// The files from which the items and the raw parts took their texts.
+    text_files: Vec<TextFile>,
     missing: Vec<Source>,
     warnings: Vec<String>,
     adapter: Option<String>,
     order: BlockOrder,
-    /// The hooks file, and for each event dispatched from it, the sum of the
-    /// timeouts of the event's entries, in seconds.
-    dispatch: Option<(PathBuf, Vec<(Event, u64)>)>,
+    /// The hooks file, and the hooks that dispatch its entries.
+    dispatch: Option<(PathBuf, Vec<Dispatched>)>,
+    /// The hooks that [`Integration::without_hooks`] left out.
+    left_out: Vec<Hook>,
+}
+
+/// One hook that dispatches entries of the hooks file.
+#[derive(Debug, Clone)]
+struct Dispatched {
+    event: Event,
+    /// The hook's timeout, the sum of its entries' timeouts, in seconds.
+    seconds: u64,
+    /// For the hook of a single background entry, the entry's kind, its
+    /// place, counted from 1, among the event's entries of the kind, and its
+    /// command. `None` for the hook of the event's ordinary entries.
+    entry: Option<(Background, usize, String)>,
+}
+
+/// The hooks that dispatch the entries of `file`: for each event, one hook for
+/// all the ordinary entries, if the event has any, and one for each background
+/// entry.
+// sokf-implements: KIT-24_AC-2
+// sokf-implements: KIT-24_AC-8
+// sokf-implements: KIT-24_AC-9
+fn dispatched(file: &HooksFile) -> Vec<Dispatched> {
+    let seconds = |e: &Entry| e.timeout.unwrap_or(DEFAULT_TIMEOUT);
+    let mut out = Vec::new();
+    for event in file.events() {
+        if file.entries(event, None).next().is_some() {
+            out.push(Dispatched {
+                event,
+                seconds: file.entries(event, None).map(|(_, e)| seconds(e)).sum(),
+                entry: None,
+            });
+        }
+        for kind in [Background::Run, Background::Wake] {
+            for (i, (_, e)) in file.entries(event, Some(kind)).enumerate() {
+                out.push(Dispatched {
+                    event,
+                    seconds: seconds(e),
+                    entry: Some((kind, i + 1, e.command.clone().unwrap_or_default())),
+                });
+            }
+        }
+    }
+    out
 }
 
 impl Integration {
@@ -245,136 +309,6 @@ impl Integration {
         self.order
     }
 
-    /// The integration with the instructions read from the file `file`,
-    /// their source, without the whole block of any tool. Each tool installs
-    /// its block into a harness itself, so the file of a harness that gets a
-    /// copy of the instructions would otherwise contain the block twice. A
-    /// missing file gives no instructions (`KIT-17_AC-8`).
-    ///
-    /// # Errors
-    ///
-    /// When the file exists but can't be read, or isn't UTF-8 text.
-    // sokf-implements: KIT-17_AC-7
-    // sokf-implements: KIT-17_AC-8
-    pub fn instructions_from(mut self, file: impl Into<PathBuf>) -> Result<Self> {
-        let src = self.source_of(Item::Instructions, file.into());
-        if let Some(src) = src {
-            // The source is the user's file, which can contain other tools'
-            // blocks. A harness that can't read the source in place gets a
-            // copy of this text.
-            let text = super::skill::read(&src)?;
-            self.instructions = Some(crate::harness::Markers::without_blocks(&text));
-        }
-        Ok(self)
-    }
-
-    /// The integration with the skills of the directory `dir`, their source:
-    /// each directory in `dir` that contains a `SKILL.md`, except hidden
-    /// ones.
-    ///
-    /// # Errors
-    ///
-    /// When `dir` or a skill directory can't be read (`KIT-17_AC-6`).
-    // sokf-implements: KIT-17_AC-9
-    pub fn skills_from(mut self, dir: impl Into<PathBuf>) -> Result<Self> {
-        if let Some(src) = self.source_of(Item::Skills, dir.into()) {
-            self.skills.extend(source::skills(&src)?);
-        }
-        Ok(self)
-    }
-
-    /// The integration with the hooks of the hooks file `file`, their source
-    /// (`KIT-24`). At install, the library adds one dispatch hook to each
-    /// harness for each event of the file with an entry run by dispatch.
-    /// The integration records a warning about the file's hooks of an event
-    /// or of a type that the library doesn't run.
-    ///
-    /// # Errors
-    ///
-    /// When the file isn't a hooks file (`KIT-24_AC-4`).
-    // sokf-implements: KIT-24_AC-2
-    // sokf-implements: KIT-24_AC-7
-    pub fn hooks_from(mut self, file: impl Into<PathBuf>) -> Result<Self> {
-        let Some(src) = self.source_of(Item::Hooks, file.into()) else {
-            return Ok(self);
-        };
-        let hooks = HooksFile::read(&src)?.unwrap_or_default();
-        let display = src.display();
-        for name in hooks.other_events() {
-            self.warnings.push(format!(
-                "{display}: `{name}` hooks do not run: agent-harness-adapter runs {}",
-                crate::hook::Event::ALL
-                    .map(crate::hook::wire::event_name)
-                    .join(", ")
-            ));
-        }
-        if hooks.other_types() > 0 {
-            self.warnings.push(format!(
-                "{display}: hooks of another type than `command` do not run"
-            ));
-        }
-        let events = hooks
-            .events()
-            .into_iter()
-            .map(|e| {
-                let total = hooks
-                    .groups(e)
-                    .iter()
-                    .flat_map(|g| &g.hooks)
-                    .filter(|x| x.dispatched())
-                    .map(|x| x.timeout.unwrap_or(DEFAULT_TIMEOUT))
-                    .sum();
-                (e, total)
-            })
-            .collect();
-        self.dispatch = Some((src, events));
-        Ok(self)
-    }
-
-    /// The integration with the MCP servers of the MCP JSON file `file`,
-    /// their source.
-    ///
-    /// # Errors
-    ///
-    /// When the file can't be read or isn't MCP JSON.
-    pub fn mcp_servers_from(mut self, file: impl Into<PathBuf>) -> Result<Self> {
-        if let Some(src) = self.source_of(Item::Mcp, file.into()) {
-            self.mcp_servers.extend(source::mcp_servers(&src)?);
-        }
-        Ok(self)
-    }
-
-    /// The integration with the agents of the directory `dir`, their source:
-    /// each file `<name>.md` in `dir`, kept as written.
-    ///
-    /// # Errors
-    ///
-    /// When `dir` or an agent file can't be read, or when an agent file
-    /// isn't UTF-8 text or has no frontmatter.
-    pub fn agents_from(mut self, dir: impl Into<PathBuf>) -> Result<Self> {
-        if let Some(src) = self.source_of(Item::Agents, dir.into()) {
-            self.agents.extend(source::agents(&src)?);
-        }
-        Ok(self)
-    }
-
-    /// Records `path` as `item`'s source. When the source exists, it
-    /// replaces any earlier source of `item`, and the function returns its
-    /// absolute path. Otherwise, the function lists the source as missing
-    /// and returns `None`.
-    fn source_of(&mut self, item: Item, path: PathBuf) -> Option<PathBuf> {
-        let src = Source::new(item, path);
-        if src.exists() {
-            let at = src.path.clone();
-            self.sources.retain(|s| s.item != item);
-            self.sources.push(src);
-            Some(at)
-        } else {
-            self.missing.push(src);
-            None
-        }
-    }
-
     /// The integration with `command`, such as an absolute path, as the
     /// program run by dispatch hooks. The default is
     /// `agent-harness-adapter`.
@@ -390,6 +324,69 @@ impl Integration {
         self.sources.iter().find(|s| s.item == item)
     }
 
+    /// The files from which the skills and the agents were read.
+    pub(crate) fn source_files(&self) -> &[SourceFile] {
+        &self.source_files
+    }
+
+    /// The documents in the source of the agents, from which the library reads
+    /// no agent.
+    pub(crate) fn documents(&self) -> &[SourceFile] {
+        &self.documents
+    }
+
+    /// The integration with `files` as further files from which it took texts.
+    pub(crate) fn with_text_files(mut self, files: impl IntoIterator<Item = TextFile>) -> Self {
+        for file in files {
+            if !self.text_files.contains(&file) {
+                self.text_files.push(file);
+            }
+        }
+        self
+    }
+
+    /// The files whose texts are in the part `part` of `harness`, or, for a
+    /// file part, in its file `rel`. A raw part can have the name of an item
+    /// that the harness doesn't render, and then contains only its own texts,
+    /// not those of the item.
+    // sokf-implements: KIT-32_AC-12
+    pub(crate) fn text_files(
+        &self,
+        harness: &str,
+        part: &str,
+        rel: Option<&str>,
+    ) -> Vec<&TextFile> {
+        let is_raw = self.parts_for(harness).any(|p| p.name() == part);
+        let mut files: Vec<(usize, &TextFile)> = self
+            .text_files
+            .iter()
+            .filter(|file| match &file.of {
+                TextOf::Item(item) => !is_raw && item.as_str() == part,
+                TextOf::Part { harness: h, name } => h == harness && name == part,
+            })
+            .filter_map(|file| Some((file.fit(rel)?, file)))
+            .collect();
+        // `review.v2.md` is the file of the agent `review.v2`, not of `review`.
+        let best = files.iter().map(|(fit, _)| *fit).max();
+        files.retain(|(fit, _)| *fit == 0 || Some(*fit) == best);
+        files.into_iter().map(|(_, file)| file).collect()
+    }
+
+    /// The files from which the setup takes the texts of items, other than the
+    /// manifest and the files of a source.
+    pub(crate) fn given_files(&self) -> impl Iterator<Item = SourceFile> {
+        self.text_files.iter().filter_map(TextFile::as_source_file)
+    }
+
+    /// The files from which the hooks come: the hooks file, and the manifest
+    /// for the hooks that it gives inline.
+    pub(crate) fn hook_files(&self) -> impl Iterator<Item = &Path> {
+        let inline = self.text_files.iter();
+        let inline = inline.filter(|file| file.of == TextOf::Item(Item::Hooks));
+        let file = self.dispatch.as_ref().map(|(file, _)| file.as_path());
+        inline.map(|file| file.path.as_path()).chain(file)
+    }
+
     /// The sources that didn't exist (`KIT-17_AC-8`).
     pub fn missing(&self) -> &[Source] {
         &self.missing
@@ -402,17 +399,19 @@ impl Integration {
     }
 
     // sokf:begin resolve
-    /// The integration for `cx`, with a dispatch hook,
-    /// `<adapter> hook --hooks <path> {harness} {event}`, for each event of
-    /// its hooks file. The path is relative to the root, as `~/…` at the
-    /// user scope, or absolute when the file isn't under the root. A path
-    /// with whitespace or a character with a special meaning in a shell is
-    /// in double quotes.
+    /// The integration for `cx`, with the dispatch hooks of its hooks file.
+    /// Each event with ordinary entries gets one,
+    /// `<adapter> hook --hooks <path> {harness} {event}`. Each entry that runs
+    /// in the background gets a separate one, whose command also ends in
+    /// `--background <n>` or `--wake <n>`. The path is relative to the root,
+    /// as `~/…` at the user scope, or absolute when the file isn't under the
+    /// root. A path with whitespace or a character with a special meaning in a
+    /// shell is in double quotes.
     // sokf-implements: KIT-24_AC-2
     // sokf-implements: HAR-14_AC-6
     pub(crate) fn resolve(&self, cx: &Context) -> Integration {
         let mut out = self.clone();
-        let Some((file, events)) = &self.dispatch else {
+        let Some((file, dispatched)) = &self.dispatch else {
             return out;
         };
         let adapter = self.adapter.as_deref().unwrap_or(ADAPTER);
@@ -427,19 +426,67 @@ impl Integration {
             path
         };
         let owner = EntryMatch::Prefix(format!("{adapter} hook --hooks "));
-        for (event, seconds) in events {
+        for d in dispatched {
+            let command = format!("{adapter} hook --hooks {path} {{harness}} {{event}}");
+            let hook = match &d.entry {
+                None => Hook::new(d.event, command),
+                Some((kind, n, entry)) => {
+                    Hook::new(d.event, format!("{command} {} {n}", kind.option()))
+                        .background(*kind)
+                        .for_entry(entry)
+                }
+            };
             out.hooks.push(
-                Hook::new(
-                    *event,
-                    format!("{adapter} hook --hooks {path} {{harness}} {{event}}"),
-                )
-                .timeout(Duration::from_secs(*seconds))
-                .owned(owner.clone()),
+                hook.timeout(Duration::from_secs(d.seconds))
+                    .owned(owner.clone()),
             );
         }
         out
     }
     // sokf:end resolve
+
+    /// The integration without the hooks for which `leave_out` is true, which
+    /// the result's [`Integration::left_out`] gives.
+    pub(crate) fn without_hooks(&self, leave_out: impl Fn(&Hook) -> bool) -> Cow<'_, Integration> {
+        if !self.hooks.iter().any(&leave_out) {
+            return Cow::Borrowed(self);
+        }
+        let mut out = self.clone();
+        (out.left_out, out.hooks) = out.hooks.into_iter().partition(&leave_out);
+        Cow::Owned(out)
+    }
+
+    /// The hooks left out for the harness being rendered. An install removes
+    /// the entries written for them by an earlier install.
+    pub(crate) fn left_out(&self) -> &[Hook] {
+        &self.left_out
+    }
+
+    /// An integration with an example of `item` alone, which shows whether a
+    /// harness has a part for the item, and where.
+    pub(crate) fn example(item: Item) -> Integration {
+        let i = Integration::new();
+        match item {
+            Item::Instructions => i.instructions("x"),
+            Item::Skills => i.skill(Skill::new("x", "x", "x")),
+            Item::Hooks => i.hook(Hook::new(Event::Stop, "x hook")),
+            Item::Mcp => i.mcp_server(McpServer::stdio("x", "x", ["x"])),
+            Item::Permissions => i.allow_command("x"),
+            Item::Agents => i.agent(Agent::new("x", "x", "x")),
+            Item::Commands => i.command(Command::new("x", "x", "x")),
+        }
+    }
+
+    /// An integration with empty instructions whose source is the file `path`,
+    /// which doesn't have to exist. What a harness renders for it shows how the
+    /// harness refers to a source.
+    pub(crate) fn instructions_in(path: PathBuf) -> Integration {
+        Integration {
+            instructions: Some(String::new()),
+            sources: vec![Source::new(Item::Instructions, path)],
+            ..Integration::default()
+        }
+    }
 
     /// An integration with the instructions alone, rendered by
     /// `keep_instructions` (`KIT-27`). It contains the instructions block, or
@@ -512,7 +559,7 @@ impl Integration {
         let prefixes = hook.prefixes();
         if prefixes.iter().any(String::is_empty) {
             return Err(Error::Internal(format!(
-                "the hook command `{}` starts with a placeholder: give it an entry match",
+                "the hook command `{}` starts with a placeholder: give the hook an entry match",
                 hook.template()
             )));
         }

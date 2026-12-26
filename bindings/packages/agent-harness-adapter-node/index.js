@@ -42,7 +42,12 @@ function options(harnesses, opts = {}) {
   });
 }
 
-/** Install the manifest's integration (the config's when `manifest` is `null`) for `harnesses` (ids, or "all"). */
+/**
+ * Install the manifest's integration (the config's when `manifest` is `null`)
+ * for `harnesses` (ids, or "all"). From the config, the call adds them to the
+ * project's list of harnesses, and makes the setup match the whole list. Without
+ * `harnesses`, it follows the list as it is.
+ */
 function install(manifest, harnesses, opts) {
   return JSON.parse(native.install(...source(manifest), options(harnesses, opts)));
 }
@@ -50,14 +55,20 @@ function install(manifest, harnesses, opts) {
 /**
  * Take the manifest's integration back out of `harnesses` (ids, or "all" for
  * the installed ones). A part edited by hand stays unless `force` is `true`.
- * A part read by another installed harness stays.
+ * A part read by another installed harness stays. From the config, the call
+ * also takes the named ids off the project's list of harnesses, and "all" leaves
+ * the list as it is. A call that names no harness does nothing.
  */
 // sokf-implements: BND-1_AC-4
 function uninstall(manifest, harnesses, opts) {
   return JSON.parse(native.uninstall(...source(manifest), options(harnesses, opts)));
 }
 
-/** The state of each part, for `harnesses` or the installed ones. */
+/**
+ * The state of each part, for `harnesses` or the installed ones. From a config
+ * that lists harnesses, a call without `harnesses` also gives the state for the
+ * listed ones.
+ */
 function status(manifest, harnesses, opts) {
   return JSON.parse(native.status(...source(manifest), options(harnesses, opts)));
 }
@@ -86,22 +97,36 @@ function keepInstructions(manifest, text, opts) {
 
 /**
  * Hand over the tool's instructions (without them, `follow` takes the tool's
- * block out of every harness), a text to keep as the project's own, and
- * whether its block comes last. The library chooses every harness and file.
- * Returns `{report, exit}`, not a promise: a report to print unchanged, and
- * the command's exit code. It never throws.
+ * block out of every harness), the start of each command that an agent can run
+ * without asking, a text to keep as the project's own, and whether its block
+ * comes last. The library removes each command that an earlier call had and
+ * this one leaves out. The library chooses every file, and takes the harnesses
+ * from the project's list. For a project without a list, a call with
+ * instructions or allowed commands at the project scope writes the first one
+ * into the config.
+ * Returns `{report, exit, kept}`, not a promise: a report to print unchanged,
+ * the command's exit code, and whether a file has the text to keep. `kept` is
+ * `null` without a text to keep. The function never throws.
  */
 // sokf-implements: BND-1_AC-7
+// sokf-implements: BND-1_AC-9
 function follow(tool, opts) {
   opts = opts ?? {};
   if (typeof tool !== "string") {
-    return { report: "error: give the tool's name as a string\n", exit: 2 };
+    const keep = opts.keep ?? null;
+    const noText = keep === null || (typeof keep === "string" && keep.trim() === "");
+    return {
+      report: "error: give the tool's name as a string\n",
+      exit: 2,
+      kept: noText ? null : false,
+    };
   }
   return JSON.parse(
     native.follow(
       tool,
       JSON.stringify({
         instructions: opts.instructions ?? null,
+        allow_commands: opts.allowCommands ?? null,
         keep: opts.keep ?? null,
         block_order: opts.blockOrder ?? null,
         scope: opts.scope ?? null,

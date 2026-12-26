@@ -1,8 +1,9 @@
 // Written by __TOOL_COMMENT__ harness install (agent-harness-adapter). Do not edit: install again instead.
-// Runs the tool's hook commands on Pi's events: the event as JSON on stdin,
-// the answer as JSON on stdout ({"answer": "allow" | "deny" | "continue" |
-// "context", "reason"?, "text"?}). A command that fails, times out or
-// answers something else allows.
+// Runs the tool's hook commands on the events of Pi. A command reads the event
+// as JSON from stdin, and writes its answer as JSON to stdout
+// ({"answer": "allow" | "deny" | "continue" | "context", "reason"?, "text"?}).
+// When a command fails, times out, or answers something else, the extension
+// treats the answer as "allow".
 import { spawn } from "node:child_process";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
@@ -48,7 +49,7 @@ function run(spec: Spec, payload: Record<string, unknown>, cwd: string): Promise
 	});
 }
 
-/** Run every hook of `event`; the first answer of `kind` wins. */
+/** Runs every hook of `event`, and returns the first answer of `kind`. */
 async function first(event: string, kind: string, payload: Record<string, unknown>, ctx: ExtensionContext): Promise<Answer | undefined> {
 	let found: Answer | undefined;
 	const session = { session_id: ctx.sessionManager.getSessionId(), transcript_path: ctx.sessionManager.getSessionFile() };
@@ -59,16 +60,39 @@ async function first(event: string, kind: string, payload: Record<string, unknow
 	return found;
 }
 
+/** Translates `reason`, Pi's reason for a session start, into Claude Code's `source`. Returns undefined for a start that Claude Code doesn't have, such as a reload, or when Pi doesn't answer. */
+function sourceOf(reason: string, ctx: ExtensionContext): string | undefined {
+	switch (reason) {
+		case "startup":
+			// Pi also gives this reason when it opens an earlier session, as with
+			// `pi --continue`.
+			try {
+				return ctx.sessionManager.getEntries().some((e) => e.type === "message") ? "resume" : "startup";
+			} catch {
+				return undefined;
+			}
+		case "new":
+			return "clear";
+		case "resume":
+		case "fork":
+			return reason;
+		default:
+			return undefined;
+	}
+}
+
 export default function (pi: ExtensionAPI) {
-	// Whether the last stop asked the agent to go on (`continuing`); a new
-	// prompt starts over.
+	// Whether a stop hook continued the session at the last stop. The extension
+	// sends the value as `continuing` to the next stop's hooks, and a new prompt
+	// resets it to false.
 	let continued = false;
-	// Context from session start, added to the first prompt: Pi takes
-	// context only with a prompt.
+	// The context of the session-start hooks. The extension keeps it until the
+	// next prompt, because Pi accepts no context from a handler of
+	// `session_start`.
 	let pending: string[] = [];
 
 	pi.on("session_start", async (event, ctx) => {
-		const a = await first("session-start", "context", { source: event.reason }, ctx);
+		const a = await first("session-start", "context", { source: sourceOf(event.reason, ctx) }, ctx);
 		if (a?.text) pending.push(a.text);
 	});
 
@@ -105,9 +129,9 @@ export default function (pi: ExtensionAPI) {
 		await first("pre-compact", "", { reason: event.reason }, ctx);
 	});
 
-	// Every settle is a stop: `event.context.canContinue` is false whenever
-	// the model's answer is last, and turns true once the entry below is
-	// added, so it is no guard here.
+	// The extension treats every settle as a stop. It ignores
+	// `event.context.canContinue`, which is false whenever the model's answer is
+	// the last entry, and becomes true only after Pi adds the entry below.
 	pi.on("agent_before_settle", async (_event, ctx) => {
 		const a = await first("stop", "continue", { continuing: continued }, ctx);
 		continued = a !== undefined;

@@ -1,0 +1,3 @@
+# The task that runs the tests of the dev container's files. The task is internal,
+# because a public mirror leaves out the test and the files of .devcontainer/ that it
+# reads.

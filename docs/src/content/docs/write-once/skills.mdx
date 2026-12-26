@@ -30,6 +30,11 @@ Read the diff and list problems.
 Run `agent-harness-adapter install` after you add or change a skill, so
 Claude Code's copy follows; `status` exits 1 while it is out of date.
 
+On Linux and macOS, the copy of a file that you can execute, such as a script,
+is executable too, for everyone who can read the copy. The adapter never takes
+this permission away, so if you take it from a file in `.agents/skills`, take it
+from the copy too.
+
 ## As a tool
 
 <Tabs syncKey="lang">
@@ -68,4 +73,4 @@ Claude Code's copy follows; `status` exits 1 while it is out of date.
 
 - Copilot, Cursor, OpenCode, Kilo Code and Devin also load `.claude/skills`, so
   with Claude Code installed they can see a skill twice. The install warns
-  (`may load the skills twice`); the copies are identical.
+  (`might load the skills twice`); the copies are identical.

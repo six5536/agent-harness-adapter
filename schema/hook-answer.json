@@ -1,12 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "AHA hook answer",
-  "description": "Claude Code's hook answer on stdout with exit 0. Exit 2 with a reason on stderr blocks; plain stdout at session start and prompt submit is context.",
+  "description": "Claude Code's hook answer on stdout with the exit code 0. The exit code 2, with a reason on stderr, blocks, as `decision` does. Plain text on stdout at session start and prompt submit is context.",
   "type": "object",
   "properties": {
     "decision": {
       "const": "block",
-      "description": "block a prompt or a tool, or keep the agent or the sub-agent going at stop and sub-agent stop"
+      "description": "`block` blocks a prompt or a tool call, or, at stop and sub-agent stop, keeps the agent or the sub-agent going"
     },
     "reason": {
       "type": "string"

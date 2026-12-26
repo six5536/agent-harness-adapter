@@ -51,13 +51,18 @@ own format. The command calls each agent a *harness* (`--harness claude,codex`).
    In a terminal it asks which agents you use (the ones on your `PATH` are
    picked) and, when it finds a Claude Code setup, whether to move it into the
    standard sources (see [Coming from Claude Code](/agent-harness-adapter/claude-code/)).
-   Then it writes the config, `.agents/agent-harness-adapter.toml`, and installs.
+   Then it writes the config, `.agents/agent-harness-adapter.toml`, with the list
+   of your agents, and installs.
    In CI, or to skip the questions, say it up front (without a terminal
    nothing is migrated unless you add `--migrate`):
 
    ```sh
    agent-harness-adapter install --harness claude,codex,cursor
    ```
+
+   The first install with `--harness` also lists each agent whose files are
+   already in the repository, such as Claude Code for a `CLAUDE.md`, and prints
+   the list.
 
 3. Do what `install`'s notes ask. Some agents load new files only after a
    step of yours: trust the project and approve the hooks in Codex's `/hooks`,
@@ -82,9 +87,14 @@ agent-harness-adapter install --harness gemini    # add an agent
 agent-harness-adapter uninstall --harness cursor  # take one out
 ```
 
+Both commands change [the list of agents](/agent-harness-adapter/reference/config/#the-list-of-agents)
+in the config. Every `install` makes your setup match the list, and every tool
+that takes its agents from the list follows on its next run. Commit the config,
+so that every clone uses the same agents.
+
 A file you changed by hand is reported `edited` and left alone;
-`diff` shows how it differs, and `install --force <part>` overwrites it. `uninstall` takes out what it wrote and never
-touches `AGENTS.md`, `.agents/` or the config.
+`diff` shows how it differs, and `install --force <part>` overwrites it. `uninstall` takes out what it wrote. It never
+touches your sources, `AGENTS.md` and `.agents/`, and in the config it changes only the list.
 
 ## In a team, and in CI
 

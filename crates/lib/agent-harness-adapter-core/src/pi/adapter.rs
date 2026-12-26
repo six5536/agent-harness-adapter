@@ -5,12 +5,18 @@
 //! `security.md`, and `session-format.md` under `packages/coding-agent/docs/`
 //! of <https://github.com/earendil-works/pi>, and the package's
 //! `dist/core/extensions/types.d.ts`, for version 1.0.4 (checked
-//! 2026-10-07).
+//! 2026-10-07). For how a session started, the adapter follows the package's
+//! `src/core/session-manager.ts`, `src/core/agent-session.ts`, and
+//! `src/core/agent-session-runtime.ts` (checked 2026-12-23).
 
 use crate::{
     Result,
-    common::{extension, parts},
-    harness::{Context, Harness, Part, PartResult, Reads, Scope},
+    common::{
+        extension,
+        first_file::{self, FirstFile},
+        parts,
+    },
+    harness::{Context, FolderVariable, Harness, Part, PartResult, Reads, Scope},
     hook::{Answer, Event, HookInput, Output, ToolCall, ToolKind, claude_names},
     integration::{Command, Integration, Item, McpServer},
 };
@@ -20,6 +26,10 @@ use crate::{
 pub struct Pi;
 
 const ID: &str = "pi";
+
+/// The template of the extension for Pi.
+// sokf-implements: HAR-7_AC-8
+// sokf-implements: HAR-7_AC-9
 const TEMPLATE: &str = include_str!("extension.ts");
 
 /// The directory of Pi's files at `scope`: `.pi` in the project, or
@@ -31,21 +41,25 @@ fn base(scope: Scope) -> &'static str {
     }
 }
 
-/// Pi's instructions file at `cx`: the first of `AGENTS.override.md`,
-/// `AGENTS.md`, and `CLAUDE.md` that exists in the project's root, or in
-/// `.pi/agent` at the user scope, else `AGENTS.md` in that directory. Pi
-/// loads only that file.
-// sokf-implements: HAR-7_AC-2
-fn instructions_file(cx: &Context) -> String {
-    let dir = match cx.scope {
+/// The instructions files that Pi can load at `scope`, in the order in which it
+/// looks for them. The files are in the project's root, or in `.pi/agent` at
+/// the user scope.
+fn instructions_files(scope: Scope) -> [String; 3] {
+    let dir = match scope {
         Scope::User => ".pi/agent/",
         _ => "",
     };
-    ["AGENTS.override.md", "AGENTS.md", "CLAUDE.md"]
-        .iter()
-        .map(|n| format!("{dir}{n}"))
-        .find(|p| cx.is_file(p))
-        .unwrap_or_else(|| format!("{dir}AGENTS.md"))
+    ["AGENTS.override.md", "AGENTS.md", "CLAUDE.md"].map(|n| format!("{dir}{n}"))
+}
+
+/// Pi's instructions file at `cx`: the first of [`instructions_files`] that
+/// exists, else `AGENTS.md`. A file that another harness of the run creates
+/// counts as existing when a file after it in that order exists. Pi loads only
+/// the chosen file.
+// sokf-implements: HAR-7_AC-2
+fn instructions_file(cx: &Context) -> String {
+    let names = instructions_files(cx.scope);
+    cx.first_file(&names, &names[1])
 }
 
 /// The text of the extension, for `tool`, that runs the integration's hooks.
@@ -113,6 +127,16 @@ impl Harness for Pi {
         &[Scope::Project, Scope::User]
     }
 
+    // sokf-implements: HAR-18_AC-5
+    fn default_user_folder(&self) -> Option<&str> {
+        Some(".pi/agent")
+    }
+
+    // sokf-implements: HAR-18_AC-1
+    fn folder_variables(&self) -> &[FolderVariable] {
+        const { &[FolderVariable::new("PI_CODING_AGENT_DIR", ".pi/agent").expands_tilde()] }
+    }
+
     // sokf-implements: HAR-16_AC-2
     fn used(&self, cx: &Context) -> bool {
         crate::common::used::used(cx, &[".pi"], &[".pi"])
@@ -144,8 +168,30 @@ impl Harness for Pi {
         Ok(out)
     }
 
+    fn earlier_locations(&self, item: Item, scope: Scope) -> Vec<String> {
+        match item {
+            Item::Instructions => instructions_files(scope).into(),
+            _ => Vec::new(),
+        }
+    }
+
     fn reads(&self, item: Item, cx: &Context) -> Result<Reads> {
         Ok(Reads::always(location(item, cx)))
+    }
+
+    // sokf-implements: HAR-14_AC-17
+    fn lost_blocks(
+        &self,
+        cx: &Context,
+        before: &dyn Fn(&str) -> Option<String>,
+        after: &dyn Fn(&str) -> Option<String>,
+    ) -> Vec<String> {
+        let agent = FirstFile {
+            harness: ID,
+            agent: "Pi",
+            files: &instructions_files(cx.scope),
+        };
+        first_file::lost(cx, &agent, before, after)
     }
 
     // sokf-implements: HAR-7_AC-4

@@ -65,7 +65,9 @@ run = "node .config/mise/scripts/rust-every-feature.mts clippy --all-targets --f
 # filter of .config/nextest.toml leaves out both modules from every other run, because a
 # test of the CI tier can fail on a developer's machine, and CI skips a test of the local
 # tier. Each tier builds with every feature, and with --coverage it runs the same tests
-# through cargo-llvm-cov, on a build that counts lines.
+# through cargo-llvm-cov, on a build that counts lines. In CI on macOS and Windows, each
+# tier leaves out the tests selected by the filter in each variable
+# RUST_TESTS_SERVICE_<NAME>, which a pack that runs a service sets.
 [tasks."test:fast:rust"]
 hide = true
 run = "node .config/mise/scripts/rust-tests.mts fast"

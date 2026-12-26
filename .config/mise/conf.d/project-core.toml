@@ -7,7 +7,7 @@ node = "26"
 python = "3.14"
 "npm:@six5536/sokf" = { version = "0.11.0", allow_low_downloads = true }
 "npm:@six5536/pakf" = { version = "0.3.0", allow_low_downloads = true }
-"npm:@six5536/smllm" = { version = "0.8.0", allow_low_downloads = true }
+"npm:@six5536/smllm" = { version = "0.9.0", allow_low_downloads = true }
 "npm:oxfmt" = "0.77.0"
 shfmt = "3.14.1"
 shellcheck = "0.11.0"
@@ -62,6 +62,7 @@ run = "node .config/mise/scripts/pack-tests.mts @six5536/project-core .config/mi
 hide = true
 run = "! ls .github/workflows/*.y*ml >/dev/null 2>&1 || jactionlint"
 
+# sokf-implements: six5536/project-core:#tasks-11_ac-1
 [tasks.setup]
 description = "Turn on the commit hook and install dependencies"
 depends = ["setup:dev:*"]
@@ -72,6 +73,7 @@ hide = true
 # the installs, because the root tsconfig.json extends it, and a script run by an
 # install might read tsconfig.json.
 run = [
+  # sokf-implements: six5536/project-core:#tasks-6_ac-3
   "test -f tsconfig.project.json || echo '{}' > tsconfig.project.json",
   "npm install --prefix .config/typescript --include=dev --no-audit --no-fund",
   "node .config/mise/scripts/tools-stamp.mts",
@@ -105,7 +107,7 @@ run = 'node .config/mise/scripts/run-tests.mts local ${usage_coverage:+--coverag
 
 [tasks."test:fast:core"]
 hide = true
-run = "node .config/mise/scripts/pack-tests.mts @six5536/project-core .config/mise/scripts/version-check.test.mts .config/mise/scripts/lib/tools-install.test.mts .config/mise/scripts/run-tests.test.mts .config/mise/scripts/pack-tests.test.mts .config/mise/scripts/lib/doc-files.test.mts .config/mise/scripts/lib/npm-tool.test.mts .github/actions/setup-tools/setup-tools.test.mts"
+run = "node .config/mise/scripts/pack-tests.mts @six5536/project-core .config/mise/scripts/version-check.test.mts .config/mise/scripts/lib/tools-install.test.mts .config/mise/scripts/run-tests.test.mts .config/mise/scripts/pack-tests.test.mts .config/mise/scripts/lib/doc-files.test.mts .config/mise/scripts/lib/npm-tool.test.mts .config/mise/scripts/workspaces-run.test.mts .github/actions/setup-tools/setup-tools.test.mts .config/oxc/ignore.test.mts"
 
 [tasks."test:slow:core"]
 hide = true
@@ -188,10 +190,13 @@ run = "true"
 hide = true
 run = "test -f tsconfig.project.json || echo '{}' > tsconfig.project.json"
 
+# sokf-implements: six5536/project-core:#tasks-6_ac-1
 [tasks.typecheck]
 description = "Check the types of the TypeScript"
 depends = ["typecheck:*"]
 
+# sokf-implements: six5536/project-core:#tasks-6_ac-2
+# sokf-implements: six5536/project-core:#tasks-6_ac-4
 [tasks."typecheck:ts"]
 hide = true
 run = "test ! -f tsconfig.json || tsc -p tsconfig.json"
@@ -200,6 +205,33 @@ run = "test ! -f tsconfig.json || tsc -p tsconfig.json"
 hide = true
 run = "oxlint --type-aware --disable-nested-config"
 
+# The workspace tasks run a script of each package of the npm workspace, such as a web
+# app at apps/web, which checks and builds itself with its own settings.
+# sokf-implements: six5536/project-core:#tasks-12_ac-1
+[tasks."typecheck:workspaces"]
+hide = true
+run = "node .config/mise/scripts/workspaces-run.mts typecheck"
+
+# sokf-implements: six5536/project-core:#tasks-12_ac-2
+[tasks."lint:check:workspaces"]
+hide = true
+run = "node .config/mise/scripts/workspaces-run.mts lint"
+
+# sokf-implements: six5536/project-core:#tasks-12_ac-6
+[tasks.build]
+description = "Build the project"
+depends = ["build:*"]
+
+# sokf-implements: six5536/project-core:#tasks-12_ac-3
+[tasks."build:workspaces"]
+hide = true
+run = "node .config/mise/scripts/workspaces-run.mts build"
+
 [tasks."lint:fix:ts"]
 hide = true
 run = "oxlint --type-aware --disable-nested-config --fix"
+
+# sokf-implements: six5536/project-core:#tasks-12_ac-7
+[tasks."lint:fix:workspaces"]
+hide = true
+run = "node .config/mise/scripts/workspaces-run.mts lint:fix"

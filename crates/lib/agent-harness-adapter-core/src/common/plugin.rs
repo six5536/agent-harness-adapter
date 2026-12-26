@@ -1,36 +1,48 @@
-//! The rendering shared by OpenCode and its fork Kilo Code: the generated
-//! plugin that runs the tool's hooks, the MCP entries, the tool names, the
-//! choice of the instructions file, and the location of each item, from the
-//! agent's own paths.
+//! The rendering shared by OpenCode and Kilo Code, a fork of OpenCode 1, from
+//! each agent's own paths and plugin template: the generated plugin that runs
+//! the tool's hooks, the MCP entries, the choice of the instructions file, the
+//! reference to the instructions' source, and the location of each item.
 
 use serde_json::{Value, json};
 
 use crate::{
     common::{extension, parts},
-    harness::{Context, MergeOp, Part, Reads, Scope},
-    hook::{Event, ToolKind},
+    harness::{ArrayRules, Context, Lists, MergeOp, Part, Reads, Scope},
+    hook::Event,
     integration::{Command, Integration, Item, McpServer, Transport},
 };
 
 // sokf:begin layout
-/// An agent of the OpenCode family: its id, its names, and its paths.
+/// An agent of the OpenCode family: its id, its plugin, and its paths.
 pub(crate) struct Layout {
     /// The harness id.
     pub(crate) harness: &'static str,
-    /// The agent's name, as it appears in the plugin's comments.
-    pub(crate) agent: &'static str,
-    /// The package of the plugin's types.
-    pub(crate) types: &'static str,
+    /// The template of the plugin that runs the tool's hooks, filled by
+    /// `extension::fill`.
+    pub(crate) template: &'static str,
     /// The directory of the agent's own files in the project.
     pub(crate) project_dir: &'static str,
     /// The directory of the agent's own files under the home directory.
     pub(crate) user_dir: &'static str,
-    /// The configuration file for the agent's MCP servers and permissions,
-    /// relative to the project's root, or to `user_dir` at the user scope.
+    /// The configuration file for the agent's MCP servers, its permissions,
+    /// and the reference to the instructions' source, relative to the
+    /// project's root, or to `user_dir` at the user scope.
     pub(crate) config: &'static str,
     /// The other configuration files read by the agent, relative to the same
     /// directory as `config`.
     pub(crate) also_config: &'static [&'static str],
+    /// The settings files that the agent reads in `user_dir`, in the order in
+    /// which it reads them.
+    pub(crate) user_config: &'static [&'static str],
+    /// Whether the agent merges its settings files by key. Another agent reads
+    /// the rules of each file after those of the file before it.
+    pub(crate) merges_files: bool,
+    /// Where the configuration file has the permission rules for a shell
+    /// command.
+    pub(crate) rules: Lists,
+    /// Where the configuration file has the policies, which the agent applies
+    /// after every permission rule, or `None` for an agent without policies.
+    pub(crate) policies: Option<ArrayRules>,
 }
 // sokf:end layout
 
@@ -53,7 +65,13 @@ impl Layout {
     pub(crate) fn location(&self, item: Item, cx: &Context) -> String {
         let dir = self.dir(cx.scope);
         match item {
-            Item::Instructions => instructions_file(cx, self.user_dir),
+            // The first file that exists, or else the first one. An
+            // `AGENTS.md` that another harness of the run creates counts as
+            // existing.
+            Item::Instructions => {
+                let names = self.instructions_files(cx.scope);
+                cx.first_file(&names, &names[0])
+            }
             Item::Skills => ".agents/skills".into(),
             Item::Hooks => format!("{dir}/plugins"),
             Item::Mcp | Item::Permissions => self.config(cx.scope, self.config),
@@ -62,31 +80,73 @@ impl Layout {
         }
     }
 
-    /// The parts of every item of the integration: the instructions region,
-    /// the skills, the plugin, the MCP entries and the `permission.bash`
-    /// patterns in the configuration file, the agents as subagents
-    /// (`mode: subagent`), and the commands. The `permission.bash`
-    /// patterns are the allowed commands that aren't denied, then the denied
-    /// commands. Each write moves the denied commands after every other
-    /// pattern, because the agents apply the last pattern that matches. The
-    /// permissions have no part when the integration neither allows nor
-    /// denies a command. The allowed MCP tools are left out, because how the
-    /// agents match them is unconfirmed.
+    /// The names of the instructions files that the agent can load by itself,
+    /// in the order in which it looks for them. It loads only the first that
+    /// exists.
+    // sokf-implements: HAR-10_AC-2
+    // sokf-implements: HAR-12_AC-2
+    pub(crate) fn instructions_files(&self, scope: Scope) -> [String; 2] {
+        match scope {
+            Scope::User => [
+                format!("{}/AGENTS.md", self.user_dir),
+                ".claude/CLAUDE.md".into(),
+            ],
+            _ => ["AGENTS.md".into(), "CLAUDE.md".into()],
+        }
+    }
+
+    /// The reference to the instructions' source: the source's path as an
+    /// entry of the array `instructions` in the configuration file, relative
+    /// to the project's root, or starting with `~/` at the user scope. The
+    /// result is `None` in these cases:
+    ///
+    /// - The instructions have no source under the root.
+    /// - The source is one of the files that the agent can load by itself,
+    ///   whichever of these files exist. Otherwise, the choice would change
+    ///   when a tool creates `AGENTS.md`.
+    /// - The source's path contains a character of a glob pattern, because
+    ///   the agent reads each entry as such a pattern.
+    // sokf-implements: HAR-14_AC-7
+    // sokf-implements: HAR-14_AC-8
+    // sokf-implements: HAR-14_AC-9
+    fn reference(&self, integration: &Integration, cx: &Context) -> Option<Part> {
+        let item = Item::Instructions;
+        let source = cx.relative(&integration.source(item)?.path)?;
+        let names = self.instructions_files(cx.scope);
+        if names.iter().any(|n| cx.location(n) == source) || source.contains(GLOB) {
+            return None;
+        }
+        let entry = match cx.scope {
+            Scope::User => format!("~/{source}"),
+            _ => source,
+        };
+        let entry = MergeOp::array_entry(["instructions"], entry);
+        let at = self.config(cx.scope, self.config);
+        Some(Part::merge(item.as_str(), at, vec![entry]).reference())
+    }
+
+    /// The parts of every item of the integration: the instructions, the
+    /// skills, the plugin, the MCP entries and the command rules in the
+    /// configuration file, the agents as subagents (`mode: subagent`), and the
+    /// commands. The instructions are the reference to their source, or else a
+    /// region. The permissions have no part when the integration neither
+    /// allows nor denies a command. The allowed MCP tools are left out, because
+    /// how the agents match them is unconfirmed.
     pub(crate) fn render(&self, integration: &Integration, cx: &Context) -> Vec<Part> {
         let mut out = Vec::new();
         for item in integration.items() {
             let at = self.location(item, cx);
             out.push(match item {
-                Item::Instructions => {
+                Item::Instructions => self.reference(integration, cx).unwrap_or_else(|| {
                     parts::instructions(&at, integration.instructions_block().unwrap_or_default())
-                }
+                }),
                 Item::Skills => parts::skills(&at, integration),
                 Item::Hooks => Part::files(
                     item.as_str(),
                     at,
                     vec![(
                         format!("{}.ts", cx.tool),
-                        plugin(self.harness, self.agent, self.types, &cx.tool, integration),
+                        self.plugin(&cx.tool, integration),
                     )],
                 ),
                 Item::Mcp => parts::mcp(&at, "mcp", integration, mcp_entry),
@@ -97,30 +157,7 @@ impl Layout {
                     continue;
                 }
                 Item::Permissions => {
-                    let denied = integration.denied_commands();
-                    Part::merge(
-                        item.as_str(),
-                        at,
-                        integration
-                            .allowed_commands()
-                            .iter()
-                            .filter(|p| !denied.contains(p))
-                            .map(|p| {
-                                MergeOp::object_member(
-                                    ["permission", "bash"],
-                                    bash_pattern(p),
-                                    "allow",
-                                )
-                            })
-                            .chain(denied.iter().map(|p| {
-                                MergeOp::last_member(
-                                    ["permission", "bash"],
-                                    bash_pattern(p),
-                                    "deny",
-                                )
-                            }))
-                            .collect(),
-                    )
+                    Part::merge(item.as_str(), at, self.command_rules(integration))
                 }
                 Item::Agents => parts::agents(&at, ".md", integration, |a| {
                     a.to_markdown(&[("mode", "subagent")])
@@ -131,10 +168,16 @@ impl Layout {
         out
     }
 
-    /// The locations read by the agent for `item`: the item's location,
-    /// and also `.claude/skills` and the `skills` directory of the agent's
-    /// own files for the skills, and every configuration file for the MCP
-    /// servers and the permissions.
+    /// The plugin that runs the integration's hooks in the agent.
+    pub(crate) fn plugin(&self, tool: &str, integration: &Integration) -> String {
+        extension::fill(self.template, self.harness, &EVENTS, tool, integration)
+    }
+
+    /// The locations read by the agent for `item`: the item's location, and
+    /// also `.claude/skills` and the `skills` directory of the agent's own
+    /// files for the skills, and every configuration file for the MCP servers
+    /// and the permissions. For the instructions, the location is the file that
+    /// the agent loads by itself, even when their part is a reference.
     pub(crate) fn reads(&self, item: Item, cx: &Context) -> Reads {
         match item {
             Item::Skills => Reads::always([
@@ -152,9 +195,10 @@ impl Layout {
     }
 }
 
-const TEMPLATE: &str = include_str!("plugin.ts");
+/// The characters that the agents can read as part of a glob pattern.
+const GLOB: [char; 10] = ['*', '?', '[', ']', '{', '}', '!', '(', ')', '\\'];
 
-/// The events run by the plugin: every event but the session end and a
+/// The events run by the plugins: every event but the session end and a
 /// sub-agent's start and stop.
 pub(crate) const EVENTS: [Event; 6] = [
     Event::SessionStart,
@@ -164,36 +208,6 @@ pub(crate) const EVENTS: [Event; 6] = [
     Event::Stop,
     Event::PreCompact,
 ];
-
-/// The plugin that runs the integration's hooks in `harness`, with `agent`,
-/// the harness's display name, in its comments, and its types from the
-/// package `types`.
-pub(crate) fn plugin(
-    harness: &str,
-    agent: &str,
-    types: &str,
-    tool: &str,
-    integration: &Integration,
-) -> String {
-    extension::fill(TEMPLATE, harness, &EVENTS, tool, integration)
-        .replace("__AGENT__", agent)
-        .replace("__PLUGIN_TYPES__", types)
-}
-
-/// The instructions file: the first of `AGENTS.md` and `CLAUDE.md` that
-/// exists, or of `<user_dir>/AGENTS.md` and `.claude/CLAUDE.md` at the user
-/// scope, else the first of the two. The agent loads only that file.
-pub(crate) fn instructions_file(cx: &Context, user_dir: &str) -> String {
-    let names = match cx.scope {
-        Scope::User => [format!("{user_dir}/AGENTS.md"), ".claude/CLAUDE.md".into()],
-        _ => ["AGENTS.md".into(), "CLAUDE.md".into()],
-    };
-    names
-        .iter()
-        .find(|p| cx.is_file(p))
-        .unwrap_or(&names[0])
-        .clone()
-}
 
 /// The `mcp` entry of `server`: `{type: "local", command: [command,
 /// ...args], environment?}` for a server on standard input and output, or
@@ -227,39 +241,6 @@ pub(crate) fn mcp_entry(server: &McpServer) -> Value {
     }
 }
 
-/// The kind of one of the agents' tools, from its name. An MCP tool, named
-/// `<server>_<tool>`, is `Other`, because its name can't be told from the
-/// names of the agents' own tools.
-pub(crate) fn tool_kind(name: &str) -> ToolKind {
-    match name {
-        "bash" => ToolKind::Shell,
-        "read" | "glob" | "grep" | "list" => ToolKind::Read,
-        "edit" | "write" | "apply_patch" => ToolKind::Write,
-        _ => ToolKind::Other,
-    }
-}
-
-/// Claude Code's name for a tool of the OpenCode family (`HAR-15_AC-2`), or
-/// `None` for a tool with no Claude Code name.
-// sokf-implements: HAR-15_AC-2
-pub(crate) fn claude_name(name: &str) -> Option<&'static str> {
-    Some(match name {
-        "bash" => "Bash",
-        "read" => "Read",
-        "grep" => "Grep",
-        "glob" => "Glob",
-        "list" => "LS",
-        "edit" | "apply_patch" => "Edit",
-        "write" => "Write",
-        _ => return None,
-    })
-}
-
-/// A command prefix as a `permission.bash` pattern.
-fn bash_pattern(prefix: &str) -> String {
-    format!("{prefix} *")
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,31 +259,5 @@ mod tests {
             mcp_entry(&McpServer::http("w", "https://w.example")),
             json!({ "type": "remote", "url": "https://w.example" })
         );
-    }
-
-    #[test]
-    fn tool_kinds() {
-        for (n, k) in [
-            ("bash", ToolKind::Shell),
-            ("grep", ToolKind::Read),
-            ("apply_patch", ToolKind::Write),
-            ("t_run", ToolKind::Other),
-        ] {
-            assert_eq!(tool_kind(n), k);
-        }
-    }
-
-    #[test]
-    fn the_plugin_names_its_agent() {
-        let ts = plugin(
-            "kilo",
-            "Kilo Code",
-            "@kilocode/plugin",
-            "t",
-            &Integration::new(),
-        );
-        assert!(ts.contains("import type { Plugin } from \"@kilocode/plugin\";"));
-        assert!(ts.contains("on Kilo Code's events"));
-        assert!(!ts.contains("__"), "every placeholder filled: {ts}");
     }
 }

@@ -7,14 +7,25 @@
 //! <https://github.com/Kilo-Org/kilocode>, and that repository's source
 //! files `config/paths.ts`, `config/plugin.ts`, `kilocode/config/config.ts`,
 //! `session/instruction.ts`, `skill/index.ts`, and `cli/cmd/run.ts`, for
-//! version 7.8.7 (checked 2026-10-07).
+//! version 7.8.7 (checked 2026-10-07). For how a session started, the adapter
+//! follows that repository's `session/prompt.ts` and `session/session.ts`, and
+//! the client in `packages/sdk/js/src/gen/` (checked 2026-12-23). For the
+//! objects that every plugin gets for a message and for a stop, the adapter
+//! follows `plugin/index.ts` and `session/prompt.ts` in version 7.11.2
+//! (checked 2026-12-23).
 
 use crate::{
     Result,
-    common::{extension, plugin},
-    harness::{Context, Harness, Part, PartResult, Reads, Scope},
-    hook::{Answer, Event, HookInput, Output, ToolCall, claude_names},
+    common::{
+        command_rules::{bash_rules, has_permissions_list},
+        extension,
+        first_file::{self, FirstFile},
+        plugin,
+    },
+    harness::{Context, FolderVariable, Harness, Lists, Part, PartResult, Reads, Remarks, Scope},
+    hook::{Answer, Event, HookInput, Output, ToolCall, ToolKind, claude_names},
     integration::{Integration, Item},
+    jsonc,
 };
 
 /// Kilo Code (`kilo`).
@@ -23,6 +34,18 @@ pub struct Kilo;
 
 const ID: &str = "kilo";
 
+/// The template of the plugin for Kilo Code, which has the plugin interface of
+/// OpenCode 1.
+// sokf-implements: HAR-12_AC-3
+// sokf-implements: HAR-12_AC-9
+// sokf-implements: HAR-12_AC-10
+// sokf-implements: HAR-12_AC-11
+// sokf-implements: HAR-12_AC-12
+// sokf-implements: HAR-12_AC-13
+// sokf-implements: HAR-12_AC-14
+// sokf-implements: HAR-12_AC-15
+const TEMPLATE: &str = include_str!("plugin.ts");
+
 /// Kilo Code's paths. Its directory and its configuration file are `.kilo`
 /// and `kilo.json` in the project, and `~/.config/kilo` and the `kilo.json`
 /// in that directory at the user scope. Kilo Code also reads an
@@ -30,18 +53,59 @@ const ID: &str = "kilo";
 /// directory. The instructions file is the first of `AGENTS.md` and
 /// `CLAUDE.md` that exists, or of `.config/kilo/AGENTS.md` and
 /// `.claude/CLAUDE.md` at the user scope, else the first of the two. Kilo
-/// Code loads only that file.
+/// Code loads only that file and the files listed in the array `instructions`
+/// of its configuration files.
 // sokf-implements: HAR-12_AC-1
 // sokf-implements: HAR-12_AC-2
 const LAYOUT: plugin::Layout = plugin::Layout {
     harness: ID,
-    agent: "Kilo Code",
-    types: "@kilocode/plugin",
+    template: TEMPLATE,
     project_dir: ".kilo",
     user_dir: ".config/kilo",
     config: "kilo.json",
     also_config: &["opencode.json"],
+    user_config: &[
+        "config.json",
+        "kilo.json",
+        "kilo.jsonc",
+        "opencode.json",
+        "opencode.jsonc",
+    ],
+    merges_files: true,
+    rules: Lists {
+        object: Some(bash_rules("bash")),
+        array: None,
+    },
+    policies: None,
 };
+
+/// The kind of one of Kilo Code's tools, from its name. An MCP tool, named
+/// `<server>_<tool>`, is `Other`, because its name can't be told from the names
+/// of Kilo Code's own tools.
+fn tool_kind(name: &str) -> ToolKind {
+    match name {
+        "bash" => ToolKind::Shell,
+        "read" | "glob" | "grep" | "list" => ToolKind::Read,
+        "edit" | "write" | "apply_patch" => ToolKind::Write,
+        _ => ToolKind::Other,
+    }
+}
+
+/// Claude Code's name for one of Kilo Code's tools, or `None` for a tool with no
+/// Claude Code name.
+// sokf-implements: HAR-15_AC-2
+fn claude_name(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "bash" => "Bash",
+        "read" => "Read",
+        "grep" => "Grep",
+        "glob" => "Glob",
+        "list" => "LS",
+        "edit" | "apply_patch" => "Edit",
+        "write" => "Write",
+        _ => return None,
+    })
+}
 
 impl Harness for Kilo {
     fn id(&self) -> &str {
@@ -62,7 +126,7 @@ impl Harness for Kilo {
     }
 
     fn claude_tool(&self, call: &ToolCall) -> ToolCall {
-        claude_names::named(call, plugin::claude_name(&call.name))
+        claude_names::named(call, claude_name(&call.name))
     }
 
     // sokf-implements: HAR-12_AC-1
@@ -72,6 +136,24 @@ impl Harness for Kilo {
 
     fn takes_denied_commands(&self) -> bool {
         true
+    }
+
+    // sokf-implements: HAR-18_AC-5
+    fn default_user_folder(&self) -> Option<&str> {
+        Some(".config/kilo")
+    }
+
+    /// When `KILO_CONFIG_DIR` is set, Kilo Code still loads its global folder
+    /// too.
+    // sokf-implements: HAR-18_AC-1
+    // sokf-implements: HAR-18_AC-3
+    fn folder_variables(&self) -> &[FolderVariable] {
+        const {
+            &[
+                FolderVariable::new("KILO_CONFIG_DIR", ".config/kilo").keeps_default(),
+                FolderVariable::new("XDG_CONFIG_HOME", ".config/kilo").inside("kilo"),
+            ]
+        }
     }
 
     // sokf-implements: HAR-16_AC-2
@@ -85,13 +167,46 @@ impl Harness for Kilo {
         Ok(LAYOUT.render(integration, cx))
     }
 
+    fn earlier_locations(&self, item: Item, scope: Scope) -> Vec<String> {
+        match item {
+            Item::Instructions => LAYOUT.instructions_files(scope).into(),
+            _ => Vec::new(),
+        }
+    }
+
     fn reads(&self, item: Item, cx: &Context) -> Result<Reads> {
-        Ok(LAYOUT.reads(item, cx))
+        let mut reads = LAYOUT.reads(item, cx);
+        if matches!(item, Item::Mcp | Item::Permissions) {
+            // A file that can't be read or parsed counts as one that Kilo Code
+            // loads, and gives no error here.
+            // sokf-implements: HAR-12_AC-5
+            reads.always.retain(|at| {
+                let text = cx.settings(at).ok().flatten();
+                let doc = text.and_then(|t| jsonc::parse(&t).ok());
+                at.ends_with(LAYOUT.config) || !doc.is_some_and(|d| has_permissions_list(&d))
+            });
+        }
+        Ok(reads)
+    }
+
+    // sokf-implements: HAR-14_AC-17
+    fn lost_blocks(
+        &self,
+        cx: &Context,
+        before: &dyn Fn(&str) -> Option<String>,
+        after: &dyn Fn(&str) -> Option<String>,
+    ) -> Vec<String> {
+        let agent = FirstFile {
+            harness: ID,
+            agent: "Kilo Code",
+            files: &LAYOUT.instructions_files(cx.scope),
+        };
+        first_file::lost(cx, &agent, before, after)
     }
 
     // sokf-implements: HAR-12_AC-4
     fn parse_hook(&self, event: Event, text: &str) -> serde_json::Result<HookInput> {
-        extension::parse(ID, event, text, plugin::tool_kind)
+        extension::parse(ID, event, text, tool_kind)
     }
 
     // sokf-implements: HAR-12_AC-4
@@ -107,6 +222,19 @@ impl Harness for Kilo {
         } else {
             Vec::new()
         }
+    }
+
+    // sokf-implements: HAR-10_AC-15
+    // sokf-implements: HAR-10_AC-16
+    // sokf-implements: HAR-12_AC-8
+    fn remarks(
+        &self,
+        cx: &Context,
+        integration: &Integration,
+        parts: &[PartResult],
+        after: &dyn Fn(&str) -> Option<String>,
+    ) -> Remarks {
+        LAYOUT.remarks(cx, integration, parts, after)
     }
 }
 
@@ -172,8 +300,10 @@ mod tests {
             Kilo.reads(Item::Mcp, &cx).unwrap(),
             Reads::always(["kilo.json", "opencode.json"])
         );
-        let ts = plugin::plugin(ID, "Kilo Code", "@kilocode/plugin", "t", &full());
+        let ts = LAYOUT.plugin("t", &full());
         assert!(ts.contains("\"t hook kilo stop\""), "{ts}");
+        assert!(ts.contains("import type { Plugin } from \"@kilocode/plugin\";"));
+        assert!(!ts.contains("__"), "every placeholder filled: {ts}");
         assert_eq!(Kilo.scopes(), [Scope::Project, Scope::User]);
     }
 
@@ -185,6 +315,14 @@ mod tests {
             .parse_hook(Event::PreTool, r#"{"tool_name":"bash","session_id":"s"}"#)
             .unwrap();
         assert_eq!(i.harness, "kilo");
+        assert_eq!(i.tool.unwrap().kind, ToolKind::Shell);
+        for (n, k) in [
+            ("list", ToolKind::Read),
+            ("apply_patch", ToolKind::Write),
+            ("t_run", ToolKind::Other),
+        ] {
+            assert_eq!(tool_kind(n), k);
+        }
         let deny = Kilo
             .answer(Event::PreTool, &Answer::Deny { reason: "r".into() })
             .unwrap();

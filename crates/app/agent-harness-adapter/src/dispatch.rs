@@ -2,12 +2,13 @@
 //! entries of a hooks file, in Claude Code's format, when the hook fires. It
 //! runs each entry through the shell with the hook contract's input, combines
 //! their answers, and gives the result back in the harness's form
-//! (`AHA-4.1`).
+//! (`AHA-4.1`). With `--background N` or `--wake N`, it runs one background
+//! entry instead, and gives the entry's output and exit code back unchanged.
 
 use std::{
     fmt::Write as _,
     io::{self, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::Command,
     time::Duration,
 };
@@ -15,15 +16,20 @@ use std::{
 use agent_harness_adapter_core::{
     Harness, fs,
     hook::{
-        Answer, Event, HooksFile,
-        file::{DEFAULT_TIMEOUT, Entry},
+        Answer, Event, HookInput, HooksFile,
+        file::{DEFAULT_TIMEOUT, Entry, Group},
         wire,
     },
-    manifest::project_dirs,
+    integration::Background,
+    manifest::{project_dirs, why_untrusted},
 };
 use regex::Regex;
 
-use crate::bridge::{self, Ran};
+use crate::{
+    background,
+    bridge::{self, Ran},
+    checkout,
+};
 
 /// The name that starts each note of a dispatch on stderr.
 const ME: &str = "agent-harness-adapter";
@@ -33,12 +39,15 @@ const ME: &str = "agent-harness-adapter";
 /// file whose entry dispatches again would otherwise never end.
 const DISPATCHING: &str = "AGENT_HARNESS_ADAPTER_DISPATCHING";
 
-/// Dispatch one hook: `hooks` is the `--hooks` path, `text` the harness's
-/// input.
+/// Dispatch one hook: `hooks` is the `--hooks` path, and `text` the harness's
+/// input. `only` gives a kind of background entry, and a place, counted from
+/// 1, among the event's entries of that kind. With `only`, that entry alone
+/// runs, as a background hook. Without it, the event's ordinary entries run.
 // sokf-implements: AHA-10_AC-1
 // sokf-implements: AHA-10_AC-6
 pub fn dispatch(
     hooks: &str,
+    only: Option<(Background, u32)>,
     h: &dyn Harness,
     event: Event,
     text: &str,
@@ -46,6 +55,9 @@ pub fn dispatch(
     stderr: &mut impl Write,
 ) -> io::Result<u8> {
     let input = bridge::parse(h, event, text);
+    if only.is_some() && background::waits(h, event, &input) {
+        return bridge::allow(h, event, ME, None, stdout, stderr);
+    }
     let cwd = input
         .cwd
         .as_deref()
@@ -53,26 +65,94 @@ pub fn dispatch(
         .filter(|d| d.is_dir())
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
-    let allow = |why: String| Answer::Allow {
-        stderr: Some(format!("{ME}: {why}\n")),
+    let allow = |why: String, stdout: &mut _, stderr: &mut _| {
+        let note = format!("{ME}: {why}\n");
+        if only.is_some() {
+            background::allow(Some(&note), stderr)
+        } else {
+            bridge::allow(h, event, ME, Some(note), stdout, stderr)
+        }
     };
     // sokf-implements: AHA-10_AC-7
     if std::env::var_os(DISPATCHING).is_some() {
-        let a = allow(format!("{hooks} is not dispatched from inside a dispatch"));
-        return bridge::answer(h, event, ME, a, stdout, stderr);
+        let why = format!("{hooks} is not dispatched from inside a dispatch");
+        return allow(why, stdout, stderr);
     }
-    let Some(file) = locate(hooks, &cwd, fs::home_dir().as_deref()) else {
-        let a = allow(format!(
-            "no hooks file {hooks} at or above {}",
-            cwd.display()
-        ));
-        return bridge::answer(h, event, ME, a, stdout, stderr);
+    let (file, project) = match find(hooks, input.root.as_deref(), &cwd) {
+        Ok(found) => found,
+        Err(why) => return allow(why, stdout, stderr),
     };
     let parsed = match HooksFile::read(&file) {
         Ok(Some(f)) => f,
         Ok(None) => HooksFile::default(),
-        Err(e) => return bridge::answer(h, event, ME, allow(e.to_string()), stdout, stderr),
+        Err(e) => return allow(e.to_string(), stdout, stderr),
     };
+    // sokf-implements: AHA-10_AC-9
+    // sokf-implements: AHA-10_AC-10
+    let picked: Vec<(&Group, &Entry)> = match only {
+        None => parsed.entries(event, None).collect(),
+        Some((kind, n)) => parsed
+            .entries(event, Some(kind))
+            .skip(n as usize - 1)
+            .take(1)
+            .collect(),
+    };
+    let subject = subject(h, event, &input);
+    let mut entries = Vec::new();
+    let mut broken = Vec::new();
+    for (group, entry) in picked {
+        let matcher = group.matcher.as_deref();
+        match matches(matcher, subject.as_deref()) {
+            Ok(true) => entries.push(entry),
+            Ok(false) => {}
+            Err(_) if broken.contains(&matcher) => {}
+            Err(e) => {
+                broken.push(matcher);
+                writeln!(
+                    stderr,
+                    "{ME}: matcher `{}` is not a regular expression: {e}",
+                    matcher.unwrap_or_default()
+                )?;
+            }
+        }
+    }
+    if only.is_some() && entries.is_empty() {
+        return background::allow(None, stderr);
+    }
+    let json = bridge::stdin_text(h, &input);
+    let runner = if only.is_some() {
+        background::run
+    } else {
+        bridge::run_child
+    };
+    let run = |e: &Entry| run_entry(e, &json, &cwd, &project, runner);
+    if entries.len() == 1 && (only.is_some() || h.id() == "claude") {
+        // sokf-implements: AHA-10_AC-4
+        // sokf-implements: AHA-10_AC-9
+        return match run(entries[0]) {
+            Ok(ran) => bridge::pass_through(&ran, stdout, stderr),
+            Err(why) => {
+                let why = format!("`{}`: {why}", command(entries[0]));
+                writeln!(stderr, "{ME}: {why}")?;
+                Ok(0)
+            }
+        };
+    }
+    let answer = combine(event, h.id(), &entries, run, stderr)?;
+    if h.id() == "claude" {
+        if let Answer::Allow { stderr: Some(text) } = &answer {
+            stderr.write_all(text.as_bytes())?;
+        }
+        let json = wire::answer_json(event, &answer).unwrap_or_else(|_| serde_json::json!({}));
+        writeln!(stdout, "{json}")?;
+        stdout.flush()?;
+        return Ok(0);
+    }
+    bridge::answer(h, event, ME, answer, stdout, stderr)
+}
+
+/// The subject that a group's matcher must match at `event` ([`matches()`]).
+fn subject(h: &dyn Harness, event: Event, input: &HookInput) -> Option<String> {
     // sokf-implements: AHA-10_AC-8
     // Take the tool's Claude Code name from the harness that parsed the
     // input, because the Cursor CLI runs Claude Code's hooks with its own
@@ -95,7 +175,7 @@ pub fn dispatch(
             .filter(|v| values.contains(v))
             .map(str::to_string)
     };
-    let subject = match event {
+    match event {
         Event::SubagentStart | Event::SubagentStop => {
             Some(input.agent_type.clone().unwrap_or_default())
         }
@@ -113,43 +193,7 @@ pub fn dispatch(
         ),
         Event::PreCompact => known("trigger", &["manual", "auto"]),
         _ => tool,
-    };
-    let mut entries = Vec::new();
-    for group in parsed.groups(event) {
-        match matches(group.matcher.as_deref(), subject.as_deref()) {
-            Ok(true) => entries.extend(group.hooks.iter().filter(|e| e.dispatched())),
-            Ok(false) => {}
-            Err(e) => writeln!(
-                stderr,
-                "{ME}: matcher `{}` is not a regular expression: {e}",
-                group.matcher.as_deref().unwrap_or_default()
-            )?,
-        }
     }
-    let project = project_dir(hooks, &file, &cwd);
-    let json = bridge::stdin_text(h, &input);
-    let run = |e: &Entry| run_entry(e, &json, &cwd, &project);
-    if h.id() == "claude" && entries.len() == 1 {
-        // sokf-implements: AHA-10_AC-4
-        return match run(entries[0]) {
-            Ok(ran) => bridge::pass_through(&ran, stdout, stderr),
-            Err(why) => {
-                writeln!(stderr, "{ME}: `{}`: {why}", command(entries[0]))?;
-                Ok(0)
-            }
-        };
-    }
-    let answer = combine(event, h.id(), &entries, run, stderr)?;
-    if h.id() == "claude" {
-        if let Answer::Allow { stderr: Some(text) } = &answer {
-            stderr.write_all(text.as_bytes())?;
-        }
-        let json = wire::answer_json(event, &answer).unwrap_or_else(|_| serde_json::json!({}));
-        writeln!(stdout, "{json}")?;
-        stdout.flush()?;
-        return Ok(0);
-    }
-    bridge::answer(h, event, ME, answer, stdout, stderr)
 }
 
 /// Run `entries` in order, and combine their answers. The first deny or
@@ -217,52 +261,126 @@ fn matches(matcher: Option<&str>, subject: Option<&str>) -> Result<bool, regex::
     Ok(Regex::new(&format!("^(?:{m})$"))?.is_match(subject))
 }
 
-/// The hooks file at the path `hooks`, or `None` if it doesn't exist. A path
-/// under `~/` is in the home directory, and an absolute path is used as it
-/// is. A relative path is looked for in the project, from `cwd` up to the
-/// repository's root, or, outside git, up to the first directory that has
-/// the path's first part, such as `.agents`. The search stops below the home
-/// directory, so that a file outside the project never runs.
-// sokf-implements: AHA-10_AC-5
-fn locate(hooks: &str, cwd: &Path, home: Option<&Path>) -> Option<PathBuf> {
-    if let Some(rest) = hooks.strip_prefix("~/") {
-        return Some(home?.join(rest)).filter(|p| p.is_file());
+/// The hooks file at the path `hooks`, and the project directory given to the
+/// entries as `CLAUDE_PROJECT_DIR`, or the reason why the file wasn't found or
+/// isn't used. A relative path is looked for only in the hook input's `root`
+/// when [`project_root`] accepts it, and otherwise from `cwd` upwards
+/// ([`locate`]).
+fn find(hooks: &str, root: Option<&str>, cwd: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let home = fs::home_dir();
+    let root = root.filter(|_| is_relative(hooks));
+    if let Some(root) = project_root(root, cwd, home.as_deref()) {
+        let file = root.join(hooks);
+        return if file.is_file() {
+            Ok((file, root))
+        } else {
+            Err(format!("no hooks file {hooks} in {}", root.display()))
+        };
     }
-    let path = Path::new(hooks);
-    if path.is_absolute() {
-        return Some(path.to_path_buf()).filter(|p| p.is_file());
-    }
-    let first = path
-        .components()
-        .next()?
-        .as_os_str()
-        .to_string_lossy()
-        .into_owned();
-    project_dirs(cwd, home, &first)
-        .into_iter()
-        .map(|d| d.join(path))
-        .find(|p| p.is_file())
+    let found = locate(hooks, cwd, home.as_deref())
+        .ok_or_else(|| format!("no hooks file {hooks} at or above {}", cwd.display()))?;
+    // Claude Code's `cwd` follows the agent, even into a folder that the agent
+    // made as another user, such as root in a container. `CLAUDE_PROJECT_DIR`
+    // still gives the folder in which the user started the session.
+    let session = std::env::var_os("CLAUDE_PROJECT_DIR").map(PathBuf::from);
+    let session = session.as_deref().filter(|dir| dir.is_absolute());
+    let starts: Vec<&Path> = std::iter::once(cwd).chain(session).collect();
+    accept(hooks, found, &starts, |start, dir, path| {
+        why_untrusted(start, home.as_deref(), dir, path)
+    })
 }
 
-/// The project directory given to the entries as `CLAUDE_PROJECT_DIR`. For a
-/// relative `hooks` path, it is the directory in which the path was found.
-/// For a path under `~/` or an absolute path, it is the hook's working
-/// directory.
-fn project_dir(hooks: &str, file: &Path, cwd: &Path) -> PathBuf {
-    if hooks.starts_with("~/") || Path::new(hooks).is_absolute() {
-        return cwd.to_path_buf();
+/// `found`, the file and the directory that [`locate`] gives for the path
+/// `hooks`, or the reason why the file isn't used. `distrust` gives that reason
+/// for a start, a directory, and a path relative to the directory. The file is
+/// used when `distrust` gives no reason for at least one of the `starts`. Only a
+/// relative path is checked, because the user chose the file at any other path.
+// sokf-implements: AHA-10_AC-15
+fn accept(
+    hooks: &str,
+    found: (PathBuf, PathBuf),
+    starts: &[&Path],
+    distrust: impl Fn(&Path, &Path, &Path) -> Option<String>,
+) -> Result<(PathBuf, PathBuf), String> {
+    let (file, dir) = &found;
+    if !is_relative(hooks) {
+        return Ok(found);
     }
-    let depth = Path::new(hooks).components().count();
-    file.ancestors()
-        .nth(depth)
-        .map_or_else(|| cwd.to_path_buf(), Path::to_path_buf)
+    // The reasons for all the starts, or `None` when one of them has none.
+    let reasons: Option<Vec<String>> = starts
+        .iter()
+        .map(|start| distrust(start, dir, Path::new(hooks)))
+        .collect();
+    match reasons.and_then(|why| why.into_iter().next()) {
+        None => Ok(found),
+        Some(why) => Err(format!("{} is not used, because {why}", file.display())),
+    }
+}
+
+/// Whether `hooks` is a path relative to a project, and not one under `~/` or
+/// an absolute one.
+fn is_relative(hooks: &str) -> bool {
+    !hooks.starts_with("~/") && !Path::new(hooks).is_absolute()
+}
+
+/// The hook input's `root`, as the plugin sent it, when it is the absolute
+/// path of `cwd`, a directory above it, or the home directory, so that a wrong
+/// value never selects an unrelated project. OpenCode and Kilo Code run the
+/// plugins of every project from the session's folder upwards, and each plugin
+/// sends the folder of its own project. A `root` in another checkout of the
+/// session's repository gives `None`, because the hooks there would change
+/// that checkout, not the session's.
+// sokf-implements: AHA-10_AC-13
+// sokf-implements: AHA-10_AC-14
+fn project_root(root: Option<&str>, cwd: &Path, home: Option<&Path>) -> Option<PathBuf> {
+    let root = Path::new(root?);
+    let known = || {
+        cwd.ancestors()
+            .chain(home)
+            .any(|dir| fs::same_dir(dir, root))
+    };
+    (root.is_absolute() && known() && !checkout::differ(cwd, root)).then(|| root.to_path_buf())
+}
+
+/// The hooks file at the path `hooks` and its project directory, or `None` if
+/// the file doesn't exist. A path under `~/` is in the home directory, and an
+/// absolute path is used as it is, both with `cwd` as the project directory. A
+/// relative path is looked for from `cwd` up to the repository's root, or,
+/// outside git, up to the first directory that has the path's first part other
+/// than `.`, such as `.agents`. The project directory is then the one in which
+/// the path is found. The search stops below the home directory, so that it
+/// never uses the user's own hooks as a project's.
+// sokf-implements: AHA-10_AC-2
+// sokf-implements: AHA-10_AC-5
+fn locate(hooks: &str, cwd: &Path, home: Option<&Path>) -> Option<(PathBuf, PathBuf)> {
+    if !is_relative(hooks) {
+        let file = match hooks.strip_prefix("~/") {
+            Some(rest) => home?.join(rest),
+            None => PathBuf::from(hooks),
+        };
+        return file.is_file().then(|| (file, cwd.to_path_buf()));
+    }
+    let path = Path::new(hooks);
+    // Every directory contains `.`, so a leading `./` doesn't show where the
+    // project is.
+    let first = path.components().find(|c| *c != Component::CurDir)?;
+    project_dirs(cwd, home, &first.as_os_str().to_string_lossy())
+        .into_iter()
+        .map(|dir| (dir.join(path), dir))
+        .find(|(file, _)| file.is_file())
 }
 
 /// Run one entry through the shell in `cwd`, with `input` on its stdin,
-/// `CLAUDE_PROJECT_DIR` set to `project`, and [`DISPATCHING`] set. Stop it
-/// after its timeout.
+/// `CLAUDE_PROJECT_DIR` set to `project`, and [`DISPATCHING`] set. `run`
+/// starts the shell, and gets the entry's timeout.
 // sokf-implements: AHA-10_AC-2
-fn run_entry(e: &Entry, input: &str, cwd: &Path, project: &Path) -> Result<Ran, String> {
+fn run_entry(
+    e: &Entry,
+    input: &str,
+    cwd: &Path,
+    project: &Path,
+    run: fn(&mut Command, &str, Option<Duration>) -> Result<Ran, String>,
+) -> Result<Ran, String> {
     let mut cmd = if cfg!(windows) {
         let mut c = Command::new("cmd");
         c.arg("/C");
@@ -277,7 +395,7 @@ fn run_entry(e: &Entry, input: &str, cwd: &Path, project: &Path) -> Result<Ran, 
         .env("CLAUDE_PROJECT_DIR", project)
         .env(DISPATCHING, "1");
     let timeout = Duration::from_secs(e.timeout.unwrap_or(DEFAULT_TIMEOUT));
-    bridge::run_child(&mut cmd, input, Some(timeout))
+    run(&mut cmd, input, Some(timeout))
 }
 
 fn command(e: &Entry) -> &str {

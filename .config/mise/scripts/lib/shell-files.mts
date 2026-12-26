@@ -84,7 +84,11 @@ export function listShellFiles(
   maxChars: number = MAX_CHARS,
   isFile: (path: string) => boolean = isRegularFile,
 ): Listing {
+  // sokf-implements: six5536/project-core:#tasks-5_ac-1
+  // sokf-implements: six5536/project-core:#tasks-5_ac-2
+  // sokf-implements: six5536/project-core:#tasks-5_ac-3
   const listed = run("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], true);
+  // sokf-implements: six5536/project-core:#tasks-5_ac-4
   if (listed.status !== 0) {
     console.error(
       "The shell tasks list their files with `git ls-files`, which failed, so they run only in a git repository that git reads.",
@@ -106,6 +110,7 @@ export function listShellFiles(
   const files: string[] = [];
   let status = 0;
   for (const batch of batches(paths, maxChars)) {
+    // sokf-implements: six5536/project-core:#tasks-5_ac-5
     const found = run("shfmt", ["-f", "--apply-ignore", "--", ...batch], true);
     if (status === 0) {
       status = found.status;

@@ -68,6 +68,7 @@ test("a summary without the totals of its lines is refused", () => {
   }
 });
 
+// sokf-tests: six5536/rust:#rust-3_ac-1
 test("a crate's line gives its coverage with two decimals, or the note of a crate without lines", () => {
   assert.equal(
     coverageLine("lib", { count: 300, covered: 200, percent: 66.666_666 }),
@@ -112,6 +113,7 @@ function run(
   return { code, calls, out, err };
 }
 
+// sokf-tests: six5536/rust:#rust-3_ac-2
 test("the report prints the coverage of each measured crate, whatever it is, and writes the HTML report", () => {
   const result = run([crate("lib"), crate("py", skip), crate("app")], {
     lib: { status: 0, stdout: summary(10, 10) },
@@ -131,6 +133,7 @@ test("the report prints the coverage of each measured crate, whatever it is, and
   assert.deepEqual(result.err, []);
 });
 
+// sokf-tests: six5536/rust:#rust-3_ac-3
 test("no report is read where every crate is skipped, or where the workspace lists none", () => {
   const skipped = run([crate("py", skip)]);
   assert.equal(skipped.code, 0);

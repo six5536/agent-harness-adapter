@@ -28,6 +28,8 @@
 //!   `error:` line for a failure.
 //! - [`fs`]: whole-file reads and atomic writes that keep symlinks and
 //!   permissions, the home directory, and the paths shown to a user.
+//! - [`jsonc`]: JSON with comments and trailing commas, as several harnesses
+//!   read their settings files.
 //! - [`follow()`]: a tool's instructions in every harness used by the
 //!   project, for a tool that gives no harness.
 #![warn(missing_docs)]
@@ -40,6 +42,7 @@ mod common;
 mod eol;
 mod error;
 mod follow;
+mod parse;
 #[cfg(test)]
 mod test_support;
 
@@ -56,6 +59,7 @@ pub mod gemini;
 pub mod harness;
 pub mod hook;
 pub mod integration;
+pub mod jsonc;
 pub mod kilo;
 pub mod manifest;
 pub mod opencode;

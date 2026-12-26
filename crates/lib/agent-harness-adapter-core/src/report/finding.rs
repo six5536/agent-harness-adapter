@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::fs::one_line;
+
 // sokf:begin finding
 /// How a finding is reported.
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -101,13 +103,16 @@ impl Finding {
 
     /// The text line: `<path>:<line>: <level>: <message> (<authority>)`,
     /// without `:<line>` when the finding has no line, and without
-    /// ` (<authority>)` when it has no authority.
+    /// ` (<authority>)` when it has no authority. The line is escaped as
+    /// [`one_line`] says.
     pub fn to_line(&self) -> String {
         let level = self.severity.as_str();
-        match self.line {
-            Some(line) => format!("{}:{line}: {level}: {}", self.path, self.full_message()),
-            None => format!("{}: {level}: {}", self.path, self.full_message()),
-        }
+        let line = self.line.map(|n| format!(":{n}")).unwrap_or_default();
+        one_line(&format!(
+            "{}{line}: {level}: {}",
+            self.path,
+            self.full_message()
+        ))
     }
 }
 
@@ -128,6 +133,9 @@ mod tests {
             .authority("CLI-3");
         assert_eq!(f.severity, Severity::Info);
         assert_eq!(f.to_line(), "c.toml:1: info: project wins (CLI-3)");
+        let f = Finding::error("a\nb", "c\u{1b}[2J").authority("d\ne");
+        assert_eq!(f.to_line(), r"a\nb: error: c\u{1b}[2J (d\ne)");
+        assert_eq!(f.path, "a\nb");
     }
 
     #[test]

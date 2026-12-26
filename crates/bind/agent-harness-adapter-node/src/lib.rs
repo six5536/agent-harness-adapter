@@ -3,8 +3,8 @@
 //! in an idiomatic JavaScript API.
 #![expect(
     clippy::needless_pass_by_value,
-    reason = "napi converts JavaScript strings into owned values and rejects `&str`; the \
-              expectation sits on the crate, as `#[napi]` copies a function's attributes onto \
+    reason = "napi converts JavaScript strings into owned values and rejects `&str`. The \
+              attribute is on the crate, because `#[napi]` copies a function's attributes onto \
               its generated wrapper, where the lint never fires"
 )]
 
@@ -81,8 +81,8 @@ pub fn keep_instructions(
         .map_err(err)
 }
 
-/// Follow the project (KIT-28), with `options` as JSON, and return
-/// `{report, exit}` as JSON.
+/// Follow the project (`KIT-28`), with `options` as JSON, and return
+/// `{report, exit, kept}` as JSON.
 // sokf-implements: BND-1_AC-7
 #[napi]
 pub fn follow(tool: String, options: String) -> String {

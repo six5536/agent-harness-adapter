@@ -6,14 +6,10 @@
 use std::path::PathBuf;
 
 use agent_harness_adapter_core::{
-    BlockOrder, InstallOptions, InstallResult, Request, Scope, UninstallOptions, cli,
-    follow as kit_follow, fs,
-    harness::{
-        self, edits as kit_edits, expand, install as kit_install, installed,
-        keep_instructions as kit_keep, status as kit_status, uninstall as kit_uninstall,
-    },
+    BlockOrder, Force, InstallResult, Request, Scope, cli, follow as kit_follow, fs,
+    harness::{self, keep_instructions as kit_keep},
     hook::{Answer, Event, HookInput, wire},
-    manifest::{self, Manifest, ManifestTool, find_config},
+    manifest::{self, Asked, Change, Manifest, ManifestTool, Setup},
 };
 use serde::Deserialize;
 pub use serde_json::Value;
@@ -89,9 +85,9 @@ fn msg(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
-/// The manifest as a tool, and the scope.
+/// The setup of `source` at the options' scope.
 // sokf-implements: BND-1_AC-1
-fn tool(source: Source, o: &Options) -> Result<(ManifestTool, Scope)> {
+fn setup(source: Source, o: &Options) -> Result<Setup> {
     let cwd = std::env::current_dir().map_err(msg)?;
     let scope: Scope = o
         .scope
@@ -104,66 +100,77 @@ fn tool(source: Source, o: &Options) -> Result<(ManifestTool, Scope)> {
         .clone()
         .or_else(fs::home_dir)
         .ok_or("no home directory: set HOME or pass home")?;
-    let (manifest, root) = match source {
-        Source::Path(p) => (Manifest::load(&p), o.root.clone().unwrap_or(cwd)),
-        Source::Json(v) => (
-            Manifest::from_json(v, &cwd, "manifest"),
-            o.root.clone().unwrap_or(cwd),
-        ),
+    let manifest = match source {
+        Source::Path(p) => Manifest::load(&p),
+        Source::Json(v) => Manifest::from_json(v, &cwd, "manifest"),
         Source::Config => {
-            let found = find_config(scope, o.root.as_deref(), &cwd, &home)
+            return Setup::find(scope, o.root.as_deref(), &cwd, &home)
                 .map_err(msg)?
-                .ok_or("no config: run agent-harness-adapter install")?;
-            let root = match scope {
-                Scope::User => o.root.clone().unwrap_or(cwd),
-                _ => found.root.clone(),
-            };
-            (Manifest::load_in(&found.path, &found.root), root)
+                .ok_or_else(|| "no config: run agent-harness-adapter install".into());
         }
     };
-    Ok((ManifestTool::new(manifest.map_err(msg)?, root, home), scope))
+    let root = o.root.clone().unwrap_or(cwd);
+    let tool = ManifestTool::new(manifest.map_err(msg)?, root, home);
+    Ok(Setup::new(tool, scope))
 }
 
 fn to_json(result: &InstallResult) -> Result<Value> {
     serde_json::to_value(result).map_err(msg)
 }
 
-/// Install `source`'s integration for `options.harnesses`.
+/// Install `source`'s integration for `options.harnesses`. From the config,
+/// add the harnesses to its list, and make the setup match the list. When the
+/// options name none, follow the list as it is.
 // sokf-implements: BND-1_AC-1
 // sokf-implements: BND-1_AC-3
+// sokf-implements: BND-1_AC-8
 pub fn install(source: Source, options: &Options) -> Result<Value> {
-    let (tool, scope) = tool(source, options)?;
-    let opts = InstallOptions::new(expand(&tool, &options.harnesses, scope), scope);
-    let opts = match &options.force {
-        ForceOption::Switch(f) => opts.force(*f),
-        ForceOption::Parts(parts) => opts.force_parts(parts.iter().cloned()),
+    let mut setup = setup(source, options)?;
+    let force = match &options.force {
+        ForceOption::Switch(true) => Force::All,
+        ForceOption::Switch(false) => Force::None,
+        ForceOption::Parts(parts) => Force::parts(parts.iter().cloned()),
     };
-    to_json(&kit_install(&tool, &opts).map_err(msg)?)
+    let asked = if options.harnesses.is_empty() && setup.config().is_some() {
+        Asked::Plain
+    } else {
+        Asked::Named(&options.harnesses)
+    };
+    let change = match setup.plan_install(asked).map_err(msg)? {
+        Some(change) => change,
+        None if asked == Asked::Plain => {
+            return Err("say which harnesses: give `harnesses`, ids or `all`".into());
+        }
+        None => Change::default(),
+    };
+    to_json(&setup.install(&change, &force).map_err(msg)?)
 }
 
 /// Take `source`'s integration out of `options.harnesses` (`all`: the
-/// installed ones).
+/// installed ones). From the config, also take the harnesses off its list,
+/// except with `all`. When the options name none, do nothing.
 // sokf-implements: BND-1_AC-4
+// sokf-implements: BND-1_AC-8
 pub fn uninstall(source: Source, options: &Options) -> Result<Value> {
-    let (tool, scope) = tool(source, options)?;
+    let mut setup = setup(source, options)?;
     let ForceOption::Switch(force) = options.force else {
         return Err("options: uninstall takes `force` as true or false".into());
     };
-    let opts = UninstallOptions::new(options.harnesses.iter().cloned(), scope).force(force);
-    to_json(&kit_uninstall(&tool, &opts).map_err(msg)?)
+    let change = if options.harnesses.is_empty() {
+        Change::default()
+    } else {
+        setup.plan_uninstall(&options.harnesses).map_err(msg)?
+    };
+    to_json(&setup.uninstall(&change, force).map_err(msg)?)
 }
 
-/// The state of `options.harnesses`, or of the installed harnesses when
-/// the options name none.
+/// The state of `options.harnesses`, or, when the options name none, of the
+/// installed harnesses and, from the config, those on its list.
 // sokf-implements: BND-1_AC-2
+// sokf-implements: BND-1_AC-8
 pub fn status(source: Source, options: &Options) -> Result<Value> {
-    let (tool, scope) = tool(source, options)?;
-    let ids = if options.harnesses.is_empty() {
-        installed(&tool, scope).map_err(msg)?
-    } else {
-        expand(&tool, &options.harnesses, scope)
-    };
-    to_json(&kit_status(&tool, ids, scope).map_err(msg)?)
+    let setup = setup(source, options)?;
+    to_json(&setup.status(&options.harnesses).map_err(msg)?)
 }
 
 /// The edits of `options.harnesses`, or of the installed harnesses when the
@@ -171,13 +178,8 @@ pub fn status(source: Source, options: &Options) -> Result<Value> {
 /// would write and the text found.
 // sokf-implements: BND-1_AC-5
 pub fn edits(source: Source, options: &Options) -> Result<Value> {
-    let (tool, scope) = tool(source, options)?;
-    let ids = if options.harnesses.is_empty() {
-        installed(&tool, scope).map_err(msg)?
-    } else {
-        expand(&tool, &options.harnesses, scope)
-    };
-    serde_json::to_value(kit_edits(&tool, ids, scope).map_err(msg)?).map_err(msg)
+    let setup = setup(source, options)?;
+    serde_json::to_value(setup.edits(&options.harnesses).map_err(msg)?).map_err(msg)
 }
 
 /// Write `text` as the project's own beside the tool's block in each file of
@@ -196,8 +198,8 @@ pub fn keep_instructions(source: Source, text: &str, options: &Options) -> Resul
     {
         return Err("options: keep_instructions takes no `force`".into());
     }
-    let (tool, scope) = tool(source, options)?;
-    let kept = kit_keep(&tool, text, scope).map_err(msg)?;
+    let setup = setup(source, options)?;
+    let kept = kit_keep(setup.tool(), text, setup.scope()).map_err(msg)?;
     Ok(json!({ "report": kept.to_text() }))
 }
 
@@ -208,6 +210,10 @@ pub struct FollowOptions {
     /// The tool's instructions. With none, `follow` takes the tool's block
     /// out.
     pub instructions: Option<String>,
+    /// The prefixes of the commands that an agent can run without asking.
+    /// `follow` removes each command that an earlier call had and this one
+    /// leaves out.
+    pub allow_commands: Option<Vec<String>>,
     /// A text the project keeps as its own beside the block.
     pub keep: Option<String>,
     /// `installed` (default) or `last`.
@@ -222,13 +228,20 @@ pub struct FollowOptions {
     pub home: Option<PathBuf>,
 }
 
-/// Run the library's `follow` (KIT-28), and return `{report, exit}`. A
-/// refusal, or options that don't parse, gives a report with the exit code
-/// 2, never an error.
+/// Run the library's `follow` (`KIT-28`), and return `{report, exit, kept}`.
+/// A refusal, or options that don't parse, gives a report with the exit code
+/// 2, never an error. `kept` is then false when the options have a text to
+/// keep or `serde_json` can't read them, and null otherwise.
 // sokf-implements: BND-1_AC-7
+// sokf-implements: BND-1_AC-9
 pub fn follow(tool: &str, options: &str) -> Value {
-    let refused =
-        |e: String| json!({ "report": format!("error: {e}\n"), "exit": cli::EXIT_FAILURE });
+    let refused = |e: String| {
+        json!({
+            "report": format!("error: {}\n", fs::one_line(&e)),
+            "exit": cli::EXIT_FAILURE,
+            "kept": has_text(options).then_some(false),
+        })
+    };
     let o: FollowOptions = match serde_json::from_str(options) {
         Ok(o) => o,
         Err(e) => return refused(format!("options: {e}")),
@@ -241,6 +254,9 @@ pub fn follow(tool: &str, options: &str) -> Value {
     if let Some(t) = o.instructions {
         r = r.instructions(t);
     }
+    for c in o.allow_commands.unwrap_or_default() {
+        r = r.allow_command(c);
+    }
     if let Some(k) = o.keep {
         r = r.keep(k);
     }
@@ -251,7 +267,24 @@ pub fn follow(tool: &str, options: &str) -> Value {
         r = r.home(d);
     }
     let out = kit_follow(&r);
-    json!({ "report": out.report, "exit": out.exit })
+    json!({ "report": out.report, "exit": out.exit, "kept": out.kept })
+}
+
+/// Whether the JSON `options` of a refused [`follow`] might have a text to
+/// keep. A `keep` that isn't a string counts as a text, because its caller
+/// asked for something to be kept. Options that `serde_json` can't read, such
+/// as those with half of a surrogate pair, also count as having a text.
+/// Python and Node.js write half of a surrogate pair for a text or a path that
+/// isn't valid Unicode.
+fn has_text(options: &str) -> bool {
+    let Ok(options) = serde_json::from_str::<Value>(options) else {
+        return true;
+    };
+    match &options["keep"] {
+        Value::Null => false,
+        Value::String(text) => !text.trim().is_empty(),
+        _ => true,
+    }
 }
 
 fn harness_event(

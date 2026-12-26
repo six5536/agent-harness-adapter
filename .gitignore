@@ -10,6 +10,9 @@
 /.config/typescript/package-lock.json
 /.idea
 /.playwright-mcp
+# The output of Playwright's agent CLI, in the form for which `playwright-cli install`
+# looks before it appends the line to the file.
+.playwright-cli/
 /.vscode/mise-tools
 /.vs
 

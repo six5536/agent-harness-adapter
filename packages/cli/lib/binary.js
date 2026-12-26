@@ -34,6 +34,9 @@ function binaryName(platform, command = commandName()) {
   return platform === "win32" ? `${command}.exe` : command;
 }
 
+// sokf-implements: six5536/rust-cli-npm:#clinpm-1_ac-5
+// sokf-implements: six5536/rust-cli-npm:#clinpm-1_ac-6
+// sokf-implements: six5536/rust-cli-npm:#clinpm-6_ac-1
 // sokf:begin resolve-binary
 /**
  * Returns the path of the binary for a platform. Each error tells the user what
@@ -70,10 +73,14 @@ function resolveBinary(
 }
 // sokf:end resolve-binary
 
+// sokf-implements: six5536/rust-cli-npm:#clinpm-1_ac-2
+// sokf-implements: six5536/rust-cli-npm:#clinpm-1_ac-3
+// sokf-implements: six5536/rust-cli-npm:#clinpm-1_ac-4
 // sokf:begin exit-code
 /**
- * Maps a `spawnSync` result to this process's exit code. A process stopped by a
- * signal exits with 128 plus the signal's number, as shells report it.
+ * Returns this process's exit code for the `status` and the `signal` of a child
+ * process that has ended. If a signal ended the child process, the code is 128
+ * plus the signal's number, as shells report it.
  */
 function exitCode(result, signals = require("node:os").constants.signals) {
   if (result.signal) {

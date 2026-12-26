@@ -33,6 +33,7 @@ function read(path: string): Manifest {
   return parsed;
 }
 
+// sokf-implements: six5536/rust-cli-npm:#clinpm-4_ac-4
 function list(): void {
   for (const path of manifestPaths()) {
     const manifest = read(path);
@@ -43,6 +44,7 @@ function list(): void {
   }
 }
 
+// sokf-implements: six5536/rust-cli-npm:#clinpm-4_ac-1
 function set(version: string): void {
   for (const path of manifestPaths()) {
     const manifest = read(path);
@@ -54,6 +56,7 @@ function set(version: string): void {
     }
     writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`);
   }
+  // sokf-implements: six5536/rust-cli-npm:#clinpm-4_ac-2
   if (existsSync("package-lock.json")) {
     const npm = process.platform === "win32" ? "npm.cmd" : "npm";
     const args = ["install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"];

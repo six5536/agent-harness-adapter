@@ -1,84 +1,61 @@
-//! The choice of the harnesses that a command acts on (`AHA-8`): the ones
-//! given with `--harness`, else the installed ones, else the ones picked by
-//! the user when asked. The user is asked only when there is a terminal.
+//! The question of an install when neither `--harness`, nor the config's
+//! list, nor the record says which harnesses the project uses (`AHA-8`). The
+//! user is asked only when there is a terminal.
 
 use std::{
     io::IsTerminal,
     path::{Path, PathBuf},
 };
 
-use agent_harness_adapter_core::{Scope, Tool, harness::expand, installed};
+use agent_harness_adapter_core::{
+    Tool,
+    manifest::{Asked, Change, Setup},
+};
 
 use crate::error::{Error, Result};
-
-// sokf:begin choice
-/// Where the harnesses came from.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Choice {
-    /// `--harness`.
-    Given(Vec<String>),
-    /// The ones installed at the scope.
-    Installed(Vec<String>),
-    /// The user's pick.
-    Picked(Vec<String>),
-}
-// sokf:end choice
-
-impl Choice {
-    /// The harness ids.
-    pub fn ids(&self) -> &[String] {
-        match self {
-            Choice::Given(i) | Choice::Installed(i) | Choice::Picked(i) => i,
-        }
-    }
-}
 
 /// Whether the user can be asked: stdin and stderr are terminals.
 pub fn interactive() -> bool {
     std::io::stdin().is_terminal() && std::io::stderr().is_terminal()
 }
 
-/// The harnesses for `install`: `given`, expanded, else the installed ones,
-/// else, when `interactive`, the ones picked by the user. Refuses when
-/// nothing is given or installed and the command isn't `interactive`, or when
-/// the user picks nothing.
-// sokf-implements: AHA-8_AC-2
+/// What an install of `setup` does when nothing says which harnesses the
+/// project uses: it installs into the harnesses that the user picks. Refuses
+/// when the command isn't `interactive`, and when the user picks nothing.
 // sokf-implements: AHA-8_AC-3
 // sokf-implements: AHA-8_AC-5
-pub fn choose<T: Tool + ?Sized>(
-    given: &[String],
-    tool: &T,
-    scope: Scope,
+pub fn pick(
+    setup: &Setup,
     interactive: bool,
     ask: impl FnOnce(&[(String, bool)]) -> Result<Vec<String>>,
-) -> Result<Choice> {
-    if !given.is_empty() {
-        return Ok(Choice::Given(expand(tool, given, scope)));
-    }
-    let now = installed(tool, scope)?;
-    if !now.is_empty() {
-        return Ok(Choice::Installed(now));
-    }
+) -> Result<Change> {
+    let unsaid = || Error::Usage("say which harnesses: --harness <ids|all>".into());
     if !interactive {
-        return Err(Error::Usage(
-            "say which harnesses: --harness <ids|all>".into(),
-        ));
+        return Err(unsaid());
     }
-    let options: Vec<(String, bool)> = tool
+    let in_use = setup.in_use();
+    let options: Vec<(String, bool)> = setup
+        .tool()
         .harnesses()
         .iter()
-        .filter(|h| h.scopes().contains(&scope))
-        .map(|h| (h.id().to_string(), h.program().is_some_and(on_path)))
+        .filter(|h| h.scopes().contains(&setup.scope()))
+        .map(|h| {
+            let id = h.id().to_string();
+            let found = in_use.contains(&id) || h.program().is_some_and(on_path);
+            (id, found)
+        })
         .collect();
     let picked = ask(&options)?;
     if picked.is_empty() {
         return Err(Error::Usage("no harness picked".into()));
     }
-    Ok(Choice::Picked(picked))
+    setup
+        .plan_install(Asked::Picked(&picked))?
+        .ok_or_else(unsaid)
 }
 
 /// Ask on the terminal which of `options` to install. Each option is a
-/// harness's id and whether its program was found.
+/// harness's id and whether its files or its program were found.
 pub fn ask(options: &[(String, bool)]) -> Result<Vec<String>> {
     let labels: Vec<String> = options
         .iter()
@@ -139,6 +116,8 @@ fn runnable(p: &Path) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use agent_harness_adapter_core::{Force, Scope};
+
     use super::*;
 
     #[cfg(unix)]
@@ -175,54 +154,52 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
-    fn tool(dir: &Path) -> agent_harness_adapter_core::manifest::ManifestTool {
-        use agent_harness_adapter_core::manifest::{Manifest, ManifestTool, config_text};
-        let text = config_text(Scope::Project, "agents");
-        let m = Manifest::from_text(&text, false, dir, "config").unwrap();
-        ManifestTool::new(m, dir, dir.join("home"))
+    fn setup(dir: &Path, scope: Scope) -> Setup {
+        let home = dir.join("home");
+        match Setup::find(scope, Some(dir), dir, &home).unwrap() {
+            Some(found) => found,
+            None => Setup::create(scope, "agents", dir, dir, &home).unwrap(),
+        }
     }
 
-    // sokf-tests: AHA-8_AC-2
     // sokf-tests: AHA-8_AC-3
     // sokf-tests: AHA-8_AC-5
+    // sokf-tests: AHA-8_AC-7
     #[test]
-    fn harnesses_come_from_the_flag_the_record_or_a_question() {
+    fn the_answer_to_the_question_is_the_list() {
         let dir = std::env::temp_dir().join(format!("aha-pick-choose-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("AGENTS.md"), "Be kind.\n").unwrap();
-        let t = tool(&dir);
+        std::fs::write(dir.join("GEMINI.md"), "Be brief.\n").unwrap();
+        let mut s = setup(&dir, Scope::Project);
+        assert!(s.plan_install(Asked::Plain).unwrap().is_none());
         let never = |_: &[(String, bool)]| -> Result<Vec<String>> { panic!("asked") };
-        let given = choose(&["all".to_string()], &t, Scope::Local, false, never).unwrap();
-        assert_eq!(
-            given,
-            Choice::Given(vec!["claude".into(), "copilot".into()])
-        );
-        let e = choose(&[], &t, Scope::Project, false, never)
-            .unwrap_err()
-            .to_string();
+        let e = pick(&s, false, never).unwrap_err().to_string();
         assert_eq!(e, "say which harnesses: --harness <ids|all>");
+        let e = pick(&s, true, |_| Ok(vec![])).unwrap_err().to_string();
+        assert_eq!(e, "no harness picked");
+        // The question starts with each harness picked that the files show in
+        // use, and the harnesses in the user's answer become the list.
         let mut offered = Vec::new();
-        let picked = choose(&[], &t, Scope::Project, true, |o| {
+        let picked = pick(&s, true, |o| {
             offered = o.to_vec();
-            Ok(vec!["codex".into()])
+            Ok(vec!["codex".into(), "pi".into()])
         })
         .unwrap();
-        assert_eq!(picked, Choice::Picked(vec!["codex".into()]));
         assert_eq!(offered.len(), 12);
-        assert_eq!(offered.last().unwrap(), &("agents".to_string(), false));
-        let e = choose(&[], &t, Scope::Project, true, |_| Ok(vec![]))
-            .unwrap_err()
-            .to_string();
-        assert_eq!(e, "no harness picked");
-        agent_harness_adapter_core::install(
-            &t,
-            &agent_harness_adapter_core::InstallOptions::new(["claude"], Scope::Project),
-        )
-        .unwrap();
-        let again = choose(&[], &t, Scope::Project, true, never).unwrap();
-        assert_eq!(again, Choice::Installed(vec!["claude".into()]));
-        assert_eq!(again.ids(), ["claude"]);
+        assert!(offered.contains(&("gemini".to_string(), true)));
+        assert_eq!(offered.last().unwrap(), &("agents".to_string(), true));
+        assert_eq!(picked.install, ["codex", "pi"]);
+        assert_eq!(
+            picked.list,
+            Some(vec!["codex".to_string(), "pi".to_string()])
+        );
+        s.install(&picked, &Force::None).unwrap();
+        let again = setup(&dir, Scope::Project);
+        let again = again.plan_install(Asked::Plain).unwrap().unwrap();
+        assert_eq!(again.install, ["codex", "pi"]);
+        assert_eq!(again.list, None);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

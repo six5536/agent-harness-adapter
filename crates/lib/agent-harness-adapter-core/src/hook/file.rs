@@ -1,8 +1,10 @@
 //! The hooks file (`KIT-24`), such as `.agents/hooks.json`, which contains
-//! hooks written once, in the format of Claude Code's settings. Each event
-//! of the file with an entry to run becomes a dispatch hook
-//! (`agent-harness-adapter hook --hooks <path>`), which runs the event's
-//! entries at hook time in every harness.
+//! hooks written once, in the format of Claude Code's settings. The ordinary
+//! entries of each event become one dispatch hook
+//! (`agent-harness-adapter hook --hooks <path>`), which runs them at hook
+//! time, in every harness that doesn't always load the hooks file itself. Each
+//! entry that runs in the background becomes a separate dispatch hook, in the
+//! harnesses that have background hooks of its kind.
 
 use std::{collections::BTreeMap, path::Path};
 
@@ -15,7 +17,8 @@ use crate::{
     fs,
     harness::{MergeOp, Part},
     hook::{Event, wire},
-    integration::{Integration, Item},
+    integration::{Background, Integration, Item},
+    parse,
 };
 
 // sokf:begin hooks-file
@@ -23,13 +26,17 @@ use crate::{
 /// its groups.
 // sokf-implements: KIT-24_AC-1
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[non_exhaustive]
 pub struct HooksFile {
     /// Each of Claude Code's event names, such as `PreToolUse`, mapped to its
     /// groups.
     #[serde(default)]
     pub hooks: BTreeMap<String, Vec<Group>>,
+    /// A sentence about each setting without an effect
+    /// ([`HooksFile::other_settings`]).
+    #[serde(skip)]
+    ignored: Vec<String>,
 }
 
 /// A group: a matcher on Claude Code's tool name, or on a sub-agent's type,
@@ -47,7 +54,8 @@ pub struct Group {
     /// or empty matcher, or `*`, matches every value.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub matcher: Option<String>,
-    /// The entries, which run in order.
+    /// The entries, which run in order, except those that run in the
+    /// background.
     pub hooks: Vec<Entry>,
 }
 
@@ -72,8 +80,36 @@ pub struct Entry {
     /// each harness itself, so dispatch skips them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool: Option<String>,
+    /// Whether the entry runs in the background, while the agent continues its
+    /// work. A harness without background hooks leaves the entry out.
+    #[serde(
+        rename = "async",
+        default,
+        deserialize_with = "flag",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub run_async: bool,
+    /// Whether the entry runs in the background, and also wakes the agent when
+    /// its command exits with the code 2. A harness that can't wake the agent
+    /// leaves the entry out.
+    #[serde(
+        rename = "asyncRewake",
+        default,
+        deserialize_with = "flag",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub async_rewake: bool,
 }
 // sokf:end hooks-file
+
+/// The settings of an entry that the library knows.
+const SETTINGS: [&str; 6] = ["type", "command", "timeout", "tool", "async", "asyncRewake"];
+
+/// A setting that is true or false. Any other value counts as false, because
+/// an error would stop every hook of the file.
+fn flag<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<bool, D::Error> {
+    Ok(Value::deserialize(d)?.as_bool().unwrap_or_default())
+}
 
 fn command_type() -> String {
     "command".into()
@@ -91,6 +127,8 @@ impl Entry {
             command: Some(command.into()),
             timeout: None,
             tool: None,
+            run_async: false,
+            async_rewake: false,
         }
     }
 
@@ -98,6 +136,25 @@ impl Entry {
     /// command, written by no tool.
     pub fn dispatched(&self) -> bool {
         self.kind == "command" && self.command.is_some() && self.tool.is_none()
+    }
+
+    /// How the entry runs in the background, or `None` for an ordinary entry.
+    /// An entry with both settings wakes the agent.
+    pub fn background(&self) -> Option<Background> {
+        if self.async_rewake {
+            Some(Background::Wake)
+        } else {
+            self.run_async.then_some(Background::Run)
+        }
+    }
+}
+
+/// Two files are equal when their hooks are equal. The comparison ignores
+/// [`HooksFile::other_settings`], because a file written from this value
+/// doesn't contain those settings.
+impl PartialEq for HooksFile {
+    fn eq(&self, other: &Self) -> bool {
+        self.hooks == other.hooks
     }
 }
 
@@ -108,7 +165,8 @@ impl HooksFile {
     pub fn parse(text: &str, path: &str) -> Result<Self> {
         let value: Value =
             serde_json::from_str(text).map_err(|e| Error::file(path, e.to_string()))?;
-        let file: HooksFile = serde_json::from_value(value)
+        let ignored = ignored(&value);
+        let mut file: HooksFile = parse::json_value(value, text)
             .map_err(|e| Error::file(path, format!("not a hooks file: {e}")))?;
         for (event, groups) in &file.hooks {
             for (g, group) in groups.iter().enumerate() {
@@ -124,6 +182,7 @@ impl HooksFile {
                 }
             }
         }
+        file.ignored = ignored;
         Ok(file)
     }
 
@@ -156,6 +215,32 @@ impl HooksFile {
             .map_or(&[], Vec::as_slice)
     }
 
+    /// The entries of `event` run by dispatch, each with its group, in the
+    /// file's order: the background entries of the kind `kind`, or, for `None`,
+    /// the ordinary entries.
+    // sokf-implements: KIT-24_AC-8
+    // sokf-implements: KIT-24_AC-9
+    pub fn entries(
+        &self,
+        event: Event,
+        kind: Option<Background>,
+    ) -> impl Iterator<Item = (&Group, &Entry)> {
+        self.groups(event)
+            .iter()
+            .flat_map(|g| g.hooks.iter().map(move |e| (g, e)))
+            .filter(move |(_, e)| e.dispatched() && e.background() == kind)
+    }
+
+    /// The settings without an effect in the entries run by dispatch, each as
+    /// one sentence that gives the setting, the event, and the reason. Such a
+    /// setting is one that the library doesn't know, or an `async` or
+    /// `asyncRewake` whose value is neither true nor false. Only a file read
+    /// with [`HooksFile::parse`] or [`HooksFile::read`] has any.
+    // sokf-implements: KIT-24_AC-10
+    pub fn other_settings(&self) -> &[String] {
+        &self.ignored
+    }
+
     /// The file's event names that aren't hook events. Nothing runs their
     /// entries (`KIT-24_AC-7`).
     // sokf-implements: KIT-24_AC-7
@@ -179,6 +264,42 @@ impl HooksFile {
     }
 }
 
+/// The sentences of [`HooksFile::other_settings`] for the hooks file `value`,
+/// without duplicates, in the order of [`Event::ALL`].
+// sokf-implements: KIT-24_AC-10
+fn ignored(value: &Value) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    for name in Event::ALL.map(wire::event_name) {
+        let entries = list(&value["hooks"][name])
+            .into_iter()
+            .flat_map(|g| list(&g["hooks"]));
+        for entry in entries {
+            let is_command = entry.get("type").is_none_or(|t| t == "command");
+            let Some(settings) = entry
+                .as_object()
+                .filter(|e| is_command && e.get("tool").is_none_or(Value::is_null))
+            else {
+                continue;
+            };
+            for (key, v) in settings {
+                let why = if !SETTINGS.contains(&key.as_str()) {
+                    "agent-harness-adapter doesn't know it"
+                } else if key.starts_with("async") && !v.is_boolean() {
+                    "its value is neither true nor false"
+                } else {
+                    continue;
+                };
+                let says = format!("`{key}` of a `{name}` hook has no effect: {why}");
+                if !out.contains(&says) {
+                    out.push(says);
+                }
+            }
+        }
+    }
+    out
+}
+
 /// A tool's declared hooks as the tool's part in the hooks file at
 /// `location`, for a harness that loads that file natively. `harness` is the
 /// harness's id, which replaces `{harness}` in each command. The part
@@ -189,10 +310,12 @@ impl HooksFile {
 /// hooks of every event, a sub-agent's start and stop included, so the
 /// harness's `Harness::hook_events` must list every event that the harness
 /// runs from the file. An install notes each other event with hooks as one
-/// that the harness doesn't run. A hook limited to a named tool gets Claude
-/// Code's matcher for the tool, or is left out when Claude Code has none, so
-/// the harness's `Harness::tool_matcher` must give the same matcher as
-/// `Claude.tool_matcher(name)`.
+/// that the harness doesn't run. The harness's `Harness::background_hooks`
+/// must give the kinds of background hook that the harness runs from the
+/// file, because an install leaves out the hooks of any other kind. A hook
+/// limited to a named tool gets Claude Code's matcher for the tool, or is left
+/// out when Claude Code has none, so the harness's `Harness::tool_matcher`
+/// must give the same matcher as `Claude.tool_matcher(name)`.
 // sokf-implements: KIT-24_AC-5
 pub fn tool_part(
     integration: &Integration,
@@ -218,6 +341,9 @@ pub fn tool_part(
             let mut entry = serde_json::json!({ "type": "command", "command": h.command(harness), "tool": tool });
             if let Some(t) = h.timeout_value() {
                 entry["timeout"] = parts::seconds(t);
+            }
+            if let Some(b) = h.background_value() {
+                entry[b.setting()] = true.into();
             }
             match groups.iter_mut().find(|(m, _)| *m == matcher) {
                 Some((_, es)) => es.push(entry),
@@ -299,6 +425,87 @@ mod tests {
         assert_eq!(HooksFile::parse("{}", "h").unwrap(), HooksFile::default());
     }
 
+    // sokf-tests: KIT-24_AC-8
+    // sokf-tests: KIT-24_AC-9
+    // sokf-tests: KIT-24_AC-10
+    // sokf-tests: KIT_P-17
+    #[test]
+    fn background_entries_and_unknown_settings_are_told_apart() {
+        let entry = |c: &str, more: Value| {
+            let mut e = json!({"type": "command", "command": c});
+            e.as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            e
+        };
+        let f = HooksFile::parse(
+            &json!({"hooks": {
+                "Stop": [
+                    {"hooks": [
+                        entry("a", json!({"async": true})),
+                        entry("b", json!({"async": false, "asyncRewake": false, "if": "x"})),
+                        entry("mine", json!({"async": true, "tool": "t", "args": []})),
+                    ]},
+                    {"matcher": "x", "hooks": [
+                        entry("c", json!({"async": true, "asyncRewake": true})),
+                        entry("d", json!({"async": "yes", "if": "y"})),
+                        entry("e", json!({"async": true, "args": []})),
+                        {"type": "prompt", "prompt": "p", "model": "m"},
+                    ]},
+                ],
+                "Notification": [{"hooks": [entry("n", json!({"if": "x"}))]}],
+            }})
+            .to_string(),
+            "h.json",
+        )
+        .unwrap();
+        let commands = |kind| -> Vec<&str> {
+            f.entries(Event::Stop, kind)
+                .map(|(_, e)| e.command.as_deref().unwrap())
+                .collect()
+        };
+        assert_eq!(commands(None), ["b", "d"]);
+        assert_eq!(commands(Some(Background::Run)), ["a", "e"]);
+        assert_eq!(commands(Some(Background::Wake)), ["c"]);
+        assert_eq!(f.entries(Event::PreTool, None).count(), 0);
+        assert_eq!(
+            f.other_settings(),
+            [
+                "`if` of a `Stop` hook has no effect: agent-harness-adapter doesn't know it",
+                "`async` of a `Stop` hook has no effect: its value is neither true nor false",
+                "`args` of a `Stop` hook has no effect: agent-harness-adapter doesn't know it",
+            ]
+        );
+        // The written text lacks the settings without an effect, but the file
+        // read from it is still equal to the first one.
+        let text = serde_json::to_string(&f).unwrap();
+        assert_eq!(HooksFile::parse(&text, "h.json").unwrap(), f);
+    }
+
+    // sokf-tests: KIT-24_AC-5
+    // sokf-tests: KIT-11_AC-12
+    #[test]
+    fn a_tools_part_has_the_background_setting() {
+        use crate::integration::Hook;
+        let i = Integration::new()
+            .hook(Hook::new(Event::Stop, "t a").background(Background::Run))
+            .hook(Hook::new(Event::Stop, "t b").background(Background::Wake));
+        let part = tool_part(&i, "t", "x", ".agents/hooks.json").unwrap();
+        let stop = part
+            .ops()
+            .iter()
+            .map(MergeOp::value)
+            .find(|v| v.as_array().is_some_and(|a| !a.is_empty()))
+            .unwrap();
+        assert_eq!(
+            stop,
+            &json!([{"hooks": [
+                {"type": "command", "command": "t a", "tool": "t", "async": true},
+                {"type": "command", "command": "t b", "tool": "t", "asyncRewake": true},
+            ]}])
+        );
+    }
+
     // sokf-tests: KIT-24_AC-6
     #[cfg(feature = "schemars")]
     #[test]
@@ -319,10 +526,13 @@ mod tests {
             "[a-z ]{1,10}",
             proptest::option::of(1u64..100),
             proptest::option::of("[a-z]{1,5}"),
+            any::<(bool, bool)>(),
         )
-            .prop_map(|(c, timeout, tool)| Entry {
+            .prop_map(|(c, timeout, tool, (run_async, async_rewake))| Entry {
                 timeout,
                 tool,
+                run_async,
+                async_rewake,
                 ..Entry::command(c)
             });
         let group = (
@@ -336,7 +546,10 @@ mod tests {
             proptest::collection::vec(group, 0..3),
             0..4,
         )
-        .prop_map(|hooks| HooksFile { hooks })
+        .prop_map(|hooks| HooksFile {
+            hooks,
+            ..HooksFile::default()
+        })
     }
 
     proptest! {

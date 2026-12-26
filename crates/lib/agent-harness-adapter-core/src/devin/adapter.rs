@@ -162,6 +162,11 @@ impl Harness for Devin {
         true
     }
 
+    // sokf-implements: HAR-18_AC-5
+    fn default_user_folder(&self) -> Option<&str> {
+        Some(".config/devin")
+    }
+
     // sokf-implements: HAR-16_AC-2
     fn used(&self, cx: &Context) -> bool {
         crate::common::used::used(cx, &[".devin"], &[".config/devin"])

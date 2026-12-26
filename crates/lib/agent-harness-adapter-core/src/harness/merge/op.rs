@@ -3,6 +3,8 @@
 
 use serde_json::Value;
 
+use super::rule::{Effect, Lists, Rule};
+
 /// Entries owned by the tool in a JSON or TOML file, built by
 /// [`MergeOp::array_entry`], [`MergeOp::object_member`],
 /// [`MergeOp::owned_entries`], or [`MergeOp::group_entries`].
@@ -15,15 +17,26 @@ pub(crate) enum Op {
     ArrayEntry {
         path: Vec<String>,
         value: Value,
+        /// Whether the array's other entries need this one, because the array
+        /// replaces a list of defaults. A removal leaves the default entries
+        /// while the array has any other entry.
+        is_default: bool,
     },
     ObjectMember {
         path: Vec<String>,
         key: String,
         value: Value,
-        /// Whether a write moves the member after every other member of the
-        /// object.
-        last: bool,
+        /// Whether the op finds the member only while the member has the
+        /// value. Only an op for a removal is exact.
+        exact: bool,
+        /// The path of the content that needs the member, or an empty path
+        /// for a member that nothing else needs. A removal from a JSON file
+        /// leaves the member while the file has something other than comments
+        /// at the path.
+        needed_by: Vec<String>,
     },
+    /// An ordered rule, as a member of an object or an entry of an array.
+    Rule(Rule),
     OwnedEntries {
         path: Vec<String>,
         field: String,
@@ -98,6 +111,23 @@ impl MergeOp {
         MergeOp(Op::ArrayEntry {
             path: segments(path),
             value: value.into(),
+            is_default: false,
+        })
+    }
+
+    /// An op that adds `value` to the array at `path`, as
+    /// [`MergeOp::array_entry`] does. `value` is one of the defaults that the
+    /// harness uses without the array. A removal leaves the entry while the
+    /// array has an entry other than the defaults, because the harness would
+    /// otherwise no longer use this default.
+    pub(crate) fn default_entry<P: IntoIterator<Item = S>, S: Into<String>>(
+        path: P,
+        value: impl Into<Value>,
+    ) -> Self {
+        MergeOp(Op::ArrayEntry {
+            path: segments(path),
+            value: value.into(),
+            is_default: true,
         })
     }
 
@@ -114,25 +144,68 @@ impl MergeOp {
             path: segments(path),
             key: key.into(),
             value: value.into(),
-            last: false,
+            exact: false,
+            needed_by: Vec::new(),
         })
     }
 
-    /// An op that sets the member `key` of the JSON object at `path` to
-    /// `value`, as [`MergeOp::object_member`] does, and moves the member after
-    /// every other member of the object at each write. It's for a harness
-    /// that applies the last of its rules that matches, such as OpenCode's
-    /// `permission.bash`. A TOML file takes it as an object member.
-    pub(crate) fn last_member<P: IntoIterator<Item = S>, S: Into<String>>(
-        path: P,
+    /// An op for the ordered rule `pattern` with `effect` in a JSON file whose
+    /// rules are in `lists`. It's for a harness that applies the last of its
+    /// rules that matches, such as OpenCode with its `permission.bash`. The
+    /// merge finds the rule's place among the other rules.
+    pub(crate) fn rule(lists: Lists, pattern: impl Into<String>, effect: Effect) -> Self {
+        MergeOp(Op::Rule(Rule::new(lists, pattern.into(), effect)))
+    }
+
+    /// An op for the removal of the member `key` of the object at `path`, only
+    /// while the member has the value `value`.
+    pub(super) fn exact_member(path: Vec<String>, key: &str, value: Value) -> Self {
+        MergeOp(Op::ObjectMember {
+            path,
+            key: key.into(),
+            value,
+            exact: true,
+            needed_by: Vec::new(),
+        })
+    }
+
+    /// The op's ordered rule, if it is for one.
+    pub(crate) fn as_rule(&self) -> Option<&Rule> {
+        match &self.0 {
+            Op::Rule(rule) => Some(rule),
+            _ => None,
+        }
+    }
+
+    /// The op without the path of the content that needs its member or entry, so
+    /// that a removal takes out the member or the entry even when the file has
+    /// that content.
+    pub(crate) fn unneeded(&self) -> Self {
+        let mut out = self.clone();
+        match &mut out.0 {
+            Op::ObjectMember { needed_by, .. } => needed_by.clear(),
+            Op::ArrayEntry { is_default, .. } => *is_default = false,
+            _ => {}
+        }
+        out
+    }
+
+    /// An op that sets the member `key` at the top level of a JSON file to
+    /// `value`, as [`MergeOp::object_member`] does. A removal leaves the
+    /// member while the file has something other than comments at the path
+    /// `needed_by`. The op is for a member that the user's own content needs
+    /// too, such as the version of a hooks file.
+    pub(crate) fn file_member<P: IntoIterator<Item = S>, S: Into<String>>(
         key: impl Into<String>,
         value: impl Into<Value>,
+        needed_by: P,
     ) -> Self {
         MergeOp(Op::ObjectMember {
-            path: segments(path),
+            path: Vec::new(),
             key: key.into(),
             value: value.into(),
-            last: true,
+            exact: false,
+            needed_by: segments(needed_by),
         })
     }
 
@@ -165,7 +238,8 @@ impl MergeOp {
     /// entry was in the first group that had one and has the same other
     /// keys. A group of `groups` with no such match goes at the end of the
     /// array. The user's entries and keys stay, and a group that had only the
-    /// tool's entries and is left empty goes.
+    /// tool's entries and is left empty goes, unless it has a comment of the
+    /// user.
     pub fn group_entries<P: IntoIterator<Item = S>, S: Into<String>>(
         path: P,
         entries: impl Into<String>,
@@ -187,6 +261,7 @@ impl MergeOp {
     pub fn value(&self) -> &Value {
         match &self.0 {
             Op::ArrayEntry { value, .. } | Op::ObjectMember { value, .. } => value,
+            Op::Rule(rule) => &rule.value,
             Op::OwnedEntries { entries, .. } => entries,
             Op::GroupEntries { groups, .. } => groups,
         }
@@ -198,7 +273,22 @@ impl MergeOp {
             Op::ArrayEntry { path, .. }
             | Op::ObjectMember { path, .. }
             | Op::OwnedEntries { path, .. }
-            | Op::GroupEntries { path, .. } => path,
+            | Op::GroupEntries { path, .. }
+            | Op::Rule(Rule { path, .. }) => path,
+        }
+    }
+
+    /// The path of the content that needs the op's member or entry, or an empty
+    /// path. For a default entry, that content is the array with the entry.
+    pub(crate) fn needed_by(&self) -> &[String] {
+        match &self.0 {
+            Op::ObjectMember { needed_by, .. } => needed_by,
+            Op::ArrayEntry {
+                path,
+                is_default: true,
+                ..
+            } => path,
+            _ => &[],
         }
     }
 

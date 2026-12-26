@@ -18,7 +18,10 @@ use crate::{
         parts::{self, GroupHooks},
         protocol, settings, toml_out,
     },
-    harness::{Context, Harness, MergeOp, Part, PartResult, Reads, Scope},
+    harness::{
+        Companion, Context, FolderVariable, Harness, MergeOp, Part, PartResult, Reads, Remarks,
+        Scope,
+    },
     hook::{Answer, Event, HookInput, Output, ToolCall, ToolKind, claude_names},
     integration::{Integration, Item},
 };
@@ -85,8 +88,9 @@ const LAYOUT: GroupHooks = GroupHooks {
 /// The layout of Gemini CLI's context files: the settings file that lists
 /// them, the directory of the user scope, and the default file name.
 const CONTEXT: settings::ContextLayout = settings::ContextLayout {
+    harness: ID,
+    agent: "Gemini CLI",
     settings: SETTINGS,
-    user_display: "~/.gemini/settings.json",
     user_dir: ".gemini/",
     default: &["GEMINI.md"],
 };
@@ -150,6 +154,54 @@ impl Harness for Gemini {
     // sokf-implements: HAR-4_AC-1
     fn scopes(&self) -> &[Scope] {
         &[Scope::Project, Scope::User]
+    }
+
+    // sokf-implements: HAR-18_AC-5
+    fn default_user_folder(&self) -> Option<&str> {
+        Some(".gemini")
+    }
+
+    /// `GEMINI_CLI_HOME` gives the directory that contains `.gemini` and
+    /// `.agents`.
+    // sokf-implements: HAR-18_AC-1
+    fn folder_variables(&self) -> &[FolderVariable] {
+        const {
+            &[
+                FolderVariable::new("GEMINI_CLI_HOME", ".gemini").inside(".gemini"),
+                FolderVariable::new("GEMINI_CLI_HOME", ".agents").inside(".agents"),
+            ]
+        }
+    }
+
+    // sokf-implements: HAR-14_AC-10
+    fn kept_companions(
+        &self,
+        cx: &Context,
+        before: &dyn Fn(&str) -> Option<String>,
+        after: &dyn Fn(&str) -> Option<String>,
+    ) -> Vec<Companion> {
+        settings::kept_names(cx, &CONTEXT, before, after)
+    }
+
+    // sokf-implements: HAR-14_AC-11
+    fn lost_blocks(
+        &self,
+        cx: &Context,
+        before: &dyn Fn(&str) -> Option<String>,
+        after: &dyn Fn(&str) -> Option<String>,
+    ) -> Vec<String> {
+        settings::lost_blocks(cx, &CONTEXT, before, after)
+    }
+
+    // sokf-implements: HAR-14_AC-12
+    fn remarks(
+        &self,
+        cx: &Context,
+        integration: &Integration,
+        parts: &[PartResult],
+        after: &dyn Fn(&str) -> Option<String>,
+    ) -> Remarks {
+        settings::hidden_names(cx, &CONTEXT, integration, parts, after)
     }
 
     // sokf-implements: HAR-16_AC-2

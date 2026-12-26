@@ -1,14 +1,15 @@
 //! `Report`: the findings of a run, kept in order, and the text and JSON
 //! forms of the report.
 
-use std::fmt::Write as _;
-
 use serde::{
     Serialize,
     ser::{SerializeMap, SerializeSeq, SerializeStruct},
 };
 
-use crate::report::{Finding, Severity};
+use crate::{
+    fs::push_line,
+    report::{Finding, Severity},
+};
 
 /// The errors, warnings, and info findings of a run, each list ordered by
 /// path, line, and message, without duplicates.
@@ -78,16 +79,15 @@ impl Report {
         findings.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
         let mut out = String::new();
         for f in findings {
-            out.push_str(&f.to_line());
-            out.push('\n');
+            push_line(&mut out, &f.to_line());
         }
-        let _ = writeln!(
-            out,
+        let counts = format!(
             "{}, {}, {} info",
             plural(self.errors.len(), "error"),
             plural(self.warnings.len(), "warning"),
             self.info.len()
         );
+        push_line(&mut out, &counts);
         out
     }
 }

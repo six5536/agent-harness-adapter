@@ -2,12 +2,14 @@
 //! the tool's block, in each file of the instructions of an installed
 //! harness.
 
-use std::{collections::BTreeMap, fmt::Write as _, path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 use crate::{
     Error, Result, fs,
     harness::{
-        DeclinedStore, Force, Harness, Markers, Scope, Tool,
+        Context, DeclinedStore, FilePermissions, Folders, Harness, InstallOptions, Markers, Scope,
+        Tool,
+        folder::reads,
         install::{self, Covered, Member},
         part::Kind,
         write,
@@ -27,14 +29,15 @@ pub struct Kept {
 
 impl Kept {
     /// The report: one `kept    <file>` line for each file written, or
-    /// `kept    nothing new` when the call wrote no file.
+    /// `kept    nothing new` when the call wrote no file. Each line is escaped
+    /// as [`fs::one_line`] says.
     // sokf-implements: KIT-27_AC-5
     pub fn to_text(&self) -> String {
         if self.files.is_empty() {
             return "kept    nothing new\n".to_string();
         }
         self.files.iter().fold(String::new(), |mut out, f| {
-            let _ = writeln!(out, "kept    {f}");
+            fs::push_line(&mut out, &format!("kept    {f}"));
             out
         })
     }
@@ -142,11 +145,15 @@ pub fn keep_instructions<T: Tool + ?Sized>(tool: &T, text: &str, scope: Scope) -
 }
 
 /// Does what [`keep_instructions`] does, but only beside the tool's block
-/// in the files of the harnesses in `only`, or at the end of the
-/// instructions' source when they have one, whatever `only` lists. Returns
-/// `None` when no such file contains the block. It writes nothing to a
-/// file with no block, or to a file of a harness that leaves, because
-/// `follow` would then count the file as a sign of a used harness.
+/// in the files of the harnesses in `only`. Returns `None` when no such file
+/// contains the block. It writes nothing to a file with no block, or to a file
+/// of a harness that leaves, because `follow` would then count the file as a
+/// sign of a used harness.
+///
+/// Only [`follow`](crate::follow::follow) calls this function, and it always
+/// gives the instructions as text. For instructions from a source, this
+/// function would write the text to the end of the source, whatever `only`
+/// lists.
 pub(crate) fn keep_beside<T: Tool + ?Sized>(
     tool: &T,
     text: &str,
@@ -154,6 +161,32 @@ pub(crate) fn keep_beside<T: Tool + ?Sized>(
     only: &[String],
 ) -> Result<Option<Kept>> {
     keep(tool, text, scope, false, Some(only))
+}
+
+/// Whether a file from which one of `tool`'s harnesses always loads
+/// instructions at `scope` contains `text` outside fenced code and the lines
+/// that a tool could remove. The function skips a harness whose settings it
+/// can't read, and a file that it can't read.
+// sokf-implements: KIT-28_AC-18
+// sokf-implements: KIT-28_AC-21
+pub(crate) fn is_kept<T: Tool + ?Sized>(tool: &T, text: &str, scope: Scope) -> bool {
+    let Ok(root) = tool.root(scope) else {
+        return false;
+    };
+    let home = tool.root(Scope::User).ok();
+    let cx = Context::new(tool.name(), scope, root, home.clone());
+    let holds = |path: &String| {
+        let found = fs::read_text(&cx.path(path)).ok().flatten();
+        found.is_some_and(|t| Markers::holds(path, &t, text))
+    };
+    tool.harnesses()
+        .iter()
+        .filter(|h| h.scopes().contains(&scope))
+        .filter_map(|h| {
+            let folders = Folders::of(h.as_ref(), scope, home.as_deref()).ok()?;
+            reads(h.as_ref(), Item::Instructions, &cx.with_folders(folders)).ok()
+        })
+        .any(|r| r.always.iter().any(holds))
 }
 
 /// Keeps `text`. When no file contains the block, with `fallback`, writes
@@ -220,9 +253,7 @@ fn keep<T: Tool + ?Sized>(
                 empty: !raw,
                 raw,
             },
-            &named,
-            scope,
-            &Force::None,
+            &InstallOptions::new(named.clone(), scope),
         )?;
         let shared = run.share()?;
         source = source.or_else(|| run.sources.get(&Item::Instructions).cloned());
@@ -289,6 +320,21 @@ fn keep<T: Tool + ?Sized>(
             files.push(path);
         }
     }
-    write::apply_plan(&plan)?;
+    write::apply_plan(&plan, &FilePermissions::new())?;
     Ok(Some(Kept { files }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // sokf-tests: KIT-27_AC-5
+    #[test]
+    fn the_report_has_one_escaped_line_for_each_file() {
+        let files = vec!["AGENTS.md".to_string(), "a\nb\u{1b}[2J.md".to_string()];
+        assert_eq!(
+            Kept { files }.to_text(),
+            "kept    AGENTS.md\nkept    a\\nb\\u{1b}[2J.md\n"
+        );
+    }
 }

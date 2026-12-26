@@ -7,13 +7,21 @@ use serde_json::{Map, Value, ser::PrettyFormatter};
 
 use crate::{
     Error, Result,
-    harness::merge::{EntryMatch, MergeOp, op::Op, splice},
+    harness::merge::{
+        EntryMatch, MergeOp,
+        op::Op,
+        remove::prune_json,
+        rule::{self, Change, Effect, In, Rule, Spot},
+        splice::{Draft, Place, child},
+    },
+    jsonc,
 };
 
-/// Parse the text of a target file. A file that doesn't parse, or isn't an
-/// object, gives a refusal with `display` as the file's name.
+/// Parses the text of a target file, which can contain comments and trailing
+/// commas. A file that departs from JSON in another way, or isn't an object,
+/// gives a refusal with `display` as the file's name.
 pub(crate) fn parse_json(display: &str, text: &str) -> Result<Value> {
-    let doc: Value = serde_json::from_str(text)
+    let doc = jsonc::parse(text)
         .map_err(|e| Error::file(display, format!("does not parse as JSON: {e}")))?;
     if !doc.is_object() {
         return Err(Error::file(display, "is not a JSON object"));
@@ -22,13 +30,16 @@ pub(crate) fn parse_json(display: &str, text: &str) -> Result<Value> {
 }
 
 /// The indent of a file: the leading whitespace of its first indented line,
-/// or two spaces.
-pub(super) fn indent_of(text: &str) -> String {
+/// or two spaces. A line with nothing but comments doesn't count. `plain` is
+/// `text` without its comments.
+pub(super) fn indent_of(text: &str, plain: &str) -> String {
     text.lines()
-        .find(|l| l.starts_with(' ') || l.starts_with('\t'))
-        .map(|l| l[..l.len() - l.trim_start().len()].to_string())
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| "  ".to_string())
+        .zip(plain.lines())
+        .filter(|(_, plain)| !plain.trim().is_empty())
+        .map(|(l, _)| &l[..l.len() - l.trim_start_matches([' ', '\t']).len()])
+        .find(|indent| !indent.is_empty())
+        .unwrap_or("  ")
+        .to_string()
 }
 
 /// The value at `path` in `doc`, when every step is an object member.
@@ -60,12 +71,26 @@ fn other_keys(group: &Value, entries: &str) -> Map<String, Value> {
 /// or `None` when `doc` has none of it.
 pub(crate) fn extract(doc: &Value, op: &MergeOp) -> Option<Value> {
     match &op.0 {
-        Op::ArrayEntry { path, value } => get(doc, path)?
+        Op::ArrayEntry { path, value, .. } => get(doc, path)?
             .as_array()?
             .iter()
             .find(|v| *v == value)
             .cloned(),
-        Op::ObjectMember { path, key, .. } => get(doc, path)?.as_object()?.get(key).cloned(),
+        Op::ObjectMember {
+            path,
+            key,
+            value,
+            exact,
+            ..
+        } => {
+            let found = get(doc, path)?.as_object()?.get(key)?;
+            (!exact || found == value).then(|| found.clone())
+        }
+        // The effect of the rule in the file doesn't count, because an
+        // install writes the right effect, or keeps a rule to which the
+        // tool's gives way.
+        // sokf-implements: KIT-3_AC-13
+        Op::Rule(rule) => rule.is_present(doc).then(|| rule.value.clone()),
         Op::OwnedEntries {
             path, field, owned, ..
         } => {
@@ -107,144 +132,369 @@ pub(crate) fn extract(doc: &Value, op: &MergeOp) -> Option<Value> {
     }
 }
 
-/// The object at `path` in `doc`, created along the way when absent.
-fn object_at<'a>(
-    doc: &'a mut Value,
-    path: &[String],
-    display: &str,
-) -> Result<&'a mut Map<String, Value>> {
-    let mut cur = doc;
-    for (i, key) in path.iter().enumerate() {
-        let map = cur
-            .as_object_mut()
-            .ok_or_else(|| not_object(display, &path[..i]))?;
-        cur = map
-            .entry(key.clone())
-            .or_insert_with(|| Value::Object(Map::new()));
-    }
-    cur.as_object_mut().ok_or_else(|| not_object(display, path))
-}
-
 fn not_object(display: &str, path: &[String]) -> Error {
     Error::file(display, format!("`{}` is not an object", path.join(".")))
 }
 
-/// The array at `path`, a path of at least one key, in `doc`, created along
-/// the way when absent.
-fn array_at<'a>(doc: &'a mut Value, path: &[String], display: &str) -> Result<&'a mut Vec<Value>> {
-    let (last, parents) = path
-        .split_last()
-        .ok_or_else(|| Error::Internal("an array entry needs a path".into()))?;
-    object_at(doc, parents, display)?
-        .entry(last.clone())
-        .or_insert_with(|| Value::Array(Vec::new()))
-        .as_array_mut()
-        .ok_or_else(|| Error::file(display, format!("`{}` is not an array", path.join("."))))
+/// The place of the value at `path`. When the file has no such value, the
+/// place has fewer steps than `path`, and is that of the object without the
+/// next key. A step that isn't an object gives a refusal.
+pub(super) fn locate(file: &Draft<'_>, path: &[String]) -> Result<Place> {
+    let mut place = Place::new();
+    let mut value = file.value();
+    for (i, key) in path.iter().enumerate() {
+        let members = value
+            .as_object()
+            .ok_or_else(|| not_object(file.file(), &path[..i]))?;
+        let Some(at) = members.keys().position(|k| k == key) else {
+            break;
+        };
+        place.push(at);
+        value = &members[key];
+    }
+    Ok(place)
 }
 
-/// Apply `op` to `doc`. A missing container is created, and a container of
-/// another type gives a refusal with `display` as the file's name.
+/// The items of the array at `path`, whose place is `place`. A value of
+/// another type gives a refusal.
+fn items<'f>(file: &'f Draft<'_>, place: &[usize], path: &[String]) -> Result<&'f Vec<Value>> {
+    file.at(place)
+        .as_array()
+        .ok_or_else(|| Error::file(file.file(), format!("`{}` is not an array", path.join("."))))
+}
+
+/// The indexes of the tool's entries in `items`.
+pub(super) fn tools_entries(items: &[Value], field: &str, owned: &EntryMatch) -> Vec<usize> {
+    (0..items.len())
+        .filter(|&i| is_tool_entry(&items[i], field, owned))
+        .collect()
+}
+
+/// The container written by `op` at its path in a file that has none there,
+/// with the op's own entries in it.
+fn container(op: &MergeOp) -> Value {
+    match &op.0 {
+        Op::ArrayEntry { value, .. } => Value::Array(vec![value.clone()]),
+        Op::ObjectMember { key, value, .. } => {
+            Value::Object(Map::from_iter([(key.clone(), value.clone())]))
+        }
+        Op::OwnedEntries { .. } | Op::GroupEntries { .. } | Op::Rule(_) => op.value().clone(),
+    }
+}
+
+/// Creates `value` at `path`, with each missing object on the path, if `file`
+/// has nothing there, and returns whether it had nothing there. A step of the
+/// path that isn't an object gives a refusal.
 // sokf-implements: KIT-10_AC-2
-// sokf-implements: KIT-10_AC-3
-// sokf-implements: KIT-10_AC-4
-fn apply(doc: &mut Value, op: &MergeOp, display: &str) -> Result<()> {
+fn create(file: &mut Draft<'_>, path: &[String], value: impl FnOnce() -> Value) -> Result<bool> {
+    let place = locate(file, path)?;
+    let [key, inner @ ..] = &path[place.len()..] else {
+        return Ok(false);
+    };
+    let object = file
+        .at(&place)
+        .as_object()
+        .ok_or_else(|| not_object(file.file(), &path[..place.len()]))?;
+    let value = inner.iter().rev().fold(value(), |value, key| {
+        Value::Object(Map::from_iter([(key.clone(), value)]))
+    });
+    file.insert(&place, object.len(), &[(Some(key.clone()), value)])?;
+    Ok(true)
+}
+
+/// Merges `op` into `file`. A missing container is created, and a container of
+/// another type gives a refusal.
+fn apply(file: &mut Draft<'_>, op: &MergeOp) -> Result<()> {
+    if let Some(rule) = op.as_rule() {
+        return place_rules(file, &[rule]);
+    }
+    let path = op.path();
     // An op that only removes the tool's old entries creates nothing.
     // sokf-implements: KIT-10_AC-6
-    if op.expects_nothing() && get(doc, op.path()).is_none() {
+    if op.expects_nothing() && get(file.value(), path).is_none() {
         return Ok(());
     }
+    if path.is_empty() && !matches!(op.0, Op::ObjectMember { .. }) {
+        return Err(Error::Internal("an array entry needs a path".into()));
+    }
+    if create(file, path, || container(op))? {
+        return Ok(());
+    }
+    let place = locate(file, path)?;
     match &op.0 {
-        Op::ArrayEntry { path, value } => {
-            let array = array_at(doc, path, display)?;
-            if !array.contains(value) {
-                array.push(value.clone());
+        Op::Rule(_) => Ok(()),
+        Op::ArrayEntry { value, .. } => {
+            let items = items(file, &place, path)?;
+            if items.contains(value) {
+                return Ok(());
             }
+            file.insert(&place, items.len(), &[(None, value.clone())])
         }
-        Op::ObjectMember {
-            path,
-            key,
-            value,
-            last,
-        } => {
-            let object = object_at(doc, path, display)?;
-            if *last {
-                object.shift_remove(key);
+        Op::ObjectMember { key, value, .. } => {
+            let members = file
+                .at(&place)
+                .as_object()
+                .ok_or_else(|| not_object(file.file(), path))?;
+            let len = members.len();
+            match members.keys().position(|k| k == key) {
+                Some(at) => file.set(&child(&place, at), value),
+                None => file.insert(&place, len, &[(Some(key.clone()), value.clone())]),
             }
-            object.insert(key.clone(), value.clone());
         }
         Op::OwnedEntries {
-            path,
             field,
             owned,
             entries,
+            ..
         } => {
-            let array = array_at(doc, path, display)?;
-            // The tool's entries go where the tool's first entry was.
-            let at = array
-                .iter()
-                .position(|e| is_tool_entry(e, field, owned))
-                .unwrap_or(array.len());
-            array.retain(|e| !is_tool_entry(e, field, owned));
-            let ours = entries.as_array().cloned().unwrap_or_default();
-            array.splice(at..at, ours);
+            items(file, &place, path)?;
+            set_entries(file, &place, field, owned, entries)
         }
         Op::GroupEntries {
-            path,
             entries,
             field,
             owned,
-            groups: wanted,
+            groups,
+            ..
         } => {
-            let groups = array_at(doc, path, display)?;
-            // The place of the tool's first entry in each group, found
-            // before the tool's entries are removed from every group.
-            let mut held: Vec<Option<usize>> = Vec::with_capacity(groups.len());
-            for g in groups.iter_mut() {
-                let es = g[entries.as_str()].as_array_mut();
-                let at = es
-                    .as_ref()
-                    .and_then(|es| es.iter().position(|e| is_tool_entry(e, field, owned)));
-                if let (Some(es), Some(_)) = (es, at) {
-                    es.retain(|e| !is_tool_entry(e, field, owned));
-                }
-                held.push(at);
-            }
-            let mut used = vec![false; groups.len()];
-            let mut appended = Vec::new();
-            for w in wanted.as_array().into_iter().flatten() {
-                let keys = other_keys(w, entries);
-                let ours = w[entries.as_str()].as_array().cloned().unwrap_or_default();
-                let slot = (0..held.len()).find(|&i| {
-                    held[i].is_some() && !used[i] && other_keys(&groups[i], entries) == keys
-                });
-                match slot {
-                    Some(i) => {
-                        used[i] = true;
-                        let at = held[i].expect("held");
-                        if let Some(es) = groups[i][entries.as_str()].as_array_mut() {
-                            es.splice(at..at, ours);
-                        }
-                    }
-                    None => appended.push(w.clone()),
-                }
-            }
-            // A group that had only the tool's entries, and got none back,
-            // goes.
-            let mut i = 0;
-            groups.retain(|g| {
-                let keep = !(held[i].is_some()
-                    && !used[i]
-                    && g[entries.as_str()].as_array().is_some_and(Vec::is_empty));
-                i += 1;
-                keep
-            });
-            groups.extend(appended);
+            items(file, &place, path)?;
+            set_groups(file, &place, (entries, field, owned), groups)
+        }
+    }
+}
+
+/// The maximum number of passes over the tool's rules in one merge. A few are
+/// enough, and the limit only ends a merge whose rules would never settle.
+const MOST_PASSES: usize = 16;
+
+/// Puts each of `rules`, all the ordered rules of the tool in `file`, in its
+/// place, the denied commands first. A rule that moves can change the right
+/// place of another one, so the function repeats its pass over the rules until
+/// one changes nothing, up to [`MOST_PASSES`] times.
+// sokf-implements: KIT-10_AC-13
+// sokf-implements: KIT-10_AC-15
+fn place_rules(file: &mut Draft<'_>, rules: &[&Rule]) -> Result<()> {
+    let allowed = rule::allowed_patterns(rules);
+    let (denied, others): (Vec<&Rule>, Vec<&Rule>) =
+        rules.iter().partition(|r| r.effect == Effect::Deny);
+    let mut rules: Vec<Rule> = denied.into_iter().chain(others).cloned().collect();
+    for _ in 0..MOST_PASSES {
+        let mut is_settled = true;
+        for rule in &mut rules {
+            let change = rule::change(file.value(), rule, &allowed);
+            is_settled &= matches!(change, Change::Nothing | Change::GivesWay);
+            place_rule(file, rule, change)?;
+        }
+        if is_settled {
+            break;
         }
     }
     Ok(())
 }
 
-/// Serialise `doc` with the indent `indent` and, with `trailing_newline`, a
+/// Makes `change` to `rule` in `file`.
+fn place_rule(file: &mut Draft<'_>, rule: &mut Rule, change: Change) -> Result<()> {
+    let place_of = |file: &Draft<'_>, spot| -> Result<Option<(Place, usize)>> {
+        Ok(match (rule.entry_at(spot), spot) {
+            (Some((path, _)), Spot::Object(at) | Spot::Array(at)) => {
+                Some((locate(file, &path)?, at))
+            }
+            _ => None,
+        })
+    };
+    match change {
+        Change::Nothing | Change::GivesWay => {}
+        // sokf-implements: KIT-10_AC-14
+        Change::Effect(at) => {
+            if let Some((place, at)) = place_of(file, Spot::Object(at))? {
+                file.set(&child(&place, at), &rule.effect.as_str().into())?;
+            }
+        }
+        Change::Add(to) => {
+            add_rule(file, rule, to)?;
+            rule.own = to.container();
+        }
+        Change::Remove(from) => {
+            if let Some((place, at)) = place_of(file, from)? {
+                file.remove(&place, &[at])?;
+                prune_rules(file, rule, from)?;
+            }
+        }
+        Change::Move(from, to) => {
+            let Some((place, at)) = place_of(file, from)? else {
+                return Ok(());
+            };
+            if let (Spot::Object(_), Spot::Object(to)) | (Spot::Array(_), Spot::Array(to)) =
+                (from, to)
+            {
+                return file.move_to(&place, at, to);
+            }
+            // The rule moves to the other list, in its other form.
+            let own = file.own_comments(&place, at);
+            file.remove(&place, &[at])?;
+            prune_rules(file, rule, from)?;
+            if let Some((place, at)) = add_rule(file, rule, to)? {
+                file.put_comments(&place, at, own)?;
+            }
+            rule.own = to.container();
+        }
+    }
+    Ok(())
+}
+
+/// Removes the container in which `rule` was at `from`, and each object around
+/// the container, when the removal of the rule leaves them empty.
+fn prune_rules(file: &mut Draft<'_>, rule: &Rule, from: Spot) -> Result<()> {
+    match rule.entry_at(from) {
+        Some((path, _)) => prune_json(file, &path),
+        None => Ok(()),
+    }
+}
+
+/// Adds `rule` to `file` at `to`, and returns its place there. An effect in
+/// the place of an object of rules becomes the first rule of an object.
+// sokf-implements: KIT-10_AC-17
+fn add_rule(file: &mut Draft<'_>, rule: &Rule, to: Spot) -> Result<Option<(Place, usize)>> {
+    let (Some((path, value)), Spot::Object(at) | Spot::Array(at)) = (rule.entry_at(to), to) else {
+        return Ok(None);
+    };
+    let is_member = to.container() == Some(In::Object);
+    for depth in (1..=path.len()).filter(|_| is_member) {
+        let effect = get(file.value(), &path[..depth]).and_then(rule::as_object);
+        if let Some(object) = effect {
+            let place = locate(file, &path[..depth])?;
+            file.set(&place, &object)?;
+        }
+    }
+    let new = (is_member.then(|| rule.pattern.clone()), value);
+    let container = || match &new {
+        (Some(key), value) => Value::Object(Map::from_iter([(key.clone(), value.clone())])),
+        (None, value) => Value::Array(vec![value.clone()]),
+    };
+    let is_new = create(file, &path, container)?;
+    let place = locate(file, &path)?;
+    if is_new {
+        return Ok(Some((place, 0)));
+    }
+    if !is_member {
+        items(file, &place, &path)?;
+    } else if !file.at(&place).is_object() {
+        return Err(not_object(file.file(), &path));
+    }
+    file.insert(&place, at, &[new])?;
+    Ok(Some((place, at)))
+}
+
+/// Replaces the tool's entries in the array at `place` with those of the array
+/// `new`. The new entries go where the tool's first entry is, or else at the
+/// end of the array.
+// sokf-implements: KIT-10_AC-4
+fn set_entries(
+    file: &mut Draft<'_>,
+    place: &[usize],
+    field: &str,
+    owned: &EntryMatch,
+    new: &Value,
+) -> Result<()> {
+    let items = file.at(place).as_array().map_or(&[][..], Vec::as_slice);
+    let mut ours = tools_entries(items, field, owned);
+    let start = ours.first().copied().unwrap_or(items.len());
+    let run = ours
+        .iter()
+        .zip(start..)
+        .take_while(|(a, b)| *a == b)
+        .count();
+    let apart = ours.split_off(run);
+    let new = new.as_array().map_or(&[][..], Vec::as_slice);
+    file.set_items(place, start..start + run, apart, new)
+}
+
+/// Puts each of the tool's groups `new` into the array at `place`. The entries
+/// of a new group replace the tool's entries in the first group of the array
+/// that has some and has the same other keys. A new group with no such match
+/// goes at the end of the array. The tool's entries in the other groups are
+/// taken out. `finder` is the key of a group's entries, and then the field and
+/// the match that find the tool's entries.
+// sokf-implements: KIT-10_AC-3
+fn set_groups(
+    file: &mut Draft<'_>,
+    place: &[usize],
+    finder: (&str, &str, &EntryMatch),
+    new: &Value,
+) -> Result<()> {
+    let (entries, field, owned) = finder;
+    let groups = file.at(place).as_array().map_or(&[][..], Vec::as_slice);
+    let len = groups.len();
+    // The groups with an entry of the tool, each with its other keys.
+    let mut held: Vec<(usize, Map<String, Value>)> = groups
+        .iter()
+        .enumerate()
+        .filter(|(_, g)| {
+            g[entries]
+                .as_array()
+                .is_some_and(|es| es.iter().any(|e| is_tool_entry(e, field, owned)))
+        })
+        .map(|(i, g)| (i, other_keys(g, entries)))
+        .collect();
+    let mut added = Vec::new();
+    for group in new.as_array().into_iter().flatten() {
+        let keys = other_keys(group, entries);
+        if let Some(n) = held.iter().position(|(_, k)| *k == keys) {
+            let (i, _) = held.remove(n);
+            let place = entries_place(file, place, i, entries);
+            set_entries(file, &place, field, owned, &group[entries])?;
+        } else {
+            added.push((None, group.clone()));
+        }
+    }
+    file.insert(place, len, &added)?;
+    let unused: Vec<usize> = held.into_iter().map(|(i, _)| i).collect();
+    take_from_groups(file, place, finder, &unused)
+}
+
+/// The place of the member `entries` of the group `i` of the array at `place`.
+/// The group must have the member.
+fn entries_place(file: &Draft<'_>, place: &[usize], i: usize, entries: &str) -> Place {
+    let group = child(place, i);
+    let keys = file.at(&group).as_object().map(|g| g.keys());
+    let at = keys.and_then(|mut keys| keys.position(|k| k == entries));
+    child(&group, at.expect("a group with entries"))
+}
+
+/// Takes the tool's entries out of the groups `from` of the array at `place`,
+/// and then takes out each of these groups left with no entry, unless a comment
+/// of the user is inside the group or belongs to it. `finder` is as for
+/// [`set_groups`].
+// sokf-implements: KIT-10_AC-3
+pub(super) fn take_from_groups(
+    file: &mut Draft<'_>,
+    place: &[usize],
+    finder: (&str, &str, &EntryMatch),
+    from: &[usize],
+) -> Result<()> {
+    let (entries, field, owned) = finder;
+    let mut gone = Vec::new();
+    for &i in from {
+        let group = child(place, i);
+        let Some(items) = file.at(&group)[entries].as_array() else {
+            continue;
+        };
+        let ours = tools_entries(items, field, owned);
+        if ours.is_empty() {
+            continue;
+        }
+        let all = ours.len() == items.len();
+        let inner = entries_place(file, place, i, entries);
+        if all && !file.holds_comment(&group, &inner, &ours) {
+            gone.push(i);
+        } else {
+            file.remove(&inner, &ours)?;
+        }
+    }
+    file.remove(place, &gone)
+}
+
+/// Serialises `doc` with the indent `indent` and, with `trailing_newline`, a
 /// final newline.
 pub(super) fn json_text(doc: &Value, indent: &str, trailing_newline: bool) -> String {
     let mut buf = Vec::new();
@@ -260,38 +510,63 @@ pub(super) fn json_text(doc: &Value, indent: &str, trailing_newline: bool) -> St
     text
 }
 
+/// `existing` with the array at `path` as it is in `earlier`, including the
+/// comments and the layout inside the array. `existing` is the text of a JSON
+/// file, or an empty text for a new file, and `earlier` is an earlier text of
+/// the same file. A refusal gives `display` as the file's name.
+pub(crate) fn render_restored(
+    existing: &str,
+    earlier: &str,
+    path: &[String],
+    display: &str,
+) -> Result<String> {
+    let earlier = Draft::open(display, earlier)?;
+    let from = locate(&earlier, path)?;
+    let Some(first) = items(&earlier, &from, path)?.first() else {
+        return Ok(existing.to_string());
+    };
+    let existing = match existing {
+        "" => format!("{{}}{}", earlier.eol()),
+        text => text.to_string(),
+    };
+    let mut file = Draft::open(display, &existing)?;
+    // The layout comes from `earlier`, because `existing`, such as `{}`, might
+    // have too few lines to show it.
+    file.lay_out_as(&earlier);
+    // The op creates the array, and each object around it, where the file
+    // doesn't have it.
+    apply(
+        &mut file,
+        &MergeOp::array_entry(path.to_vec(), first.clone()),
+    )?;
+    let place = locate(&file, path)?;
+    file.copy(&place, &earlier, &from)?;
+    Ok(file.finish()?.unwrap_or(existing))
+}
+
 /// The file to write with `ops` merged into `existing`, or `None` when the
-/// value doesn't change. Only the text of the tool's entries changes, unless
-/// the writer of text spans can't patch the file, such as a file with a
-/// duplicate key, which is then written whole in its own indent. A new file
-/// has an indent of two spaces and a final newline. A refusal gives
-/// `display` as the file's name.
+/// value doesn't change. Only the text of the tool's entries changes, except
+/// in a file with a duplicate key, which is written whole in its own indent,
+/// or refused when it also has a comment. A new file has an indent of two
+/// spaces and a final newline. A refusal gives `display` as the file's name.
 // sokf-implements: KIT-10_AC-1
 pub(crate) fn render_merge(
     existing: Option<&str>,
     ops: &[MergeOp],
     display: &str,
 ) -> Result<Option<String>> {
-    let Some(text) = existing else {
-        let mut doc = Value::Object(Map::new());
-        for op in ops {
-            apply(&mut doc, op, display)?;
-        }
-        return Ok(Some(json_text(&doc, "  ", true)));
-    };
-    let old = parse_json(display, text)?;
-    let mut doc = old.clone();
-    for op in ops {
-        apply(&mut doc, op, display)?;
+    const NEW: &str = "{}\n";
+    let mut file = Draft::open(display, existing.unwrap_or(NEW))?;
+    for op in ops.iter().filter(|op| op.as_rule().is_none()) {
+        apply(&mut file, op)?;
     }
-    if doc == old {
-        return Ok(None);
-    }
-    let indent = indent_of(text);
-    // sokf-implements: KIT-10_AC-7
-    let out = splice::patch(text, &old, &doc, &indent)
-        .unwrap_or_else(|| json_text(&doc, &indent, text.ends_with('\n')));
-    Ok((out != text).then_some(out))
+    let rules: Vec<&Rule> = ops.iter().filter_map(MergeOp::as_rule).collect();
+    place_rules(&mut file, &rules)?;
+    let out = file.finish()?;
+    Ok(match existing {
+        Some(text) => out.filter(|out| out != text),
+        None => out.or_else(|| Some(NEW.to_string())),
+    })
 }
 
 #[cfg(test)]

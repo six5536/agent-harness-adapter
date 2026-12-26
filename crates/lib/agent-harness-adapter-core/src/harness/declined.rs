@@ -7,7 +7,11 @@ use std::path::PathBuf;
 
 use toml_edit::{DocumentMut, Item, TableLike};
 
-use crate::{Error, Result, fs::read_text, harness::parse_toml};
+use crate::{
+    Error, Result,
+    fs::{read_text, resolve_parents},
+    harness::parse_toml,
+};
 
 // sokf:begin declined-store
 /// Where the parts declined by a user are kept.
@@ -18,7 +22,7 @@ pub trait DeclinedStore {
     /// Where the user declines parts, such as `.tool/config.toml`. The
     /// refusal of a forced part declined by the user gives this location.
     fn location(&self) -> String {
-        "the tool's config".to_string()
+        "the tool's configuration".to_string()
     }
 }
 // sokf:end declined-store
@@ -34,9 +38,10 @@ pub struct TomlDeclined {
 impl TomlDeclined {
     /// The store in the file `path`, such as `.tool/config.toml`, shown as
     /// `display` in refusals.
+    // sokf-implements: KIT-15_AC-9
     pub fn new(path: impl Into<PathBuf>, display: impl Into<String>) -> Self {
         TomlDeclined {
-            path: path.into(),
+            path: resolve_parents(&path.into()),
             display: display.into(),
         }
     }
@@ -70,12 +75,12 @@ impl DeclinedStore for TomlDeclined {
         };
         let doc = self.parse(&text)?;
         let Some(h) =
-            table(doc.get("harness")).ok_or_else(|| self.refuse("`harness` is not a table"))?
+            table(doc.get("harness")).ok_or_else(|| self.refuse("`harness` isn't a table"))?
         else {
             return Ok(Vec::new());
         };
         let Some(t) = table(h.get(harness))
-            .ok_or_else(|| self.refuse(&format!("`harness.{harness}` is not a table")))?
+            .ok_or_else(|| self.refuse(&format!("`harness.{harness}` isn't a table")))?
         else {
             return Ok(Vec::new());
         };
@@ -84,7 +89,7 @@ impl DeclinedStore for TomlDeclined {
         };
         let not_list = || {
             self.refuse(&format!(
-                "`harness.{harness}.without` is not a list of part names"
+                "`harness.{harness}.without` isn't a list of part names"
             ))
         };
         without
@@ -132,15 +137,15 @@ mod tests {
             assert_eq!(store.declined("claude").unwrap().is_empty(), empty);
         }
         for (text, why) in [
-            ("harness = 1\n", "`harness` is not a table"),
-            ("[harness]\nclaude = 1\n", "`harness.claude` is not a table"),
+            ("harness = 1\n", "`harness` isn't a table"),
+            ("[harness]\nclaude = 1\n", "`harness.claude` isn't a table"),
             (
                 "[harness.claude]\nwithout = 1\n",
-                "is not a list of part names",
+                "isn't a list of part names",
             ),
             (
                 "[harness.claude]\nwithout = [1]\n",
-                "is not a list of part names",
+                "isn't a list of part names",
             ),
             ("[harness\n", "sub/config.toml: "),
         ] {
