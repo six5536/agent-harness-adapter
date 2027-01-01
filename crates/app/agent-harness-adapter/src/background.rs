@@ -20,7 +20,6 @@ use crate::bridge::Ran;
 /// hooks at `event`. That harness waits for the hook, so the hook must do
 /// nothing. For example, Cursor's CLI runs the hooks of Claude Code's settings
 /// with its own input.
-// sokf-implements: AHA-4_AC-9
 pub(crate) fn waits(h: &dyn Harness, event: Event, input: &HookInput) -> bool {
     input.harness != h.id()
         && harness::find(&input.harness).is_some_and(|by| by.background_hooks(event).is_empty())
@@ -29,9 +28,6 @@ pub(crate) fn waits(h: &dyn Harness, event: Event, input: &HookInput) -> bool {
 /// Allow without running the command, with `note` on stderr and nothing on
 /// stdout, because a harness can give the output of a background hook to the
 /// model.
-// sokf-implements: AHA-4_AC-10
-// sokf-implements: AHA-4_AC-11
-// sokf-implements: AHA-10_AC-11
 pub(crate) fn allow(note: Option<&str>, stderr: &mut impl Write) -> io::Result<u8> {
     stderr.write_all(note.unwrap_or_default().as_bytes())?;
     Ok(0)
@@ -40,9 +36,6 @@ pub(crate) fn allow(note: Option<&str>, stderr: &mut impl Write) -> io::Result<u
 /// Replace this process with `cmd`, with `input` on its stdin. Return only
 /// when that fails, with the reason. The harness enforces the timeout, so
 /// `_timeout` has no effect.
-// sokf-implements: AHA-4_AC-7
-// sokf-implements: AHA-4_AC-8
-// sokf-implements: AHA-10_AC-12
 #[cfg(unix)]
 pub(crate) fn run(
     cmd: &mut Command,
@@ -57,14 +50,15 @@ pub(crate) fn run(
 
 /// Run `cmd` as a child process, with `input` on its stdin, because a process
 /// can't replace itself on this system. If it runs past `timeout`, kill it
-/// and return an error.
+/// and return an error. The output of a process that it leaves running counts
+/// until `timeout`, because no agent waits for it.
 #[cfg(not(unix))]
 pub(crate) fn run(
     cmd: &mut Command,
     input: &str,
     timeout: Option<Duration>,
 ) -> Result<Ran, String> {
-    crate::bridge::run_child(cmd, input, timeout)
+    crate::bridge::run_until(cmd, input, timeout, false)
 }
 
 /// An open file that contains `input`, and whose name is already deleted. A

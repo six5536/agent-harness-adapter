@@ -7,6 +7,11 @@
 //! A comment that starts after an entry, on the line on which the entry ends,
 //! belongs to the entry. An edit that moves the entry or takes it out does the
 //! same with the comment. Every other comment outside the entry stays.
+//!
+//! The module doesn't write the file from its parsed value, because that would
+//! lay out the user's lines again. It doesn't edit through the concrete syntax
+//! tree of jsonc-parser 0.34 either, because an insertion there lays out a
+//! one-line object again, and indents an item between two others wrongly.
 
 use std::ops::Range;
 
@@ -71,6 +76,10 @@ pub(super) type Place = Vec<usize>;
 #[derive(Debug)]
 pub(super) struct Draft<'a> {
     file: &'a str,
+    /// The byte order mark at the start of the file, or an empty string. `text`
+    /// doesn't contain it, so that it moves no span, and [`Draft::finish`] puts it
+    /// back.
+    mark: &'static str,
     text: String,
     /// The file's indent for one level, for the lines inside a new value, and
     /// for a new entry when no entry beside it starts a line.
@@ -94,13 +103,14 @@ impl<'a> Draft<'a> {
     /// entries of the text don't match those of the value. The draft of such a
     /// file therefore starts from the value, written whole in the file's own
     /// indent and line endings.
-    // sokf-implements: KIT-10_AC-7
     pub(super) fn open(file: &'a str, text: &str) -> Result<Self> {
+        let (mark, text) = jsonc::split_mark(text);
         let value = parse_json(file, text)?;
         let plain = jsonc::plain(text);
         let unit = indent_of(text, &plain.text);
         let mut draft = Draft {
             file,
+            mark,
             text: text.to_string(),
             unit,
             eol: if text.contains("\r\n") { "\r\n" } else { "\n" },
@@ -131,7 +141,6 @@ impl<'a> Draft<'a> {
     /// value nor the order of its members. A change to a file with both a
     /// comment and a duplicate key gives a refusal, because the write would
     /// lose the comment.
-    // sokf-implements: KIT-10_AC-12
     pub(super) fn finish(self) -> Result<Option<String>> {
         // Two objects whose members differ only in their order are equal, but
         // their texts aren't.
@@ -146,7 +155,7 @@ impl<'a> Draft<'a> {
                  the comment; remove the duplicate key",
             ));
         }
-        Ok(Some(self.text))
+        Ok(Some(format!("{}{}", self.mark, self.text)))
     }
 
     /// The name of the file, as a refusal shows it.
@@ -159,6 +168,11 @@ impl<'a> Draft<'a> {
     pub(super) fn lay_out_as(&mut self, other: &Draft) {
         self.unit.clone_from(&other.unit);
         self.eol = other.eol;
+    }
+
+    /// The byte order mark at the start of the file, or an empty string.
+    pub(super) fn mark(&self) -> &'static str {
+        self.mark
     }
 
     /// The file's line ending.
@@ -253,7 +267,6 @@ impl<'a> Draft<'a> {
     /// Makes the value at `place` equal to `new`. An entry that is in both
     /// values stays where it is, so that the edit writes only the text that
     /// changes.
-    // sokf-implements: KIT-10_AC-1
     pub(super) fn set(&mut self, place: &[usize], new: &Value) -> Result<()> {
         let old = self.at(place);
         if old == new {
@@ -338,8 +351,6 @@ impl<'a> Draft<'a> {
     /// Takes the entries `gone` out of the container at `place`, each with its
     /// comma and the comments that belong to it. The last entry that stays has
     /// a trailing comma only if the last entry had one.
-    // sokf-implements: KIT-10_AC-9
-    // sokf-implements: KIT-10_AC-11
     pub(super) fn remove(&mut self, place: &[usize], gone: &[usize]) -> Result<()> {
         if gone.is_empty() {
             return Ok(());
@@ -358,7 +369,6 @@ impl<'a> Draft<'a> {
             // The line break before a comma stays when a comment of the user
             // follows the comma, because the comment would otherwise move to
             // the line of the entry, and belong to it.
-            // sokf-implements: KIT-10_AC-19
             let follows = |&c: &usize| c > comma && !has_break(&self.text[comma..c]);
             let from = if !self.comments_in(end..comma).is_empty()
                 || (has_break(&self.text[end..comma])
@@ -428,9 +438,6 @@ impl<'a> Draft<'a> {
     /// Adds `new` to the container at `place` before the entry `at`, or at its
     /// end, in the layout of its entries. The new entries come after the
     /// comments on the line of the entry before them.
-    // sokf-implements: KIT-10_AC-1
-    // sokf-implements: KIT-10_AC-10
-    // sokf-implements: KIT-10_AC-11
     pub(super) fn insert(&mut self, place: &[usize], at: usize, new: &[New]) -> Result<()> {
         if new.is_empty() {
             return Ok(());
@@ -564,8 +571,6 @@ impl<'a> Draft<'a> {
     /// Moves the entry `at` of the container at `place` to the index `to`, with
     /// the comments that belong to the entry. `to` counts the entries without
     /// the moved one.
-    // sokf-implements: KIT-10_AC-9
-    // sokf-implements: KIT-10_AC-18
     pub(super) fn move_to(&mut self, place: &[usize], at: usize, to: usize) -> Result<()> {
         let slot = &self.node(place).entries[at];
         let entry = self.text[slot.start..slot.value.end].to_string();
@@ -591,7 +596,6 @@ impl<'a> Draft<'a> {
 
     /// Puts `own`, the comments that belonged to an entry before a move, on the
     /// line of the entry `at` of the container at `place`.
-    // sokf-implements: KIT-10_AC-18
     pub(super) fn put_comments(&mut self, place: &[usize], at: usize, own: Own) -> Result<()> {
         let Own { mut text, line } = own;
         if text.is_empty() {

@@ -39,17 +39,27 @@ pub struct OpenCode;
 
 const ID: &str = "opencode";
 
-/// The template of the plugin for OpenCode 2.
-// sokf-implements: HAR-10_AC-3
-// sokf-implements: HAR-10_AC-9
-// sokf-implements: HAR-10_AC-10
-// sokf-implements: HAR-10_AC-11
-// sokf-implements: HAR-10_AC-12
-// sokf-implements: HAR-10_AC-17
-// sokf-implements: HAR-10_AC-18
-// sokf-implements: HAR-10_AC-19
-// sokf-implements: HAR-10_AC-20
-// sokf-implements: HAR-10_AC-21
+/// The template of the plugin for OpenCode 2, which has no command hooks, and
+/// refuses a plugin written for version 1. There is no second template for
+/// version 1, because two people with different versions would overwrite each
+/// other's file. No test checks the template's types, so after a change, check
+/// them by hand against `@opencode/plugin`.
+///
+/// These are the reasons for choices that the template doesn't explain:
+///
+/// - It decides a stop in `experimental.idle`, not at the event
+///   `session.idle`, which comes after the run has ended.
+/// - It adds context to the prompt's own text. An input from
+///   `session.synthetic` could arrive before the prompt or start a turn, and
+///   OpenCode doesn't keep what the session hook `context` adds.
+/// - A stop hook can run more than once for one prompt, because OpenCode calls
+///   `experimental.idle` again when work in the background ends.
+/// - It finds its project's folder only once, when OpenCode loads it, because an
+///   uninstall during the session deletes its file.
+/// - In a worktree, the hooks run twice where anything is uncertain, such as
+///   when git fails, because the alternative is that they never run.
+/// - A session whose only execution was cut off has the source `startup` when
+///   it is opened again, because OpenCode records only completed executions.
 const TEMPLATE: &str = include_str!("plugin.ts");
 
 /// OpenCode's paths. Its directory and its configuration file are
@@ -59,7 +69,6 @@ const TEMPLATE: &str = include_str!("plugin.ts");
 /// exists, or of `.config/opencode/AGENTS.md` and `.claude/CLAUDE.md` at the
 /// user scope, else the first of the two. OpenCode loads only that file and
 /// the files listed in the array `instructions` of its configuration files.
-// sokf-implements: HAR-10_AC-2
 const LAYOUT: plugin::Layout = plugin::Layout {
     harness: ID,
     template: TEMPLATE,
@@ -78,7 +87,6 @@ const LAYOUT: plugin::Layout = plugin::Layout {
 
 /// The list `permissions`, whose rules OpenCode reads after those of
 /// `permission`. OpenCode reads the action `bash` of `permission` as `shell`.
-// sokf-implements: HAR-10_AC-14
 const PERMISSIONS: ArrayRules = ArrayRules {
     path: &["permissions"],
     action: ("action", "shell"),
@@ -87,9 +95,10 @@ const PERMISSIONS: ArrayRules = ArrayRules {
     effect: "effect",
 };
 
-/// The list `policies`. OpenCode compares the action of a policy as plain text,
-/// not as a pattern.
-// sokf-implements: HAR-10_AC-13
+/// The list `policies`. OpenCode applies it after every permission rule,
+/// including the approvals saved by the user, so only a policy always denies a
+/// command. The key `experimental.policies` is deprecated. OpenCode compares
+/// the action of a policy as plain text, not as a pattern.
 const POLICIES: ArrayRules = ArrayRules {
     path: &["policies"],
     action: ("action", "tool.use"),
@@ -112,7 +121,6 @@ fn tool_kind(name: &str) -> ToolKind {
 
 /// Claude Code's name for one of OpenCode's tools, or `None` for a tool with no
 /// Claude Code name.
-// sokf-implements: HAR-15_AC-2
 fn claude_name(name: &str) -> Option<&'static str> {
     Some(match name {
         "shell" => "Bash",
@@ -131,12 +139,10 @@ impl Harness for OpenCode {
     }
 
     /// Every event but the session end and a sub-agent's start and stop.
-    // sokf-implements: HAR-10_AC-3
     fn hook_events(&self) -> &[Event] {
         &plugin::EVENTS
     }
 
-    // sokf-implements: HAR-15_AC-1
     fn program(&self) -> Option<&str> {
         Some("opencode")
     }
@@ -145,7 +151,6 @@ impl Harness for OpenCode {
         claude_names::named(call, claude_name(&call.name))
     }
 
-    // sokf-implements: HAR-10_AC-1
     fn scopes(&self) -> &[Scope] {
         &[Scope::Project, Scope::User]
     }
@@ -154,15 +159,12 @@ impl Harness for OpenCode {
         true
     }
 
-    // sokf-implements: HAR-18_AC-5
     fn default_user_folder(&self) -> Option<&str> {
         Some(".config/opencode")
     }
 
     /// `OPENCODE_CONFIG_DIR` replaces OpenCode's global folder, so OpenCode
     /// loads only the folder given by the variable.
-    // sokf-implements: HAR-18_AC-1
-    // sokf-implements: HAR-18_AC-3
     fn folder_variables(&self) -> &[FolderVariable] {
         const {
             &[
@@ -172,15 +174,10 @@ impl Harness for OpenCode {
         }
     }
 
-    // sokf-implements: HAR-16_AC-2
     fn used(&self, cx: &Context) -> bool {
         crate::common::used::used(cx, &["opencode.json", ".opencode"], &[".config/opencode"])
     }
 
-    // sokf-implements: HAR-10_AC-3
-    // sokf-implements: HAR-10_AC-5
-    // sokf-implements: HAR-10_AC-6
-    // sokf-implements: HAR-10_AC-7
     fn render(&self, integration: &Integration, cx: &Context) -> Result<Vec<Part>> {
         Ok(LAYOUT.render(integration, cx))
     }
@@ -196,7 +193,6 @@ impl Harness for OpenCode {
         Ok(LAYOUT.reads(item, cx))
     }
 
-    // sokf-implements: HAR-14_AC-17
     fn lost_blocks(
         &self,
         cx: &Context,
@@ -211,18 +207,14 @@ impl Harness for OpenCode {
         first_file::lost(cx, &agent, before, after)
     }
 
-    // sokf-implements: HAR-10_AC-4
     fn parse_hook(&self, event: Event, text: &str) -> serde_json::Result<HookInput> {
         extension::parse(ID, event, text, tool_kind)
     }
 
-    // sokf-implements: HAR-10_AC-4
-    // sokf-implements: AHA-2_AC-3
     fn answer(&self, event: Event, answer: &Answer) -> Result<Output> {
         extension::answer(ID, event, answer)
     }
 
-    // sokf-implements: HAR-10_AC-8
     fn notes(&self, _cx: &Context, parts: &[PartResult]) -> Vec<String> {
         let mut notes = Vec::new();
         if parts.iter().any(PartResult::changed) {
@@ -236,8 +228,6 @@ impl Harness for OpenCode {
         notes
     }
 
-    // sokf-implements: HAR-10_AC-15
-    // sokf-implements: HAR-10_AC-16
     fn remarks(
         &self,
         cx: &Context,

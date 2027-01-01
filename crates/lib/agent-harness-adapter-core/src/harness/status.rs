@@ -19,7 +19,6 @@ use crate::{
 
 /// Returns the state of every part of `harnesses` at `scope`, and the
 /// absent companion files that an install would create. Writes nothing.
-// sokf-implements: KIT-5_AC-1
 pub fn status<T: Tool + ?Sized, I: IntoIterator<Item = S>, S: AsRef<str>>(
     tool: &T,
     harnesses: I,
@@ -45,7 +44,6 @@ pub(crate) fn status_within<T: Tool + ?Sized, I: IntoIterator<Item = S>, S: AsRe
     let shared = run.share()?;
     let examined = run.examine(&shared)?;
     // A current region that install would move is current, with a warning.
-    // sokf-implements: KIT-26_AC-4
     let mut moves = Vec::new();
     for e in examined.iter().filter(|e| run.members[e.member].named) {
         moves.extend(edited_warnings(&run, e));
@@ -79,6 +77,7 @@ pub(crate) fn status_within<T: Tool + ?Sized, I: IntoIterator<Item = S>, S: AsRe
     let read = |path: &Path| read_text(path).ok().flatten();
     moves.extend(Writers::of(&run, &shared).warnings(&run, &read));
     moves.extend(run.status_warnings(&parts));
+    moves.extend(run.still_loaded());
     run.warnings.extend(moves);
     super::companion::pending_companions(&mut run);
     Ok(run.result(&parts))

@@ -28,7 +28,6 @@ fn key(f: &Finding) -> (&str, Option<usize>, &str) {
 impl Report {
     /// Adds a finding to the list of its severity, at its place in the
     /// order. The report drops an exact duplicate.
-    // sokf-implements: KIT-13_AC-2
     pub fn push(&mut self, finding: Finding) {
         let list = match finding.severity {
             Severity::Error => &mut self.errors,
@@ -67,7 +66,6 @@ impl Report {
     /// line for each error, and for each warning and info finding whose
     /// severity `show` lists, all ordered by path and then line, followed by
     /// the counts line, such as `1 error, 0 warnings, 2 info`.
-    // sokf-implements: KIT-13_AC-3
     pub fn to_text(&self, show: &[Severity]) -> String {
         let mut findings: Vec<&Finding> = self.errors.iter().collect();
         if show.contains(&Severity::Warning) {
@@ -148,7 +146,6 @@ impl Serialize for Entries<'_> {
 }
 
 /// The JSON form: `{"errors": [...], "warnings": [...], "info": [...]}`.
-// sokf-implements: KIT-13_AC-4
 impl Serialize for Report {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let mut st = s.serialize_struct("Report", 3)?;
@@ -175,7 +172,7 @@ mod tests {
         .collect()
     }
 
-    // sokf-tests: KIT-13_AC-4
+    // sokf-tests: stories-tool-authors#st-5
     #[test]
     fn json_has_three_lists() {
         let r: Report = [
@@ -197,7 +194,6 @@ mod tests {
         assert!(!Report::default().has_errors());
     }
 
-    // sokf-tests: KIT-13_AC-3
     #[test]
     fn errors_only_by_default() {
         insta::assert_snapshot!(report().to_text(&[]), @r"
@@ -206,7 +202,6 @@ mod tests {
         ");
     }
 
-    // sokf-tests: KIT-13_AC-3
     #[test]
     fn warnings_and_info_are_listed_in_path_order_when_asked() {
         insta::assert_snapshot!(report().to_text(&[Severity::Warning, Severity::Info]), @r"
@@ -244,8 +239,6 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(256))]
 
-        // sokf-tests: KIT_P-8
-        // sokf-tests: KIT-13_AC-2
         #[test]
         fn pushes_keep_each_list_ordered_without_duplicates(findings in prop::collection::vec(arb_finding(), 0..12)) {
             let r: Report = findings.iter().cloned().collect();
@@ -266,7 +259,6 @@ mod tests {
             prop_assert_eq!(r.errors().len() + r.warnings().len() + r.info().len(), expected.len());
         }
 
-        // sokf-tests: KIT-13_AC-4
         #[test]
         fn json_shape(findings in prop::collection::vec(arb_finding(), 0..6)) {
             let r: Report = findings.into_iter().collect();

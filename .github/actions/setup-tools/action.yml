@@ -1,7 +1,7 @@
 name: Set up the tools
 description: >-
   Keeps the tools in one folder and installs what is missing. Where the project has the
-  local action cache-restore, it runs it before the install and again after it.
+  local action cache-restore, runs that action before the install and again afterwards.
 
 inputs:
   tools:
@@ -20,6 +20,10 @@ inputs:
 runs:
   using: composite
   steps:
+    # The folder ~/.tools departs from the XDG folders that the general coding standard
+    # requires, because one folder for every tool makes one cache archive, and the runner is
+    # deleted after the job.
+    #
     # A job that lists its tools uses only those, because mise refuses to install a tool
     # while a tool that its backend uses and the mise files pin is missing, such as the
     # sccache of the Rust pack for a cargo: tool.
@@ -67,7 +71,7 @@ runs:
         secret-access-key: ${{ inputs.cache-s3-secret-access-key }}
     - uses: jdx/mise-action@ea69a564b0fc6275e517b0f8e00bb1c5cb3cbedd # v5.6.1
       with:
-        version: 2026.11.4
+        version: 2026.12.20
         cache: false
         install_args: ${{ inputs.tools }}
     - name: Cache the build

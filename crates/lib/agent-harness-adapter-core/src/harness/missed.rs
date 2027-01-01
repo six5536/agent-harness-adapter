@@ -14,8 +14,6 @@ use crate::{
 /// harness that doesn't know the setting, such as one from outside the
 /// library, would install the hook as an ordinary one, which the agent waits
 /// for.
-// sokf-implements: KIT-11_AC-13
-// sokf-implements: KIT-18_AC-5
 pub(super) fn rendered<'a>(
     harness: &dyn Harness,
     integration: &'a Integration,
@@ -27,7 +25,6 @@ pub(super) fn rendered<'a>(
 /// no background hook. `None` when it leaves none out, or when the harness
 /// renders no hooks part. A version up to 0.7.1 could have written those
 /// background hooks as ordinary ones.
-// sokf-implements: KIT-30_AC-11
 pub(super) fn whole_hooks(
     harness: &dyn Harness,
     integration: &Integration,
@@ -118,10 +115,6 @@ impl Missed {
     /// events that it doesn't run, then the tools that it has no matcher
     /// for, then each background hook of a kind that it lacks, then the denied
     /// commands.
-    // sokf-implements: KIT-20_AC-2
-    // sokf-implements: KIT-20_AC-3
-    // sokf-implements: KIT-20_AC-4
-    // sokf-implements: KIT-20_AC-5
     pub(super) fn notes(&self, id: &str) -> Vec<String> {
         let mut notes = Vec::new();
         if !self.events.is_empty() {
@@ -182,7 +175,6 @@ mod tests {
             .hook(Hook::new(Event::PreCompact, "t compact {harness}"))
     }
 
-    // sokf-tests: KIT-11_AC-10
     #[test]
     fn only_a_harness_with_a_matcher_installs_a_named_tools_hook() {
         let dir = temp_dir("missed-named");
@@ -204,8 +196,6 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    // sokf-tests: KIT-20_AC-2
-    // sokf-tests: KIT-20_AC-3
     #[test]
     fn the_notes_name_the_events_then_the_tools() {
         let dir = temp_dir("missed-notes");
@@ -239,13 +229,6 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    // sokf-tests: KIT-11_AC-12
-    // sokf-tests: KIT-11_AC-13
-    // sokf-tests: KIT-18_AC-5
-    // sokf-tests: KIT-20_AC-5
-    // sokf-tests: HAR-1_AC-11
-    // sokf-tests: HAR-2_AC-8
-    // sokf-tests: HAR-13_AC-9
     #[test]
     fn a_background_hook_reaches_only_a_harness_that_has_its_kind() {
         let dir = temp_dir("missed-background");
@@ -296,8 +279,6 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    // sokf-tests: KIT-17_AC-1
-    // sokf-tests: KIT-20_AC-4
     #[test]
     fn only_a_harness_that_takes_denied_commands_writes_them() {
         let dir = temp_dir("missed-denied");

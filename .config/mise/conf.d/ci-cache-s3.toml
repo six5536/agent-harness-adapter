@@ -1,5 +1,4 @@
-# The tasks were tried with mise 2026.11.4, the release pinned by setup-tools and the dev
-# container.
+# The tasks were tried with mise 2026.11.4.
 min_version = "2026.11.4"
 
 # zstd compresses and decompresses the archives of the S3 store. The pack's tests run the real
@@ -9,4 +8,4 @@ min_version = "2026.11.4"
 
 [tasks."test:fast:ci-cache-s3"]
 hide = true
-run = "node .config/mise/scripts/pack-tests.mts @six5536/ci-cache-s3 .github/actions/cache-s3/cache-s3.test.mts .github/actions/cache-s3/archive.test.mts .github/actions/cache-s3/bound.test.mts .github/actions/cache-s3/store.test.mts .github/actions/cache-s3/restore.test.mts"
+run = "node .config/mise/scripts/test-tiers/pack-tests.mts @six5536/ci-cache-s3 .github/actions/cache-s3/cache-s3.test.mts .github/actions/cache-s3/archive.test.mts .github/actions/cache-s3/bound.test.mts .github/actions/cache-s3/store.test.mts .github/actions/cache-s3/restore.test.mts"

@@ -192,8 +192,6 @@ impl Run {
     /// the file, because the user can put it back.
     ///
     /// [`PartCopy::found`]: crate::harness::record::PartCopy::found
-    // sokf-implements: KIT-7_AC-16
-    // sokf-implements: KIT-7_AC-17
     fn mark_found(&self, plan: &Plan, record: &mut Record) {
         for copy in record.copies_mut() {
             let Recorded::Files(files) = &copy.value else {
@@ -243,7 +241,6 @@ impl Run {
     ///   that no table lists, which means that someone changed the file.
     /// - `true` otherwise, because the user can have written the file's present
     ///   content both there and in the source.
-    // sokf-implements: KIT-30_AC-36
     pub(super) fn can_be_the_users(&self, location: &str, rel: &str) -> bool {
         let path = self.file(location, rel);
         if path.is_symlink() {

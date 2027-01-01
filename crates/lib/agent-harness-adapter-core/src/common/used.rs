@@ -1,4 +1,7 @@
-//! The check of whether a harness is in use (`HAR-16`), from its own files.
+//! The check of whether a harness is in use, from its own files. Each harness
+//! gives only its own directories and instructions files, never a file that
+//! several harnesses read, because such a file doesn't show which of them the
+//! project uses. Only the `agents` harness counts `AGENTS.md`.
 
 use std::path::Path;
 
@@ -7,16 +10,14 @@ use crate::{
     harness::{Context, Markers, Scope},
 };
 
-/// Whether one of the paths `project`, at the project and the local scope,
-/// or `user`, at the user scope, shows use under the context's root. A file
-/// shows use when it contains text outside the tools' blocks, or can't be
-/// read as text. A directory shows use when it contains a directory or such
-/// a file, or can't be read. A file of the tools' blocks alone shows no use,
-/// because the adapter might have written it for a block. When a variable
-/// moves the harness's folder, only the moved folder counts at the user
-/// scope.
-// sokf-implements: HAR-16_AC-2
-// sokf-implements: HAR-18_AC-4
+/// Whether one of the paths `project`, at the project and the local scope, or
+/// `user`, at the user scope, shows use under the context's root. A file shows
+/// use when it contains text outside the tools' blocks, or can't be read as
+/// text. A directory shows use when it contains a directory or such a file, or
+/// can't be read. A file of the tools' blocks alone shows no use, because the
+/// adapter might have written it for a block, and would then keep the harness
+/// in use for ever. When a variable moves the harness's folder, only the moved
+/// folder counts at the user scope.
 pub(crate) fn used(cx: &Context, project: &[&str], user: &[&str]) -> bool {
     let shows = |path: &Path| {
         if path.is_dir() {
@@ -61,8 +62,6 @@ mod tests {
     use super::*;
     use crate::test_support::temp_dir;
 
-    // sokf-tests: HAR-16_AC-2
-    // sokf-tests: KIT-15_AC-7
     #[test]
     fn a_path_of_the_scope_shows_it() {
         let dir = temp_dir("used");

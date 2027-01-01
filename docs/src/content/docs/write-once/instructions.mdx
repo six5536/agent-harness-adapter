@@ -106,11 +106,11 @@ The adapter refuses a command that is blank, or that contains a line break or a
 `*`. Cursor allows only whole programs, so there the prefix `git status` allows
 every `git` command. Pass a command whose whole program is safe to allow.
 
-`without = ["permissions"]` declines the commands in one agent. Commands that
-are already in the agent's settings stay there, so remove them by hand. When you
-remove only some of a tool's commands from an agent's settings, they stay
-removed (exit 1). When you remove them all, the next run writes them again, so
-decline them instead.
+`without = ["permissions"]` declines the commands in one agent, and the next run
+removes the commands that the tool wrote to that agent's settings. When you
+remove only some of a tool's commands from an agent's settings by hand, they
+stay removed (exit 1). When you remove them all, the next run writes them again,
+so decline them instead.
 
 <Tabs syncKey="lang">
   <TabItem label="Rust">
@@ -209,7 +209,8 @@ uninstall rewrites it or takes it out. Where no file holds the block, the
 text goes into `AGENTS.md` (created when absent); at user and local scope
 that is refused, since no file there is read by every agent. A text that
 contains a block's marker line, or leaves a code fence open, is refused.
-Calling it again with the same text writes nothing.
+Where a code fence of the file never closes, the text goes before that fence,
+so that no agent reads it as code. Calling it again with the same text writes nothing.
 
 <Tabs syncKey="lang">
   <TabItem label="Rust">

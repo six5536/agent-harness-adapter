@@ -2,12 +2,15 @@
 //! them.
 
 use std::{
-    fs::{self, Permissions},
-    path::{Path, PathBuf},
+    fs,
+    path::{Component, Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use agent_harness_adapter_core::{Scope, fs as kit_fs};
+use agent_harness_adapter_core::{
+    Scope,
+    fs::{self as kit_fs, FileAccess},
+};
 
 use super::{
     Content, Plan, claude_dir, kit_fs_error, permissions::permissions, read, read_content,
@@ -20,28 +23,27 @@ use crate::error::{Error, Result};
 /// directory's path. The copy of a removed link whose target is a directory or
 /// doesn't exist is a file that contains the target's path. When Claude Code's
 /// folder is outside the home directory, the copies of its files go under
-/// `moved/` in the backup directory. A moved file and a copy in the backup have
-/// all the permissions of the original.
-// sokf-implements: AHA-9_AC-6
-// sokf-implements: AHA-9_AC-7
-// sokf-implements: AHA-9_AC-8
-// sokf-implements: AHA-9_AC-11
-// sokf-implements: AHA-9_AC-22
-// sokf-implements: AHA-9_AC-23
+/// `moved/` in the backup directory. The copy of any other file outside the home
+/// directory, which a source in the config can be, goes under `outside/`, at the
+/// file's whole path. A moved file and a copy in the backup get the permissions,
+/// the group, and on Linux the access control list of the original, through
+/// `write_atomic_with`.
 pub fn apply(plan: &Plan, scope: Scope, root: &Path) -> Result<Option<PathBuf>> {
     let backup = if scope == Scope::User {
         let dir = root.join(".agents").join(format!("backup-{}", utc_now()));
         let claude = claude_dir(scope, root)?;
         for path in plan.touched() {
-            let to = match under(root, path) {
-                Some(rel) => dir.join(rel),
-                None => dir.join("moved").join(under(&claude, path).ok_or_else(|| {
-                    Error::Usage(format!("no place to back up {}", path.display()))
-                })?),
+            let to = if let Some(rel) = under(root, path) {
+                dir.join(rel)
+            } else if let Some(rel) = under(&claude, path) {
+                dir.join("moved").join(rel)
+            } else {
+                dir.join("outside").join(whole(path)?)
             };
             // The migration deletes nothing behind a link to a directory, and a
             // link without a target leads to no text, so the copy contains the
-            // path in the link.
+            // path in the link. It isn't a link itself, because Windows lets
+            // only some users create one.
             let is_moved = plan.moved.iter().any(|p| p == path);
             match fs::read_link(path) {
                 Ok(target) if is_moved && !path.is_file() => {
@@ -87,7 +89,7 @@ pub fn apply(plan: &Plan, scope: Scope, root: &Path) -> Result<Option<PathBuf>> 
 
 /// Writes `contents` to the file at `path`, with `permissions` if they are given.
 /// No other user can open a private file at any moment of the write.
-fn write(path: &Path, contents: impl AsRef<[u8]>, permissions: Option<Permissions>) -> Result<()> {
+fn write(path: &Path, contents: impl AsRef<[u8]>, permissions: Option<FileAccess>) -> Result<()> {
     match permissions {
         Some(p) => kit_fs::write_atomic_with(path, contents, p)?,
         None => kit_fs::write_atomic(path, contents)?,
@@ -95,18 +97,44 @@ fn write(path: &Path, contents: impl AsRef<[u8]>, permissions: Option<Permission
     Ok(())
 }
 
-/// `path` relative to `base`, without following a link at `path` itself.
+/// `path` relative to `base`, without following a link at `path` itself, or
+/// `None` when it isn't under `base`.
 fn under(base: &Path, path: &Path) -> Option<PathBuf> {
     let (dir, name) = (path.parent()?, path.file_name()?);
     if kit_fs::same_dir(base, dir) {
         return Some(name.into());
     }
-    Some(Path::new(&kit_fs::relative(base, dir)?).join(name))
+    // A path that goes through `base` and out of it starts with a `..`.
+    let dir = PathBuf::from(kit_fs::relative(base, dir)?);
+    (!dir.starts_with("..")).then(|| dir.join(name))
+}
+
+/// The whole path of the file `path` as a relative path, in which the drive of
+/// Windows is a directory such as `C`.
+fn whole(path: &Path) -> Result<PathBuf> {
+    let place = kit_fs::own_place(path)
+        .ok_or_else(|| Error::Usage(format!("no place to back up {}", path.display())))?;
+    let parts = kit_fs::simplified(&place);
+    let parts = parts.components().filter_map(|part| match part {
+        Component::Normal(name) => Some(name.to_owned()),
+        Component::Prefix(drive) => {
+            let drive = drive.as_os_str().to_string_lossy();
+            let names = drive.split(|c: char| !c.is_alphanumeric());
+            Some(
+                names
+                    .filter(|n| !n.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("-")
+                    .into(),
+            )
+        }
+        _ => None,
+    });
+    Ok(parts.collect())
 }
 
 /// Removes the file at `path`, or the link there when `is_link` is true.
 /// Windows removes a link to a directory only as a directory.
-// sokf-implements: AHA-9_AC-11
 fn remove(path: &Path, is_link: bool) -> std::io::Result<()> {
     match fs::remove_file(path) {
         Err(e) if is_link => fs::remove_dir(path).map_err(|_| e),
@@ -117,7 +145,6 @@ fn remove(path: &Path, is_link: bool) -> std::io::Result<()> {
 /// Removes `dir` and the directories in it, when they contain nothing else.
 /// The function follows no link, because the directory behind a link isn't
 /// part of what moved.
-// sokf-implements: AHA-9_AC-12
 fn remove_empty(dir: &Path) -> std::io::Result<()> {
     if !fs::symlink_metadata(dir)?.is_dir() {
         return Ok(());

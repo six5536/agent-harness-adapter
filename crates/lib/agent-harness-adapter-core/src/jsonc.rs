@@ -5,6 +5,9 @@
 //! the same length and parses the result as strict JSON. Every other
 //! departure from JSON is therefore an error, and an error gives the line and
 //! the column of the text as the user wrote it.
+//!
+//! The parser also skips a byte order mark, with which some Windows programs
+//! start a file. An editor doesn't show the mark, so no column counts it.
 
 use serde_json::Value;
 
@@ -17,6 +20,24 @@ pub(crate) struct Comment {
     pub(crate) end: usize,
     /// Whether the comment starts with `//`, and so ends with its line.
     pub(crate) line: bool,
+}
+
+/// The byte order mark, which `serde_json` rejects.
+const MARK: &str = "\u{feff}";
+
+/// The byte order mark at the start of `text`, or an empty string, and then the
+/// rest of `text`.
+pub(crate) fn split_mark(text: &str) -> (&'static str, &str) {
+    match text.strip_prefix(MARK) {
+        Some(rest) => (MARK, rest),
+        None => ("", text),
+    }
+}
+
+/// `text` without the byte order mark at its start, if any, for a parser of
+/// strict JSON.
+pub fn without_mark(text: &str) -> &str {
+    split_mark(text).1
 }
 
 /// A text without its comments and trailing commas.
@@ -32,7 +53,6 @@ pub(crate) struct Plain {
 /// `text` without its comments and trailing commas. A comment that doesn't
 /// end, and a comma that doesn't follow an entry, stay, so that the JSON
 /// parser refuses them.
-// sokf-implements: KIT-10_AC-8
 pub(crate) fn plain(text: &str) -> Plain {
     let bytes = text.as_bytes();
     let mut out = bytes.to_vec();
@@ -114,10 +134,10 @@ fn string_end(bytes: &[u8], from: usize) -> usize {
     bytes.len()
 }
 
-// sokf:begin functions
 /// Parses `text`, JSON that can contain comments, `// …` and `/* … */`, and a
-/// comma after the last entry of an object or an array. Any other departure
-/// from JSON is an error, with its line and column in `text`.
+/// comma after the last entry of an object or an array. A byte order mark at the
+/// start is left out. Any other departure from JSON is an error, with its line
+/// and column in `text`, without the mark.
 ///
 /// ```
 /// use agent_harness_adapter_core::jsonc;
@@ -126,19 +146,15 @@ fn string_end(bytes: &[u8], from: usize) -> usize {
 /// assert_eq!(value["theme"], "dark");
 /// assert!(jsonc::parse("{ theme: 'dark' }").is_err());
 /// ```
-// sokf-implements: KIT-31_AC-1
-// sokf-implements: KIT-31_AC-2
 pub fn parse(text: &str) -> serde_json::Result<Value> {
-    serde_json::from_str(&plain(text).text)
+    serde_json::from_str(&plain(without_mark(text)).text)
 }
 
 /// Whether `text`, JSON that can contain comments, has one. A program that
 /// writes a parsed value back over the file would lose it.
-// sokf-implements: KIT-31_AC-3
 pub fn has_comments(text: &str) -> bool {
     !plain(text).comments.is_empty()
 }
-// sokf:end functions
 
 #[cfg(test)]
 mod tests {
@@ -147,8 +163,6 @@ mod tests {
 
     use super::*;
 
-    // sokf-tests: KIT-10_AC-8
-    // sokf-tests: KIT-31_AC-1
     #[test]
     fn comments_and_trailing_commas_are_read() {
         for (text, value) in [
@@ -172,8 +186,6 @@ mod tests {
         }
     }
 
-    // sokf-tests: KIT-10_AC-8
-    // sokf-tests: KIT-31_AC-2
     #[test]
     fn every_other_departure_is_refused_at_its_place() {
         for text in [
@@ -210,7 +222,20 @@ mod tests {
         assert_eq!((e.line(), e.column()), (3, 20), "{e}");
     }
 
-    // sokf-tests: KIT-31_AC-3
+    #[test]
+    fn a_byte_order_mark_at_the_start_is_left_out() {
+        for text in ["{\"a\": 1} // b", "{\"a\": nope}", "{\n\"a\" 1}", ""] {
+            let marked = format!("{MARK}{text}");
+            let result = |text: &str| parse(text).map_err(|e| e.to_string());
+            assert_eq!(result(&marked), result(text), "{text}");
+            assert_eq!(has_comments(&marked), has_comments(text), "{text}");
+        }
+        // Only one mark, and only at the start.
+        for text in ["\u{feff}\u{feff}{}", " \u{feff}{}", "{\u{feff}}"] {
+            assert!(parse(text).is_err(), "{text:?}");
+        }
+    }
+
     #[test]
     fn a_comment_is_told_from_a_string() {
         for text in ["// a\n1", "[1 /**/]", "{} //", "[1] /* a\n */"] {

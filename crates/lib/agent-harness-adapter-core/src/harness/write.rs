@@ -1,6 +1,7 @@
 //! The writing of a plan: the external parts, then the parts' files (the
 //! writes, then the deletions and the directories that they leave empty),
-//! then the record.
+//! then the record. Nothing is written before a plan is complete, so put a new
+//! refusal where the plan is made, and not here.
 
 use std::{
     fs,
@@ -15,7 +16,6 @@ use crate::{
     integration::SourceFiles,
 };
 
-// sokf:begin plan
 /// Everything `install` or `uninstall` will write, computed before any
 /// write. The plan compares files by their places, because two paths can lead
 /// to one file through a symbolic link.
@@ -53,7 +53,6 @@ pub(crate) struct Plan {
     /// them.
     pub(crate) source_files: SourceFiles,
 }
-// sokf:end plan
 
 /// One write of a [`Plan`].
 #[derive(Debug, Clone)]
@@ -132,7 +131,6 @@ impl Plan {
     }
 
     /// Plans a write, which replaces an earlier plan for the same place.
-    // sokf-implements: KIT-7_AC-1
     pub(crate) fn set(&mut self, path: PathBuf, text: String) {
         let (place, own) = (resolved(&path), own(&path));
         self.deletes.retain(|d| d.place != place && d.place != own);
@@ -164,7 +162,6 @@ impl Plan {
     /// Plans a deletion, which replaces an earlier plan for the same place. A
     /// file from which the library reads an item or its text stays, and so does
     /// a link to one.
-    // sokf-implements: KIT-22_AC-19
     pub(crate) fn delete(&mut self, path: PathBuf) {
         if self.is_source_file(&path) {
             return;
@@ -194,9 +191,6 @@ impl Plan {
     /// text left by the removal, to the link's target, because the deletion of
     /// the link would leave the block or the entry in the target. The plan also
     /// writes `left` to a file from which the library reads an item or its text.
-    // sokf-implements: KIT-22_AC-2
-    // sokf-implements: KIT-22_AC-17
-    // sokf-implements: KIT-32_AC-7
     pub(crate) fn empty(&mut self, path: PathBuf, left: String) {
         if path.is_symlink() || self.is_source_file(&path) {
             let place = resolved(&path);
@@ -211,8 +205,6 @@ impl Plan {
     /// another path left the file with no content, or planned its deletion, and
     /// `path` itself isn't a link. The run then leaves each link to the file,
     /// and also removes the empty directories above `path`.
-    // sokf-implements: KIT-22_AC-2
-    // sokf-implements: KIT-22_AC-17
     pub(crate) fn delete_emptied(&mut self, path: PathBuf) {
         let place = resolved(&path);
         let is_empty =
@@ -232,9 +224,6 @@ pub(crate) fn is_unchanged(path: &Path, text: &str) -> bool {
 /// contains exactly `text`. With `bounds`, the function writes to the place
 /// that they give for `path`, a file in the role `role`. A file that doesn't
 /// exist yet gets the permissions that `permissions` lists for it, if any.
-// sokf-implements: KIT-4_AC-16
-// sokf-implements: KIT-7_AC-1
-// sokf-implements: KIT-32_AC-8
 fn write_if_changed(
     bounds: Option<&Bounds>,
     permissions: &FilePermissions,
@@ -262,8 +251,6 @@ fn write_if_changed(
 /// is. For a plan with bounds, the function checks the place of each file
 /// again, because a link can change after the first check. `permissions` lists
 /// the permissions of the files that the plan creates.
-// sokf-implements: KIT-6_AC-2
-// sokf-implements: KIT-22_AC-8
 pub(crate) fn apply_plan(plan: &Plan, permissions: &FilePermissions) -> Result<()> {
     let bounds = plan.bounds.as_ref();
     for ext in &plan.externals {
@@ -320,8 +307,6 @@ fn delete(bounds: Option<&Bounds>, path: &Path, role: Role) -> Result<()> {
 /// function stops at the first directory that isn't empty, is a link, is
 /// outside the plan's bounds, or is one of the plan's roots or outside all of
 /// them.
-// sokf-implements: KIT-22_AC-1
-// sokf-implements: KIT-29_AC-10
 fn prune(plan: &Plan, path: &Path) {
     let roots = &plan.prune_roots;
     let mut dir = path.parent();
@@ -364,8 +349,6 @@ mod tests {
 
     // Two paths can lead to one file through a link, even when the file doesn't
     // exist yet.
-    // sokf-tests: KIT-7_AC-1
-    // sokf-tests: KIT-22_AC-17
     #[cfg(unix)]
     #[test]
     fn a_plan_compares_the_places_of_files() {
@@ -406,7 +389,6 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    // sokf-tests: KIT-22_AC-1
     #[test]
     fn deletions_take_the_directories_they_empty() {
         let dir = temp_dir("write-delete");
@@ -432,7 +414,6 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    // sokf-tests: KIT-7_AC-1
     #[test]
     fn writes_files_and_record_creating_directories() {
         let dir = temp_dir("write");
@@ -488,7 +469,6 @@ mod tests {
         }
     }
 
-    // sokf-tests: KIT-6_AC-2
     #[test]
     fn a_failing_external_part_leaves_every_file_as_found() {
         let dir = temp_dir("write-external");

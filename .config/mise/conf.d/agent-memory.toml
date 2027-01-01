@@ -1,0 +1,5 @@
+# The tasks were tried with mise 2026.12.20.
+min_version = "2026.11.4"
+
+# The rest of the file is internal, because only the developer's own machine has the memory
+# service, and a public mirror leaves out the files in .claude/ that the setup writes.

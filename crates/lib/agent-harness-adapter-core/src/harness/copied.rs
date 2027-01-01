@@ -27,7 +27,6 @@ impl Run {
     /// Refuses the write of the part `e`, or, for a file part, of its file
     /// `rel`, to `path` when the setup takes the text from the same file.
     /// Allows a reference, because it contains no text of its source.
-    // sokf-implements: KIT-17_AC-18
     pub(super) fn check_own_file(
         &self,
         e: &Examined<'_>,
@@ -90,8 +89,6 @@ impl Run {
     /// Refuses the write of the part `e`, or, for a file part, of its file
     /// `rel`, when the text comes from a file outside the limit of the setup.
     /// Allows a reference, because it contains no text of its source.
-    // sokf-implements: KIT-32_AC-10
-    // sokf-implements: KIT-32_AC-12
     pub(super) fn check_copy(&self, e: &Examined<'_>, rel: Option<&str>) -> Result<()> {
         if e.part.is_reference() {
             return Ok(());
@@ -105,7 +102,6 @@ impl Run {
     /// comes from a file outside the limit of the setup. The function checks the
     /// found text only for a file part, because no other part shows a whole
     /// file.
-    // sokf-implements: KIT-32_AC-13
     pub(super) fn check_shown(&self, e: &Examined<'_>, path: &str) -> Result<()> {
         let rel = path.strip_prefix(&e.path).and_then(|p| p.strip_prefix('/'));
         self.check_copy(e, rel)?;
@@ -124,7 +120,6 @@ impl Run {
         };
         let files = self.integration.text_files(harness, part, rel);
         // The copy of an empty text shows nothing of the file.
-        // sokf-implements: KIT-32_AC-12
         for file in files.iter().filter(|f| !f.is_empty) {
             bounds.admit_copy(&file.path, Some(harness))?;
         }
@@ -137,9 +132,6 @@ impl Run {
     /// for the file in which a harness has its block, the refusal of the write
     /// into it, which gives the cause, and for a file outside the limit of the
     /// setup, the refusal of the copy, which doesn't show the line.
-    // sokf-implements: KIT-17_AC-12
-    // sokf-implements: KIT-17_AC-19
-    // sokf-implements: KIT-32_AC-10
     pub(super) fn check_handed(&self) -> Result<()> {
         let Some(text) = &self.handed else {
             return Ok(());

@@ -15,11 +15,11 @@ use crate::{
         leftover::{Fate, For, leftovers},
         meaning,
         merge::entries_forced,
+        one_place::same_text,
         state::{Found, Observed, expected, observe},
     },
 };
 
-// sokf:begin edit
 /// One file of an edited part: the text that `install` would write, and the
 /// text found.
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
@@ -40,12 +40,10 @@ pub struct Edit {
     /// The text found, or an empty text when the file is missing.
     pub found: String,
 }
-// sokf:end edit
 
 /// The edits of the parts of `harnesses` at `scope` whose state is edited:
 /// one edit for each file whose meaning differs from the tool's, in the
 /// order in which `status` reports the parts. Writes nothing.
-// sokf-implements: KIT-25_AC-1
 pub fn edits<T: Tool + ?Sized, I: IntoIterator<Item = S>, S: AsRef<str>>(
     tool: &T,
     harnesses: I,
@@ -154,7 +152,6 @@ struct Text {
 
 /// The texts of each file of a part at `path`, compared in the way that the
 /// states compare them.
-// sokf-implements: KIT-25_AC-2
 fn texts(path: &str, want: Found, have: Option<Found>) -> Vec<Text> {
     match (want, have) {
         (Found::Files(want), have) => {
@@ -165,9 +162,7 @@ fn texts(path: &str, want: Found, have: Option<Found>) -> Vec<Text> {
             want.into_iter()
                 .map(|(rel, expected)| {
                     let found = have.iter().find(|(r, _)| *r == rel).map(|(_, t)| t);
-                    let same = found.is_some_and(|found| {
-                        meaning::same(&meaning::file(&rel, &expected), &meaning::file(&rel, found))
-                    });
+                    let same = found.is_some_and(|found| same_text(&rel, &expected, found));
                     Text {
                         path: format!("{path}/{rel}"),
                         expected,
@@ -245,7 +240,6 @@ mod tests {
         }
     }
 
-    // sokf-tests: KIT-25_AC-2
     #[test]
     fn each_kind_gives_its_texts() {
         let files = texts(

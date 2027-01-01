@@ -18,15 +18,14 @@ use crate::{
     },
 };
 
-// sokf:begin state
 /// The state of a part.
-// sokf-implements: KIT-3_AC-1
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
 #[non_exhaustive]
 pub enum State {
-    /// Declined by the user.
+    /// Declined by the user. When an install would remove something that the
+    /// tool wrote for the part, the part is stale instead.
     Skipped,
     /// Another harness's part puts the same content in a location that this
     /// harness loads, or the part is in place, shared by the item's source.
@@ -47,7 +46,6 @@ pub enum State {
     /// present without a recorded value that can vouch for it.
     Edited,
 }
-// sokf:end state
 
 impl State {
     /// The state's name in a report.
@@ -63,7 +61,6 @@ impl State {
     }
 }
 
-// sokf:begin found
 /// A part's content in a form that can be compared: what the tool wants, or
 /// what the files under the root contain.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -84,7 +81,6 @@ pub(crate) enum Found {
     /// An `external` part's text.
     Text(String),
 }
-// sokf:end found
 
 /// What the files under the root contain for a part.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -198,7 +194,6 @@ fn prints(content: &Found) -> Prints {
 /// Whether two contents mean the same. The files of a file part compare by
 /// their paths and their meanings, a block or an external text by its
 /// meaning, and entries by their values.
-// sokf-implements: KIT-3_AC-2
 fn equal(a: &Found, prints_a: &Prints, b: &Found) -> bool {
     match (a, prints_a, b) {
         (Found::Entries(x), _, Found::Entries(y)) => x == y,
@@ -278,7 +273,6 @@ fn vouch(recorded: &Recorded, found: &Prints, expected: &Found) -> Vouch {
 /// The state of a part, from the content found, the tool's content, and the
 /// recorded value. When the part is edited because the record couldn't
 /// tell an edit from the tool's earlier content, also gives the reason.
-// sokf-implements: KIT-3_AC-10
 pub(crate) fn state(
     observed: &Observed,
     expected: &Found,
@@ -306,7 +300,6 @@ pub(crate) fn state(
 /// `same-same`: the fingerprint of a region's block or of an external text,
 /// the plain hash of a merge part's entries, or a table of each file's
 /// fingerprint by its path in the part.
-// sokf-implements: KIT-3_AC-9
 pub(crate) fn hash(content: &Found) -> Recorded {
     match prints(content) {
         Prints::One(print) => Recorded::One(print.to_string()),

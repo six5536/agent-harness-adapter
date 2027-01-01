@@ -14,7 +14,7 @@
         },
         {
           "kind": "out",
-          "text": "Claude Code's setup to move into the standard sources:"
+          "text": "Claude Code's setup to move into the config's sources:"
         },
         {
           "kind": "out",
@@ -34,7 +34,7 @@
         },
         {
           "kind": "out",
-          "text": "  not migrated: .mcp.json (already a standard source)"
+          "text": "  not migrated: .mcp.json (already the config's source)"
         },
         {
           "kind": "out",
@@ -42,7 +42,7 @@
         },
         {
           "kind": "out",
-          "text": "migrated Claude Code's setup; edit AGENTS.md and .agents/ from now on"
+          "text": "migrated Claude Code's setup; edit AGENTS.md, .agents/skills, .agents/agents, and .agents/hooks.json from now on"
         },
         {
           "kind": "out",

@@ -6,7 +6,7 @@ use std::{
 };
 
 use super::items::yaml_scalar;
-use crate::{Error, Result, fs::is_executable};
+use crate::{Error, Result, fs::is_executable, jsonc::without_mark};
 
 /// An agent skill: `<name>/SKILL.md`, whose frontmatter has the keys `name`
 /// and `description`, and extra files beside it.
@@ -16,8 +16,8 @@ pub struct Skill {
     description: String,
     body: String,
     files: Vec<(String, String)>,
-    /// `SKILL.md` as read from a skill directory, written unchanged by the
-    /// library.
+    /// `SKILL.md` as read from a skill directory, without a byte order mark, and
+    /// otherwise written unchanged by the library.
     original: Option<String>,
     /// The files that came from an executable file, by their paths relative to
     /// the skill's directory.
@@ -35,16 +35,17 @@ impl Skill {
         Skill {
             name: name.into(),
             description: description.into(),
-            body: body.into(),
+            body: without_mark(&body.into()).to_string(),
             files: Vec::new(),
             original: None,
             executable: Vec::new(),
         }
     }
 
-    /// The skill in the directory `dir`: its `SKILL.md`, written unchanged,
-    /// with the name and the description from its frontmatter, and every
-    /// other file under `dir`, except hidden ones, as an extra file.
+    /// The skill in the directory `dir`: its `SKILL.md`, written unchanged but
+    /// without a byte order mark at its start, with the name and the description
+    /// from its frontmatter, and every other file under `dir`, except hidden
+    /// ones, as an extra file.
     ///
     /// # Errors
     ///
@@ -54,8 +55,6 @@ impl Skill {
     /// hidden one, has a name that isn't valid UTF-8, or when a symbolic link
     /// leads back to a directory above it. [`Error::Io`] when a file or a
     /// directory can't be read.
-    // sokf-implements: KIT-17_AC-5
-    // sokf-implements: KIT-17_AC-6
     pub fn from_dir(dir: impl AsRef<Path>) -> Result<Self> {
         let dir = dir.as_ref();
         let path = dir.join("SKILL.md");
@@ -65,7 +64,7 @@ impl Skill {
         }
         let mut files = Vec::new();
         collect(dir, "", &mut Vec::new(), &mut files)?;
-        let mut skill = Self::from_texts(&display, read(&path)?, files)?;
+        let mut skill = Self::from_texts(&display, &read(&path)?, files)?;
         let rels = skill.files.iter().map(|(rel, _)| rel.as_str());
         skill.executable = std::iter::once("SKILL.md")
             .chain(rels)
@@ -82,19 +81,20 @@ impl Skill {
     ///
     /// [`Error::File`] when `text` has no frontmatter, or when its frontmatter
     /// has no `name` of lowercase letters, digits, and `-`.
-    // sokf-implements: KIT-17_AC-6
     pub fn from_markdown(text: &str, path: &Path) -> Result<Self> {
-        Self::from_texts(&path.display().to_string(), text.to_string(), Vec::new())
+        Self::from_texts(&path.display().to_string(), text, Vec::new())
     }
 
     /// The skill whose `SKILL.md`, shown as `display` in an error, contains
     /// `skill_md`, with the extra files `files`.
     pub(super) fn from_texts(
         display: &str,
-        skill_md: String,
+        skill_md: &str,
         files: Vec<(String, String)>,
     ) -> Result<Self> {
-        let (front, body) = split_frontmatter(&skill_md)
+        // Codex reads no frontmatter after a byte order mark, so no copy has one.
+        let skill_md = without_mark(skill_md);
+        let (front, body) = split_frontmatter(skill_md)
             .ok_or_else(|| Error::file(display, "no frontmatter between `---` lines at the top"))?;
         let name = field(front, "name").filter(|n| is_name(n)).ok_or_else(|| {
             Error::file(
@@ -113,7 +113,7 @@ impl Skill {
             description,
             body,
             files,
-            original: Some(skill_md),
+            original: Some(skill_md.to_string()),
             executable: Vec::new(),
         })
     }
@@ -194,7 +194,8 @@ pub(super) fn read(path: &Path) -> Result<String> {
 /// path order, as pairs of a path, with `rel` before it and `/` between its
 /// parts, and a text. `above` lists the directories being read, so that the
 /// function refuses a symbolic link back into one of them instead of
-/// following it forever.
+/// following it forever. A file that the library can't copy is an error, not a
+/// warning, because the skill's instructions can need the file.
 fn collect(
     dir: &Path,
     rel: &str,
@@ -316,7 +317,6 @@ mod tests {
         );
     }
 
-    // sokf-tests: KIT-17_AC-5
     #[test]
     fn a_skill_directory_is_read_as_it_is() {
         let dir = temp_dir("skill-dir");
@@ -344,7 +344,6 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    // sokf-tests: KIT-17_AC-6
     #[test]
     fn a_bad_skill_directory_is_refused_naming_the_file() {
         let dir = temp_dir("skill-bad");
@@ -398,7 +397,6 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    // sokf-tests: KIT-17_AC-6
     #[test]
     fn a_text_of_a_skill_gives_a_skill_without_files() {
         let path = Path::new("s/SKILL.md");

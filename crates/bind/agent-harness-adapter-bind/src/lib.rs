@@ -2,13 +2,22 @@
 //! returns each result as JSON, parses a hook's input and writes its answer
 //! by the hook contract, and gives the schemas. Each error is the library's
 //! message, which the binding raises.
+//!
+//! Every conversion to and from JSON is here, and the two native layers only pass
+//! strings, so that both bindings give the same result for the same call.
+//! `pythonize` and napi's conversion of objects would each add a dependency and a
+//! second converter.
+//!
+//! Export a new function from both `_native` and the addon, wrap it in both the
+//! Python package and the Node.js module, and declare it in `index.d.ts`, because
+//! no test compares the functions of the two bindings.
 
 use std::path::PathBuf;
 
 use agent_harness_adapter_core::{
     BlockOrder, Force, InstallResult, Request, Scope, cli, follow as kit_follow, fs,
     harness::{self, keep_instructions as kit_keep},
-    hook::{Answer, Event, HookInput, wire},
+    hook::{Answer, Event, HookInput, Output, wire},
     manifest::{self, Asked, Change, Manifest, ManifestTool, Setup},
 };
 use serde::Deserialize;
@@ -18,7 +27,6 @@ use serde_json::json;
 /// The version of the manifest format read by the bindings.
 pub const MANIFEST_VERSION: u64 = manifest::VERSION;
 
-// sokf:begin source-options
 /// Where a manifest comes from.
 #[derive(Debug, Clone)]
 pub enum Source {
@@ -27,7 +35,7 @@ pub enum Source {
     /// A manifest as JSON. The paths of its TEXT files and SOURCES are
     /// relative to the working directory.
     Json(Value),
-    /// The CONFIG, found as `agent-harness-adapter` finds it (AHA-7).
+    /// The CONFIG, found as `agent-harness-adapter` finds it.
     Config,
 }
 
@@ -65,7 +73,6 @@ impl Default for ForceOption {
         ForceOption::Switch(false)
     }
 }
-// sokf:end source-options
 
 impl Options {
     /// `text` (a JSON object) as options.
@@ -86,7 +93,6 @@ fn msg(e: impl std::fmt::Display) -> String {
 }
 
 /// The setup of `source` at the options' scope.
-// sokf-implements: BND-1_AC-1
 fn setup(source: Source, o: &Options) -> Result<Setup> {
     let cwd = std::env::current_dir().map_err(msg)?;
     let scope: Scope = o
@@ -121,9 +127,6 @@ fn to_json(result: &InstallResult) -> Result<Value> {
 /// Install `source`'s integration for `options.harnesses`. From the config,
 /// add the harnesses to its list, and make the setup match the list. When the
 /// options name none, follow the list as it is.
-// sokf-implements: BND-1_AC-1
-// sokf-implements: BND-1_AC-3
-// sokf-implements: BND-1_AC-8
 pub fn install(source: Source, options: &Options) -> Result<Value> {
     let mut setup = setup(source, options)?;
     let force = match &options.force {
@@ -148,9 +151,8 @@ pub fn install(source: Source, options: &Options) -> Result<Value> {
 
 /// Take `source`'s integration out of `options.harnesses` (`all`: the
 /// installed ones). From the config, also take the harnesses off its list,
-/// except with `all`. When the options name none, do nothing.
-// sokf-implements: BND-1_AC-4
-// sokf-implements: BND-1_AC-8
+/// except with `all`. When the options name none, do nothing, because a program
+/// that passes an empty list by accident must not remove a whole setup.
 pub fn uninstall(source: Source, options: &Options) -> Result<Value> {
     let mut setup = setup(source, options)?;
     let ForceOption::Switch(force) = options.force else {
@@ -166,8 +168,6 @@ pub fn uninstall(source: Source, options: &Options) -> Result<Value> {
 
 /// The state of `options.harnesses`, or, when the options name none, of the
 /// installed harnesses and, from the config, those on its list.
-// sokf-implements: BND-1_AC-2
-// sokf-implements: BND-1_AC-8
 pub fn status(source: Source, options: &Options) -> Result<Value> {
     let setup = setup(source, options)?;
     to_json(&setup.status(&options.harnesses).map_err(msg)?)
@@ -176,17 +176,15 @@ pub fn status(source: Source, options: &Options) -> Result<Value> {
 /// The edits of `options.harnesses`, or of the installed harnesses when the
 /// options name none: for each file edited by hand, the text that `install`
 /// would write and the text found.
-// sokf-implements: BND-1_AC-5
 pub fn edits(source: Source, options: &Options) -> Result<Value> {
     let setup = setup(source, options)?;
     serde_json::to_value(setup.edits(&options.harnesses).map_err(msg)?).map_err(msg)
 }
 
 /// Write `text` as the project's own beside the tool's block in each file of
-/// an installed harness's instructions (KIT-27), and return `{report}`, a
+/// an installed harness's instructions, and return `{report}`, a
 /// report for the tool to print unchanged. It acts on the installed
 /// harnesses, so it refuses options that give `harnesses` or `force`.
-// sokf-implements: BND-1_AC-6
 pub fn keep_instructions(source: Source, text: &str, options: &Options) -> Result<Value> {
     if !options.harnesses.is_empty() {
         return Err(
@@ -228,12 +226,10 @@ pub struct FollowOptions {
     pub home: Option<PathBuf>,
 }
 
-/// Run the library's `follow` (`KIT-28`), and return `{report, exit, kept}`.
+/// Run the library's `follow`, and return `{report, exit, kept}`.
 /// A refusal, or options that don't parse, gives a report with the exit code
 /// 2, never an error. `kept` is then false when the options have a text to
 /// keep or `serde_json` can't read them, and null otherwise.
-// sokf-implements: BND-1_AC-7
-// sokf-implements: BND-1_AC-9
 pub fn follow(tool: &str, options: &str) -> Value {
     let refused = |e: String| {
         json!({
@@ -297,28 +293,41 @@ fn harness_event(
 }
 
 /// The hook contract's input for `harness`'s input `text` at `event`. A
-/// `text` that doesn't parse gives an input with only the event and the
-/// harness.
-// sokf-implements: BND-2_AC-1
+/// `text` that doesn't parse gives an input with only the event, the harness,
+/// and the cause, as `parse_error`.
 pub fn parse_hook(harness: &str, event: &str, text: &str) -> Result<Value> {
-    let (h, e) = harness_event(harness, event)?;
-    let input = HookInput::parse(h.as_ref(), e, text)
-        .unwrap_or_else(|_| HookInput::new(h.id(), e, Value::Null));
-    Ok(wire::input_json(h.as_ref(), &input))
+    Ok(read_hook(harness, event, text)?["input"].take())
 }
 
-// sokf:begin answer-hook
+/// What a hook command does with `harness`'s input `text` at `event`:
+/// `{input, denial}`. `input` is the result of [`parse_hook`]. `denial` is null,
+/// or, for a `text` that doesn't parse at an event that a hook can deny, what
+/// the command writes instead of asking the tool: `{stdout, stderr, exit}`.
+pub fn read_hook(harness: &str, event: &str, text: &str) -> Result<Value> {
+    let (h, e) = harness_event(harness, event)?;
+    let input = HookInput::read(h.as_ref(), e, text.as_bytes());
+    let denial = match input.denial(h.as_ref()) {
+        Some(answer) => Some(output(&h.answer(e, &answer).map_err(msg)?)),
+        None => None,
+    };
+    Ok(json!({ "input": wire::input_json(h.as_ref(), &input), "denial": denial }))
+}
+
+/// `out` as the bindings return it: `{stdout, stderr, exit}`.
+fn output(out: &Output) -> Value {
+    json!({ "stdout": format!("{}\n", out.stdout), "stderr": out.stderr, "exit": out.exit })
+}
+
 /// What a hook command writes for `answer`, Claude Code's answer JSON as
 /// text, read as the output of a hook that exits with 0:
 /// `{stdout, stderr, exit}`.
-/// Claude Code gets the answer unchanged. Another harness gets the answer
-/// in its own form, with a note on `stderr` for each part that the harness
-/// can't express.
-// sokf-implements: BND-2_AC-2
-// sokf-implements: BND-2_AC-3
+/// Claude Code gets the answer as it is, except that U+FFFD replaces each half of
+/// a surrogate pair. Another harness gets the answer in its own form, with a note
+/// on `stderr` for each part that the harness can't express. This doesn't call the library's `emit`, which writes to the
+/// process's streams, because a binding returns the output to its caller.
 pub fn answer_hook(harness: &str, event: &str, answer: &str) -> Result<Value> {
     let (h, e) = harness_event(harness, event)?;
-    let value: Value = serde_json::from_str(answer).map_err(|e| format!("hook answer: {e}"))?;
+    let value = wire::parse_answer_json(answer).map_err(|e| format!("hook answer: {e}"))?;
     if !value.is_object() {
         return Err("hook answer: not a JSON object".into());
     }
@@ -341,17 +350,10 @@ pub fn answer_hook(harness: &str, event: &str, answer: &str) -> Result<Value> {
     });
     let out = out.map_err(msg)?;
     let stderr: String = notes.concat() + out.stderr.as_deref().unwrap_or_default();
-    Ok(json!({
-        "stdout": format!("{}\n", out.stdout),
-        "stderr": (!stderr.is_empty()).then_some(stderr),
-        "exit": out.exit,
-    }))
+    Ok(output(&out.stderr((!stderr.is_empty()).then_some(stderr))))
 }
-// sokf:end answer-hook
 
 /// The JSON Schema of `contract`.
-// sokf-implements: BND-3_AC-1
-// sokf-implements: BND-3_AC-2
 pub fn schema(contract: &str) -> Result<Value> {
     Ok(match contract {
         "manifest" => Manifest::schema(),

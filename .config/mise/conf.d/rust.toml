@@ -1,5 +1,4 @@
-# The tasks were tried with mise 2026.11.4, the release pinned by setup-tools and the
-# dev container.
+# The tasks were tried with mise 2026.11.4.
 min_version = "2026.11.4"
 
 [settings]
@@ -24,8 +23,8 @@ run = "cargo deny check advisories"
 
 # A test task with --coverage, such as `mise run test --coverage`, runs this task after
 # its tests. The task prints the line coverage of each crate of the workspace, counted
-# over the crate's own lines alone, and writes the HTML report. It leaves out each crate
-# that sets `[package.metadata.coverage] skip = true` in its Cargo.toml.
+# over the crate's own lines alone, and writes the HTML report, unless no test binary
+# contains code to measure. It leaves out each crate that sets `[package.metadata.coverage] skip = true` in its Cargo.toml.
 [tasks."coverage:report:rust"]
 hide = true
 run = "node .config/mise/scripts/rust-coverage-report.mts"
@@ -74,14 +73,15 @@ run = "node .config/mise/scripts/rust-tests.mts fast"
 
 [tasks."test:fast:rust-scripts"]
 hide = true
-run = "node .config/mise/scripts/pack-tests.mts @six5536/rust .config/mise/scripts/rust-lints-check.test.mts .config/mise/scripts/rust-coverage-report.test.mts .config/mise/scripts/rust-tests.test.mts .config/mise/scripts/rust-every-feature.test.mts .config/mise/scripts/rust-publish.test.mts"
+run = "node .config/mise/scripts/test-tiers/pack-tests.mts @six5536/rust .config/mise/scripts/rust-lints-check.test.mts .config/mise/scripts/rust-coverage-report.test.mts .config/mise/scripts/rust-tests.test.mts .config/mise/scripts/rust-every-feature.test.mts .config/mise/scripts/rust-clean.test.mts .config/mise/scripts/rust-publish.test.mts .config/mise/scripts/rust-version.test.mts"
 
 [tasks."test:slow:rust"]
 hide = true
 run = "node .config/mise/scripts/rust-tests.mts slow"
 
 # Runs the doc tests, which nextest doesn't run, with the crates and the features of the
-# other tiers, so that the doc tests share the build of the tests.
+# other tiers, so that the doc tests share the build of the tests. The task passes without
+# a run of cargo where no crate has a library whose doc tests cargo can run.
 [tasks."test:doc:rust"]
 hide = true
 run = "node .config/mise/scripts/rust-every-feature.mts test --doc"
@@ -112,10 +112,10 @@ run = "node .config/mise/scripts/rust-version.mts list"
 hide = true
 run = "node .config/mise/scripts/rust-publish.mts"
 
-[tasks."rust:publish:needed"]
+[tasks."publish:needed:rust"]
 hide = true
 run = "node .config/mise/scripts/rust-publish.mts needed"
 
-[tasks."prune:rust"]
+[tasks."clean:rust"]
 hide = true
-run = "node .config/mise/scripts/rust-prune.mts"
+run = "node .config/mise/scripts/rust-clean.mts"

@@ -30,7 +30,6 @@ impl Run {
     /// locations that the harness gives for the file without the tool's
     /// entries, because an entry can add a file to those that the harness
     /// loads.
-    // sokf-implements: KIT-19_AC-11
     pub(super) fn reads_without(&self, m: &Member, item: Item, part: &Part) -> Result<Reads> {
         let Kind::Merge { file, .. } = &part.kind else {
             return Ok(Reads::always([part.location()]));

@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "AHA hook input",
-  "description": "Claude Code's hook input, in every harness, with the added fields `harness` and `tool_kind`.",
+  "description": "Claude Code's hook input, in every harness, with the added fields `harness`, `tool_kind`, and `parse_error`.",
   "type": "object",
   "properties": {
     "hook_event_name": {
@@ -71,6 +71,10 @@
         "mcp",
         "other"
       ]
+    },
+    "parse_error": {
+      "type": "string",
+      "description": "why the harness's input, or the part of it with the tool call's arguments, doesn't parse, when it doesn't"
     }
   },
   "required": [

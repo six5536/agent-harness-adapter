@@ -55,5 +55,11 @@ harness's input as Claude Code's and writes your answer in the harness's form.
 
 <Snippet code={hook} region="hook" lang="python" title="hook.py" />
 
-`parse_hook` and `answer_hook` do the two halves separately. Errors raise
-`ValueError` with the library's message.
+`run_hook` denies an input that doesn't parse without a call of `decide` (see
+[the hook contract](/agent-harness-adapter/reference/hook-contract/#an-input-that-doesnt-parse)).
+`parse_hook` and `answer_hook` do the two halves separately. A hook that uses
+them must itself deny an input with the key `parse_error`. To get the text for
+`parse_hook`, call `sys.stdin.buffer.read().decode("utf-8", errors="replace")`.
+In most locales, `sys.stdin.read()` raises an error for a byte that isn't UTF-8,
+and the agent can then run the tool call. Errors raise `ValueError` with the
+library's message.

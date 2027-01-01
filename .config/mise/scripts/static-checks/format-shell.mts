@@ -10,8 +10,11 @@
 // Usage: format-shell.mts write|check
 
 import process from "node:process";
-import { MAX_CHARS, isRegularFile, runOnShellFiles, spawnRunner } from "./lib/shell-files.mts";
-import type { Runner } from "./lib/shell-files.mts";
+import { catalogue } from "../lib/catalogue.mts";
+import { MAX_CHARS, isRegularFile, runOnShellFiles, spawnRunner } from "../lib/shell-files.mts";
+import type { Runner } from "../lib/shell-files.mts";
+
+export const t = catalogue({ usage: "usage: format-shell.mts write|check" });
 
 export type Mode = "write" | "check";
 
@@ -32,7 +35,7 @@ export function formatShell(
 if (import.meta.main) {
   const mode = process.argv[2];
   if (process.argv.length !== 3 || (mode !== "write" && mode !== "check")) {
-    console.error("Usage: format-shell.mts write|check");
+    console.error(t("usage"));
     process.exit(2);
   }
   process.exitCode = formatShell(spawnRunner, mode);

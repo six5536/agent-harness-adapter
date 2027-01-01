@@ -1,5 +1,6 @@
 //! The notes for an agent that loads only the first of several instructions
-//! files, such as OpenCode, Kilo Code, and Pi.
+//! files, such as OpenCode, Kilo Code, and Pi. The library gives only notes, and
+//! moves no text, because each text has one owner that writes it.
 
 use std::path::Path;
 
@@ -7,6 +8,7 @@ use crate::{
     common::lost_note,
     fs::place,
     harness::{Context, Markers, Scope},
+    jsonc::without_mark,
     manifest::OwnSetup,
 };
 
@@ -27,9 +29,6 @@ pub(crate) struct FirstFile<'a> {
 /// isn't the source of these instructions, and one about each other tool with
 /// a block. `before` and `after` are those of
 /// [`Harness::lost_blocks`](crate::harness::Harness::lost_blocks).
-// sokf-implements: HAR-14_AC-16
-// sokf-implements: HAR-14_AC-17
-// sokf-implements: HAR-14_AC-20
 pub(crate) fn lost(
     cx: &Context,
     agent: &FirstFile,
@@ -97,7 +96,6 @@ fn is_reference(tool: &str, text: &str) -> bool {
 /// count, and neither does a line that is only a reference to a file, because
 /// no agent of this module follows it. In `has`, the lines can also be in a
 /// tool's block, such as a copy of the source.
-// sokf-implements: HAR-14_AC-20
 fn loses_own_text(had: &str, has: &str) -> bool {
     let is_text = |l: &&str| {
         let is_reference = l.starts_with('@') && !l.contains(char::is_whitespace);
@@ -105,7 +103,8 @@ fn loses_own_text(had: &str, has: &str) -> bool {
     };
     let had = Markers::without_blocks(had);
     let own: Vec<&str> = had.lines().map(str::trim).filter(is_text).collect();
-    let now: Vec<&str> = has.lines().map(str::trim).filter(is_text).collect();
+    let now = without_mark(has).lines();
+    let now: Vec<&str> = now.map(str::trim).filter(is_text).collect();
     !own.is_empty() && !now.windows(own.len()).any(|lines| lines == own)
 }
 
@@ -147,8 +146,6 @@ mod tests {
     }
 
     // An agent loses only what the new file doesn't have.
-    // sokf-tests: HAR-14_AC-16
-    // sokf-tests: HAR-14_AC-17
     #[test]
     fn a_block_in_the_new_file_is_not_lost() {
         let had = format!("Mine.\n{0}{0}{1}", block("pakf"), block("t"));
@@ -161,13 +158,13 @@ mod tests {
         assert_eq!(notes("agents", "Mine.\n", "New.\n"), [""; 0]);
     }
 
-    // sokf-tests: HAR-14_AC-20
     #[test]
     fn only_text_that_the_new_file_lacks_is_lost() {
         let own = format!("# A\r\n\r\n{}@AGENTS.md\r\n@you be kind\r\n", block("t"));
         assert!(loses_own_text(&own, "New.\n"));
         assert!(loses_own_text(&own, "# A\nNew.\n@you be kind\n"));
         assert!(!loses_own_text(&own, "New.\n\n# A\n@you be kind\n"));
+        assert!(!loses_own_text("# A\n", "\u{feff}# A\n"));
         for none in ["", " \n", "@AGENTS.md\n", &block("t")] {
             assert!(!loses_own_text(none, "New.\n"), "{none}");
         }

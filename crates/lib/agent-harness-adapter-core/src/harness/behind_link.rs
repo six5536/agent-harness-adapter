@@ -155,8 +155,6 @@ impl Run {
     /// out a place outside the limit of a project's config, because the run
     /// can't write there, and because a commit of the record would publish a
     /// path on the user's machine.
-    // sokf-implements: KIT-7_AC-9
-    // sokf-implements: KIT-7_AC-10
     pub(super) fn places(&self, part: &Part) -> BTreeMap<String, String> {
         let at = part.location();
         let files = files_of(part).into_iter();
@@ -187,7 +185,6 @@ impl Run {
     /// the mark, even in a forced run. `false` for a file outside the limit of
     /// a project's config, and for one that can be the user's own whatever the
     /// record lists ([`Run::limit_at`]). `link` is the path of the link.
-    // sokf-implements: KIT-22_AC-26
     pub(super) fn owns_target(&self, link: &Path) -> bool {
         self.limit_at(link, &real(link)).is_none() && self.has_mark(link)
     }
@@ -228,7 +225,6 @@ impl Run {
     ///
     /// Any other file can be the user's, so it gets no mark, even when the run
     /// changes its content.
-    // sokf-implements: KIT-7_AC-14
     pub(super) fn mark_written(&self, plan: &Plan, record: &mut Record) {
         let written = |path: &Path, rel: &str| {
             let text = existing_text(plan, path).ok().flatten()?;
@@ -358,7 +354,6 @@ impl Run {
     /// ([`Run::mark_by_path`]). Keeps the uncorrected record in `stored`, so
     /// that an install or an uninstall saves the corrections even when it
     /// changes nothing else.
-    // sokf-implements: KIT-7_AC-16
     pub(super) fn drop_old_places(&mut self) {
         let mut record = self.record.clone();
         let listed = self.listed_entries();
@@ -426,7 +421,6 @@ impl Run {
     /// user's own, whatever the record lists. A file with a text that the tool
     /// declares for the place, for any harness of the run, isn't such a file,
     /// because the integration gives that text, and not only the record.
-    // sokf-implements: KIT-30_AC-39
     pub(super) fn is_unproven_file(&self, name: &str, location: &str, rel: &str) -> bool {
         self.limit_of_file(name, location, rel).is_some()
             && !self.has_declared_text(name, &self.file(location, rel))
@@ -446,8 +440,6 @@ impl Run {
     /// other servers, and [`Run::copy_of_value`] sets the marks. In every other
     /// copy of the servers, [`Run::mark_the_users`] sets the marks for the
     /// present place.
-    // sokf-implements: KIT-3_AC-16
-    // sokf-implements: KIT-3_AC-17
     pub(super) fn only_listed(
         &self,
         part: &Part,
@@ -463,7 +455,6 @@ impl Run {
             Some(copy) => self.is_here(copy, rel),
             None => !in_source && !is_former(rel),
         };
-        // sokf-implements: KIT-30_AC-39
         let can_be_users = |rel: &str| self.is_unproven_file(part.name(), location, rel);
         match &part.kind {
             Kind::Files { files, .. } => {
@@ -611,7 +602,6 @@ impl Run {
     /// The warnings about the files of the edited part `e` that are behind a
     /// link ([`Run::behind`]). `uninstall` says whether the run is an
     /// uninstall.
-    // sokf-implements: KIT-3_AC-16
     pub(super) fn behind_warnings(&self, e: &Examined<'_>, uninstall: bool) -> Vec<String> {
         if e.state != State::Edited {
             return Vec::new();
@@ -641,7 +631,6 @@ impl Run {
 
     /// The warnings about the files of `unlinked`, except about a file that
     /// `plan` deletes, such as for the removal of another harness's part.
-    // sokf-implements: KIT-22_AC-27
     pub(super) fn unlinked_warnings(&self, plan: &Plan, unlinked: &[Unlinked]) -> Vec<String> {
         let stays = |u: &&Unlinked| plan.pending(&u.place) != Some(None);
         let text = |u: &Unlinked| {
@@ -659,7 +648,6 @@ impl Run {
     /// The warning about a leftover that a run leaves behind a link to `place`,
     /// because the record doesn't list the leftover there. `path` gives the
     /// leftover: a file, a skill's directory, or an entry with its file.
-    // sokf-implements: KIT-30_AC-21
     fn left_warning(&self, id: &str, part: &str, path: &str, place: &Path) -> String {
         format!(
             "{id}: {} ({part}) is left: the tool no longer writes it, and it leads to {}, where the content might be your own; delete it by hand if you don't need it",
@@ -745,7 +733,6 @@ impl Run {
 mod tests {
     use super::*;
 
-    // sokf-tests: KIT-7_AC-9
     #[test]
     fn a_copy_takes_no_server_from_another_place() {
         let op = MergeOp::array_entry(["servers"], "docs");

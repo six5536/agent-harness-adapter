@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::{
     Error, Result,
     hook::{Answer, Event, HookInput, Output, ToolCall, ToolKind},
+    jsonc,
 };
 
 /// The value of the string field `key` of `raw`, if any.
@@ -16,11 +17,54 @@ pub(crate) fn text(raw: &Value, key: &str) -> Option<String> {
     raw.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
-/// `text` parsed as a JSON object. JSON of any other type gives an empty
-/// object, so that a harness that sends another type never fails the hook.
+/// `text`, sent by a harness or a hook, parsed as JSON. A byte order mark at the
+/// start, which a script on Windows can write before its output, is left out,
+/// because `serde_json` rejects it. Each escape of half of
+/// a surrogate pair, such as `\ud83d`, becomes U+FFFD. JavaScript and Python
+/// write such an escape for text that isn't valid Unicode, and `serde_json`
+/// rejects it. Without these two steps, the library would deny a tool call that
+/// a hook allows, and would miss a hook's answer that denies one.
+pub(crate) fn json(text: &str) -> serde_json::Result<Value> {
+    let text = jsonc::without_mark(text);
+    serde_json::from_str(text).or_else(|_| serde_json::from_str(&without_half_pairs(text)))
+}
+
+/// The JSON `text` with U+FFFD for each escape of half of a surrogate pair.
+fn without_half_pairs(text: &str) -> String {
+    let unit = |s: &str| u16::from_str_radix(s.strip_prefix("\\u")?.get(..4)?, 16).ok();
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('\\') {
+        let (before, escape) = rest.split_at(at);
+        out.push_str(before);
+        let next = escape.get(6..).and_then(unit);
+        let len = match (unit(escape), next) {
+            (Some(0xD800..=0xDBFF), Some(0xDC00..=0xDFFF)) => 12,
+            (Some(0xD800..=0xDFFF), _) => {
+                out.push(char::REPLACEMENT_CHARACTER);
+                rest = &escape[6..];
+                continue;
+            }
+            // The backslash and the character that it escapes, which can be
+            // another backslash.
+            _ => escape.chars().take(2).map(char::len_utf8).sum(),
+        };
+        out.push_str(&escape[..len]);
+        rest = &escape[len..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// `text` parsed as a JSON object. JSON of any other type is an error, because a
+/// hook that got an empty object instead would have no tool call to check.
 pub(crate) fn raw_object(text: &str) -> serde_json::Result<Value> {
-    let raw: Value = serde_json::from_str(text)?;
-    Ok(if raw.is_object() { raw } else { json!({}) })
+    let raw = json(text)?;
+    if raw.is_object() {
+        Ok(raw)
+    } else {
+        Err(serde::de::Error::custom("expected a JSON object"))
+    }
 }
 
 /// `text` read as the input of the Claude family, from the fields
@@ -166,8 +210,28 @@ mod tests {
         assert_eq!(i.agent_type.as_deref(), Some("Explore"));
         assert!(i.continuing);
         assert!(parse("c", Event::Stop, "nope", kind, "x").is_err());
-        let i = parse("c", Event::Stop, "[]", kind, "x").unwrap();
-        assert_eq!(i.raw, json!({}));
+        let e = parse("c", Event::Stop, "[]", kind, "x").unwrap_err();
+        assert_eq!(e.to_string(), "expected a JSON object");
+    }
+
+    #[test]
+    fn half_of_a_surrogate_pair_becomes_a_replacement_character() {
+        for (text, want) in [
+            (r#"["rm \ud83d"]"#, json!(["rm \u{FFFD}"])),
+            (
+                r#"["\uDE00\ud83d\ud83d\ude00é\n"]"#,
+                json!(["\u{FFFD}\u{FFFD}😀é\n"]),
+            ),
+            (
+                r#"{"\ud83dx": "\\ud83d\\\ud83d"}"#,
+                json!({"\u{FFFD}x": "\\ud83d\\\u{FFFD}"}),
+            ),
+        ] {
+            assert_eq!(json(text).unwrap(), want, "{text}");
+        }
+        for text in ["nope", r#"["\ud83d"#, r#"["\ud83"]"#, r#"["\"#, r#"["\é"]"#] {
+            assert!(json(text).is_err(), "{text}");
+        }
     }
 
     #[test]

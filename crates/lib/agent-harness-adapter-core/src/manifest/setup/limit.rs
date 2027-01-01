@@ -1,4 +1,4 @@
-//! The limit of the setup of a project's config (`KIT-32`): the search for the
+//! The limit of the setup of a project's config: the search for the
 //! project's repository, the check of the config itself and of a migration into
 //! the project's sources, and the check of the install that follows a migration.
 
@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 
 use super::{Change, Setup};
 use crate::{
-    Result,
-    fs::place,
+    Error, Item, Result,
+    fs::{leads_through, own_place, place, shown},
     harness::{Access, Bounds, Force, Role, Scope, is_unchanged},
     manifest::trust::{self, Distrust},
 };
@@ -16,12 +16,11 @@ use crate::{
 /// config, and, for a tool's own setup, the limit of the leftovers that a run
 /// removes. The user scope has none, because the config and the record there are
 /// the user's own.
-// sokf-implements: KIT-32_AC-8
 pub(crate) fn bounds(scope: Scope, root: &Path, home: &Path) -> Option<Bounds> {
     (scope != Scope::User).then(|| {
         let start = place(root).unwrap_or_else(|| root.to_path_buf());
         bounds_from(&start, root, home, &|dir, path| {
-            trust::why_untrusted(&start, Some(home), dir, path)
+            trust::why_not_project(&start, Some(home), dir, path)
         })
     })
 }
@@ -32,8 +31,6 @@ pub(crate) fn bounds(scope: Scope, root: &Path, home: &Path) -> Option<Bounds> {
 /// not to trust the `.git`. `start` is `root` with every link resolved. The
 /// search doesn't go on above a `.git` that isn't trusted, because the limit of a
 /// clone inside another repository could then be the outer repository.
-// sokf-implements: KIT-32_AC-2
-// sokf-implements: KIT-32_AC-15
 fn bounds_from(start: &Path, root: &Path, home: &Path, distrust: &Distrust) -> Bounds {
     let git = Path::new(".git");
     let nearest = trust::below_home(start, Some(home)).find(|d| d.join(git).exists());
@@ -51,7 +48,6 @@ impl Setup {
     ///
     /// [`OutsideRepository`](crate::Error::OutsideRepository) when the place
     /// is outside the setup's limit.
-    // sokf-implements: KIT-32_AC-3
     pub(super) fn config_place(&self, change: &Change) -> Result<Option<PathBuf>> {
         let Some(config) = &self.config else {
             return Ok(None);
@@ -78,9 +74,9 @@ impl Setup {
     /// [`OutsideRepository`](crate::Error::OutsideRepository) when the
     /// migration or the install would change a file outside the limit,
     /// [`OutsideSource`](crate::Error::OutsideSource) when it would copy the
-    /// content of one, and each refusal of the install.
-    // sokf-implements: AHA-9_AC-10
-    // sokf-implements: AHA-9_AC-19
+    /// content of one, [`File`](crate::Error::File) when the migration would
+    /// change or delete a file that the config gives for a text, and each refusal
+    /// of the install.
     pub fn check_migration(
         &self,
         change: &Change,
@@ -89,6 +85,7 @@ impl Setup {
         moved: &[PathBuf],
         copied: &[PathBuf],
     ) -> Result<()> {
+        self.check_given(writes, moved)?;
         let mut after = self.clone();
         if let Some(bounds) = &self.bounds {
             for (path, text) in writes {
@@ -113,6 +110,46 @@ impl Setup {
         after.tool.manifest.set_integration(self.scope, integration);
         after.check_install(change, force)
     }
+
+    /// Refuses a migration that changes or deletes a file whose text the config
+    /// gives at any scope, such as the prompt of a command in
+    /// `{ file = ".claude/agents/a.md" }`, because the config would then fail to
+    /// load, or give another text. A source only gets more text, so it can change.
+    fn check_given(&self, writes: &[(PathBuf, Option<String>)], moved: &[PathBuf]) -> Result<()> {
+        let manifest = &self.tool.manifest;
+        let scopes = [Scope::Project, Scope::User, Scope::Local].into_iter();
+        let given = scopes.flat_map(|scope| manifest.integration(scope).given_paths());
+        let given: Vec<(&Path, [Option<PathBuf>; 2])> =
+            given.map(|p| (p, [own_place(p), place(p)])).collect();
+        if given.is_empty() {
+            return Ok(());
+        }
+        let integration = manifest.integration(self.scope);
+        let sources = Item::ALL.into_iter().filter_map(|i| integration.source(i));
+        let sources = sources.chain(integration.missing());
+        let sources: Vec<PathBuf> = sources.filter_map(|s| place(&s.path)).collect();
+        let is_source = |path: &Path| {
+            place(path).is_some_and(|at| sources.iter().any(|source| at.starts_with(source)))
+        };
+        let changed = writes.iter().map(|(path, _)| path);
+        let changed = changed.filter(|path| !is_source(path));
+        for path in changed.chain(moved) {
+            let at = own_place(path);
+            let is_link = path.is_symlink();
+            let mut given = given.iter();
+            if given.any(|(p, places)| places.contains(&at) || is_link && leads_through(p, path)) {
+                let root = self.config().map_or(Path::new(""), |c| &c.root);
+                return Err(Error::file(
+                    self.shown(),
+                    format!(
+                        "takes a text from {}, which the migration would change or move: give the text in another file, and then migrate again",
+                        shown(root, path)
+                    ),
+                ));
+            }
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -127,7 +164,6 @@ mod tests {
         bounds(Scope::Project, root, home).unwrap()
     }
 
-    // sokf-tests: KIT-32_AC-2
     #[test]
     fn the_repository_is_the_nearest_below_the_home_directory() {
         let home = temp_dir("limit");
@@ -157,8 +193,6 @@ mod tests {
     }
 
     // A caller can give an empty path for the working directory.
-    // sokf-tests: KIT-32_AC-1
-    // sokf-tests: KIT-32_AC-2
     #[test]
     fn an_empty_root_is_the_working_directory() {
         let home = temp_dir("limit-empty");
@@ -172,8 +206,6 @@ mod tests {
         fs::remove_dir_all(&home).unwrap();
     }
 
-    // sokf-tests: KIT-32_AC-15
-    // sokf-tests: KIT-32_AC-16
     #[test]
     fn a_planted_git_does_not_widen_the_limit() {
         let dir = fs::canonicalize(temp_dir("limit-planted")).unwrap();

@@ -8,16 +8,25 @@
 //! <https://learn.chatgpt.com/docs/agent-configuration/subagents>
 //! (checked 2026-10-06, and again on 2026-12-08 for a sub-agent's start and
 //! stop).
+//!
+//! Codex skips a hooks file that begins with a byte order mark, with a warning,
+//! as its `codex-rs/hooks/src/engine/discovery.rs` shows, and finds no frontmatter
+//! in a `SKILL.md` that begins with one, as its `codex-rs/skills/src/parser.rs`
+//! shows (both checked 2027-01-01).
+
+use std::{collections::BTreeSet, path::Path};
 
 use serde_json::{Value, json};
 
 use crate::{
     Result,
     common::{
+        mark_warning,
         parts::{self, GroupHooks},
         protocol, toml_out,
     },
-    harness::{Context, FolderVariable, Harness, Part, PartResult, Reads, Scope},
+    fs::{read_text, shown},
+    harness::{Context, FolderVariable, Harness, Part, PartResult, Reads, Remarks, Scope, State},
     hook::{Answer, Event, HookInput, Output, ToolCall, ToolKind, claude_names},
     integration::{Background, Integration, Item, McpServer, Transport},
 };
@@ -33,7 +42,6 @@ const ID: &str = "codex";
     clippy::unnecessary_wraps,
     reason = "`GroupHooks::event` takes this shape, as some harnesses lack an event"
 )]
-// sokf-implements: HAR-2_AC-3
 fn event_name(event: Event) -> Option<&'static str> {
     Some(match event {
         Event::SessionStart => "SessionStart",
@@ -73,7 +81,6 @@ const LAYOUT: GroupHooks = GroupHooks {
 };
 
 /// An MCP server as a `[mcp_servers.<name>]` table.
-// sokf-implements: HAR-2_AC-5
 fn mcp_table(s: &McpServer) -> Value {
     match s.transport() {
         Transport::Stdio { .. } => s.to_json(),
@@ -96,16 +103,15 @@ fn location(item: Item, cx: &Context) -> Option<&'static str> {
         Item::Hooks => ".codex/hooks.json",
         Item::Mcp => ".codex/config.toml",
         Item::Agents => ".codex/agents",
-        // No allowed commands, because the syntax of Codex's rule files isn't
-        // confirmed. No commands, because Codex deprecates them in favour of
-        // skills.
+        // No allowed or denied commands, because the syntax of Codex's rule
+        // files isn't confirmed, and Codex calls them experimental. No
+        // commands, because Codex deprecates them in favour of skills.
         _ => return None,
     })
 }
 
-/// Claude Code's name for a Codex tool (`HAR-15_AC-2`), or `None` for a tool
-/// with no Claude Code name.
-// sokf-implements: HAR-15_AC-2
+/// Claude Code's name for a Codex tool, or `None` for a tool with no Claude
+/// Code name.
 fn claude_name(name: &str) -> Option<&'static str> {
     match name {
         "shell" | "local_shell" | "Bash" => Some("Bash"),
@@ -114,20 +120,45 @@ fn claude_name(name: &str) -> Option<&'static str> {
     }
 }
 
+/// A [`mark_warning`] about each `SKILL.md` that Codex loads for the part `part`:
+/// the source's own file when the part is in place, and otherwise the copy. An
+/// install leaves the mark out of a copy, but someone can add it there later, and
+/// the copy is still current. `after` gives a file's text, as
+/// [`Harness::remarks`] says.
+fn skill_mark_warnings(
+    cx: &Context,
+    integration: &Integration,
+    part: &PartResult,
+    after: &dyn Fn(&str) -> Option<String>,
+) -> Vec<String> {
+    let warning = |at: &str, text: Option<String>| mark_warning(ID, "Codex", at, text.as_deref());
+    if part.in_place {
+        let files = integration.source_files().iter();
+        let files = files.filter(|f| f.item == Item::Skills && f.rel.ends_with("/SKILL.md"));
+        return files
+            .filter_map(|f| {
+                let text = read_text(&f.path).ok().flatten();
+                warning(&shown(&cx.root, &f.path), text)
+            })
+            .collect();
+    }
+    let skills = integration.skills().iter();
+    let files = skills.map(|s| format!("{}/{}/SKILL.md", part.path, s.name()));
+    files.filter_map(|at| warning(&at, after(&at))).collect()
+}
+
 impl Harness for Codex {
     fn id(&self) -> &str {
         ID
     }
 
     /// Every event, a sub-agent's start and stop included.
-    // sokf-implements: HAR-2_AC-3
     fn hook_events(&self) -> &[Event] {
         &Event::ALL
     }
 
     /// Hooks that only run in the background, at every event but the
     /// session's end, where Codex runs each hook as an ordinary one.
-    // sokf-implements: HAR-2_AC-8
     fn background_hooks(&self, event: Event) -> &[Background] {
         match event {
             Event::SessionEnd => &[],
@@ -135,7 +166,6 @@ impl Harness for Codex {
         }
     }
 
-    // sokf-implements: HAR-15_AC-1
     fn program(&self) -> Option<&str> {
         Some("codex")
     }
@@ -144,29 +174,22 @@ impl Harness for Codex {
         claude_names::named(call, claude_name(&call.name))
     }
 
-    // sokf-implements: HAR-2_AC-1
     fn scopes(&self) -> &[Scope] {
         &[Scope::Project, Scope::User]
     }
 
-    // sokf-implements: HAR-18_AC-5
     fn default_user_folder(&self) -> Option<&str> {
         Some(".codex")
     }
 
-    // sokf-implements: HAR-18_AC-1
     fn folder_variables(&self) -> &[FolderVariable] {
         const { &[FolderVariable::new("CODEX_HOME", ".codex")] }
     }
 
-    // sokf-implements: HAR-16_AC-2
     fn used(&self, cx: &Context) -> bool {
         crate::common::used::used(cx, &[".codex"], &[".codex"])
     }
 
-    // sokf-implements: HAR-2_AC-2
-    // sokf-implements: HAR-2_AC-4
-    // sokf-implements: HAR-2_AC-6
     fn render(&self, integration: &Integration, cx: &Context) -> Result<Vec<Part>> {
         let mut out = Vec::new();
         for item in integration.items() {
@@ -207,7 +230,30 @@ impl Harness for Codex {
         protocol::answer(ID, event, event_name(event), answer)
     }
 
-    // sokf-implements: HAR-2_AC-7
+    fn remarks(
+        &self,
+        cx: &Context,
+        integration: &Integration,
+        parts: &[PartResult],
+        after: &dyn Fn(&str) -> Option<String>,
+    ) -> Remarks {
+        let mut out = Remarks::default();
+        let files = parts.iter().filter(|p| p.state != State::Skipped);
+        let files: BTreeSet<&str> = files.map(|p| p.path.as_str()).collect();
+        let skills = parts.iter().filter(|p| p.part == Item::Skills.as_str());
+        let skills = skills.filter(|p| p.state != State::Skipped);
+        let skills = skills.flat_map(|p| skill_mark_warnings(cx, integration, p, after));
+        // Codex's TOML parser skips the mark.
+        let is_json = |at: &&str| Path::new(at).extension().is_some_and(|e| e == "json");
+        out.unreadable = files
+            .into_iter()
+            .filter(is_json)
+            .filter_map(|at| mark_warning(ID, "Codex", at, after(at).as_deref()))
+            .chain(skills)
+            .collect();
+        out
+    }
+
     fn notes(&self, cx: &Context, parts: &[PartResult]) -> Vec<String> {
         let written = |name: &str| parts.iter().any(|p| p.part == name && p.wrote());
         let mut out = Vec::new();
@@ -262,12 +308,7 @@ mod tests {
         Profile::new(Codex.render(&full(), &cx).unwrap())
     }
 
-    // sokf-tests: HAR-2_AC-1
-    // sokf-tests: HAR-2_AC-2
-    // sokf-tests: HAR-2_AC-3
-    // sokf-tests: HAR-2_AC-4
-    // sokf-tests: HAR-2_AC-5
-    // sokf-tests: HAR-2_AC-6
+    // sokf-tests: stories-tool-authors#st-12
     #[test]
     fn renders_every_item_it_takes() {
         let names = |s| -> Vec<String> {
@@ -367,7 +408,6 @@ mod tests {
         );
     }
 
-    // sokf-tests: HAR-2_AC-3
     #[test]
     fn a_subagents_hooks_are_claudes() {
         let i = Integration::new()
@@ -427,7 +467,6 @@ mod tests {
         );
     }
 
-    // sokf-tests: HAR-2_AC-7
     #[test]
     fn notes_after_writes() {
         let cx = Context::new("t", Scope::Project, "/nowhere", None);

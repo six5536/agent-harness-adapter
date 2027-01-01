@@ -27,7 +27,6 @@ fn source(path: Option<String>, json: Option<String>) -> Result<Source> {
 
 /// Install the manifest's integration, with `options` as JSON, and return
 /// the result as JSON.
-// sokf-implements: BND-1_AC-3
 #[napi]
 pub fn install(path: Option<String>, json: Option<String>, options: String) -> Result<String> {
     let o = Options::parse(&options).map_err(err)?;
@@ -67,7 +66,6 @@ pub fn edits(path: Option<String>, json: Option<String>, options: String) -> Res
 
 /// Keep `text` as the project's own beside the tool's block, with `options`
 /// as JSON, and return `{report}`, the report of what it kept, as JSON.
-// sokf-implements: BND-1_AC-6
 #[napi]
 pub fn keep_instructions(
     path: Option<String>,
@@ -81,9 +79,8 @@ pub fn keep_instructions(
         .map_err(err)
 }
 
-/// Follow the project (`KIT-28`), with `options` as JSON, and return
+/// Follow the project, with `options` as JSON, and return
 /// `{report, exit, kept}` as JSON.
-// sokf-implements: BND-1_AC-7
 #[napi]
 pub fn follow(tool: String, options: String) -> String {
     bind::follow(&tool, &options).to_string()
@@ -93,6 +90,14 @@ pub fn follow(tool: String, options: String) -> String {
 #[napi]
 pub fn parse_hook(harness: String, event: String, text: String) -> Result<String> {
     bind::parse_hook(&harness, &event, &text)
+        .map(|v| v.to_string())
+        .map_err(err)
+}
+
+/// The contract's input, and the denial of an input that doesn't parse, as JSON.
+#[napi]
+pub fn read_hook(harness: String, event: String, text: String) -> Result<String> {
+    bind::read_hook(&harness, &event, &text)
         .map(|v| v.to_string())
         .map_err(err)
 }

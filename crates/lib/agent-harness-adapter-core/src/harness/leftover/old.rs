@@ -10,7 +10,12 @@ use std::{
 use same_same::Fingerprint;
 use serde_json::Value;
 
-use super::{Fate, Leftover, Leftovers, Now, Piece, What, copies_of, fate::pieces, usual_part};
+use super::{
+    Fate, Leftover, Leftovers, Now, Piece, What, copies_of,
+    declined::{found_entries, is_value_of},
+    fate::pieces,
+    usual_part,
+};
 use crate::{
     eol::normalise,
     fs::{one_line, read_text, real},
@@ -34,7 +39,6 @@ use crate::{
 /// harness gives the part now, with the entries that the part has now. For a
 /// reference, the copy has only the entry with the source. `None` for a value
 /// that doesn't fit the part, and for an external part.
-// sokf-implements: KIT-30_AC-11
 pub(super) fn old_copy(run: &Run, part: &Part, value: &Recorded) -> Option<PartCopy> {
     let mut entries = match (&part.kind, value) {
         (Kind::Files { .. }, Recorded::Files(_)) | (Kind::Region { .. }, Recorded::One(_)) => {
@@ -73,7 +77,6 @@ pub(super) fn old_copy(run: &Run, part: &Part, value: &Recorded) -> Option<PartC
 /// `value` is the value of the part `name` of `m` in the record. The copy is
 /// at the place that the harness gives the block now. `None` for another
 /// part, and when that file has no block of the tool.
-// sokf-implements: KIT-30_AC-11
 pub(super) fn old_block(run: &Run, m: &Member, name: &str, value: &Recorded) -> Option<PartCopy> {
     if name != Item::Instructions.as_str() {
         return None;
@@ -91,19 +94,14 @@ pub(super) fn old_block(run: &Run, m: &Member, name: &str, value: &Recorded) -> 
 /// `m` in the record. The copy has the tool's entries in the file. When they
 /// don't match `value`, the library treats the tool's hooks as changed by the
 /// user.
-// sokf-implements: KIT-30_AC-11
 pub(super) fn old_hooks(run: &Run, m: &Member, name: &str, value: &Recorded) -> Option<PartCopy> {
     let part = m.whole_hooks.as_ref().filter(|p| p.name() == name)?;
     let mut copy = old_copy(run, part, value)?;
     if let Kind::Merge { ops, .. } = &part.kind {
         let text = read_text(&run.cx.path(&copy.location)).ok().flatten()?;
         let doc = Doc::parse(&copy.location, &text).ok()?;
-        let found: Vec<(&MergeOp, Value)> = ops
-            .iter()
-            .filter_map(|op| Some((op, doc.extract(op).ok()??)))
-            .collect();
-        let values = found.iter().map(|(_, v)| v.clone()).collect();
-        let ours = holds(value, &Found::Entries(values));
+        let found = found_entries(ops.iter(), &doc);
+        let ours = is_value_of(value, &found);
         copy.entries = found
             .iter()
             .map(|(op, v)| match Entry::of(op) {
@@ -131,8 +129,6 @@ pub(super) fn old_hooks(run: &Run, m: &Member, name: &str, value: &Recorded) -> 
 /// - A file whose text is still in the part of any member of the run, or in the
 ///   agents' source ([`has_source`]), because the user then doesn't lose the
 ///   text.
-// sokf-implements: KIT-30_AC-30
-// sokf-implements: KIT-30_AC-37
 pub(super) fn is_old_file(
     run: &Run,
     m: &Member,
@@ -164,7 +160,6 @@ pub(super) fn is_old_file(
 /// source. Two members can have one file through a link, and each can give the
 /// file another form. The part's own file `rel` counts as having the text when
 /// both mean the same, such as after a formatter changed the blank lines.
-// sokf-implements: KIT-30_AC-41
 fn has_source(run: &Run, name: &str, rel: &str, text: &str) -> bool {
     let parts = run.members.iter().filter_map(|m| m.profile.part(name));
     let mut files: Vec<&(String, String)> = Vec::new();
@@ -190,8 +185,6 @@ fn has_source(run: &Run, name: &str, rel: &str, text: &str) -> bool {
 /// the value of its present text, because [`Run::can_be_the_users`] then
 /// decides. A file in [`PartCopy::older`] doesn't count as listed by that
 /// table.
-// sokf-implements: KIT-30_AC-30
-// sokf-implements: KIT-7_AC-12
 fn is_of_an_old_record(run: &Run, copy: &PartCopy, rel: &str, path: &Path) -> bool {
     let is_older = copy.older.contains(rel);
     let Some(text) = read_text(path).ok().flatten() else {
@@ -208,9 +201,10 @@ fn is_of_an_old_record(run: &Run, copy: &PartCopy, rel: &str, path: &Path) -> bo
 }
 
 /// Whether the file part `name` of `m` now has a file at the path `rel` in the
-/// part. `false` when `m` has no such file part.
+/// part. `false` when `m` has no such file part, or when the user declined it.
 fn has_file(m: &Member, name: &str, rel: &str) -> bool {
-    match m.profile.part(name).map(|p| &p.kind) {
+    let part = m.profile.part(name).filter(|_| !m.declines(name));
+    match part.map(|p| &p.kind) {
         Some(Kind::Files { files, .. }) => files.iter().any(|(own, _)| own == rel),
         _ => false,
     }
@@ -239,8 +233,6 @@ fn skill_of<'a>(name: &str, rel: &'a str) -> Option<&'a str> {
 /// files are, even one whose text another skill also contains, such as a
 /// license. Leaves out each file that the part `name` of `m` still has at the
 /// same path.
-// sokf-implements: KIT-30_AC-30
-// sokf-implements: KIT-30_AC-37
 pub(super) fn keep_whole(m: &Member, name: &str, pieces: &mut [Piece]) {
     let old = pieces.iter().filter(|p| p.fate == Fate::Old);
     let dirs: Vec<String> = old
@@ -270,6 +262,8 @@ fn with_old_files(run: &Run, shared: &BTreeMap<(usize, String), Covered>) -> Vec
                     member: i,
                     part: name.clone(),
                     declared: m.profile.part(name).is_some(),
+                    declined: false,
+                    holder: None,
                     here: false,
                     forced: false,
                     pieces: pieces(run, m, &now, name, &copy, false),
@@ -297,7 +291,6 @@ fn with_old_files(run: &Run, shared: &BTreeMap<(usize, String), Covered>) -> Vec
 /// the library wrote. Returns the warnings about the files, because no later run
 /// can give them. `run` is the run of the harnesses that remain, and `shared`
 /// are its shared parts.
-// sokf-implements: KIT-30_AC-30
 pub(in crate::harness) fn forget_old_files(
     run: &Run,
     shared: &BTreeMap<(usize, String), Covered>,
@@ -341,7 +334,6 @@ impl KeptFiles {
     /// The warnings about the files, which are files of the part `e` of
     /// `harness` that can be the user's: one for each skill, and one for each
     /// other file.
-    // sokf-implements: KIT-22_AC-30
     pub(in crate::harness) fn warnings(&self, harness: &str, e: &Examined<'_>) -> Vec<String> {
         let part = e.part.name();
         let text = |place| {
@@ -356,7 +348,6 @@ impl KeptFiles {
     /// `harness` that no later uninstall removes, because the present uninstall
     /// takes the harness out of the record: one for each skill, and one for each
     /// other file.
-    // sokf-implements: KIT-22_AC-31
     pub(in crate::harness) fn forgotten_warnings(
         &self,
         harness: &str,
@@ -417,7 +408,6 @@ fn removable_files<'a>(
 /// ([`Run::is_unproven_file`]). When such a file of a skill stays, or a leftover
 /// of the skill in `left` with the fate [`Fate::Old`], the skill's other files
 /// stay too.
-// sokf-implements: KIT-22_AC-30
 pub(in crate::harness) fn kept_files(
     run: &Run,
     plan: &Plan,
@@ -448,7 +438,6 @@ pub(in crate::harness) fn kept_files(
 /// ([`only_copies`]), because no record then shows that the library wrote them.
 /// `kept` contains the files that can be the user's, with the rest of their
 /// skills.
-// sokf-implements: KIT-22_AC-31
 pub(in crate::harness) fn forgotten_files(
     run: &Run,
     plan: &Plan,
@@ -465,7 +454,6 @@ impl Leftovers {
     /// Takes out the leftovers of the part `e` in each skill of which `kept`
     /// has a file. The whole skill then stays, and the warning about `kept`
     /// gives it.
-    // sokf-implements: KIT-22_AC-30
     pub(in crate::harness) fn keep(&mut self, e: &Examined<'_>, kept: &KeptFiles) {
         let part = e.part.name();
         let skills = kept.0.iter().filter_map(|rel| skill_of(part, rel));
@@ -482,8 +470,6 @@ impl Leftovers {
     /// stay because they can be the user's ([`Fate::Old`]), even where the run
     /// otherwise keeps the recorded value of the part, such as for an edited
     /// part.
-    // sokf-implements: KIT-30_AC-30
-    // sokf-implements: KIT-30_AC-37
     pub(in crate::harness) fn forget_old_files(&self, run: &Run, record: &mut Record) {
         for l in self.list.iter().filter(|l| l.has(Fate::Old)) {
             l.forget_old_files(run, record);
@@ -530,8 +516,6 @@ impl Leftover {
     /// they can be the user's ([`is_old_file`]). When all the recorded files of
     /// a skill stay, one warning gives the skill's directory. Otherwise, each
     /// file gets a warning.
-    // sokf-implements: KIT-30_AC-30
-    // sokf-implements: KIT-30_AC-37
     pub(super) fn old_file_warnings(&self, harness: &str) -> Vec<String> {
         let mut places: Vec<String> = Vec::new();
         for piece in self.pieces.iter().filter(|p| p.fate == Fate::Old) {
@@ -606,7 +590,6 @@ impl Run {
 /// whose block matches the value. When none matches, someone changed the block,
 /// or another harness's install replaced it, and the result is one copy in the
 /// first file with a block of the tool.
-// sokf-implements: KIT-30_AC-11
 pub(super) fn old_blocks(run: &Run, table: &str, name: &str, value: &Recorded) -> Vec<PartCopy> {
     if name != Item::Instructions.as_str() || !run.is_of_a_block(table, value) {
         return Vec::new();

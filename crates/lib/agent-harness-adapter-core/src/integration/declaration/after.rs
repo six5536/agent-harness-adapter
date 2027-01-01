@@ -8,13 +8,19 @@ use crate::{
     Result,
     fs::place,
     hook::HooksFile,
-    integration::{Agent, source},
+    integration::{
+        Agent,
+        one_name::{self, Named},
+        source,
+    },
 };
 
 impl Integration {
     /// The integration as it will be after `writes`, each a path and the text
     /// to write there. The function updates each item read from a source,
-    /// except the MCP servers, and reads and writes no file.
+    /// except the MCP servers, and reads and writes no file. Of the
+    /// written skills or agents with one name, the one that an install will use
+    /// comes last. A migration writes none whose name the source already has.
     ///
     /// # Errors
     ///
@@ -51,10 +57,13 @@ impl Integration {
                     .extend(source::written_skills(&src.path, &texts)?),
                 Item::Agents => {
                     let is_agent = |text: &(&Path, &str)| is_agent(text.0, text.1);
+                    let mut agents = Vec::new();
                     for (rel, text) in texts.into_iter().filter(is_agent) {
-                        out.agents
-                            .push(Agent::from_markdown(text, &src.path.join(rel))?);
+                        let path = src.path.join(rel);
+                        let agent = Agent::from_markdown(text, &path)?;
+                        agents.push(Named::new(path, rel.file_stem(), Agent::name, agent));
                     }
+                    out.agents.extend(one_name::in_order(agents));
                 }
                 _ => continue,
             }
@@ -111,7 +120,6 @@ mod tests {
 
     // The result equals the integration read from the files after the writes,
     // for sources that exist before them and for sources that don't.
-    // sokf-tests: AHA-9_AC-10
     #[test]
     fn it_equals_the_integration_read_after_the_writes() {
         let skill = |name: &str| format!("---\nname: {name}\ndescription: d\n---\nBody.\n");
@@ -167,9 +175,35 @@ mod tests {
         }
     }
 
+    #[test]
+    fn the_used_item_of_each_written_name_is_the_one_that_a_read_gives() {
+        let text = |text: &str| format!("---\nname: s\ndescription: d\n---\n{text}\n");
+        for names in [["x", "s", "a"], ["s", "x", "a"], ["y", "x", "z"]] {
+            let dir = temp_dir("after-one-name");
+            let before = read(&dir);
+            let writes: Vec<(PathBuf, String)> = names
+                .iter()
+                .flat_map(|n| {
+                    let skill = dir.join("skills").join(n).join("SKILL.md");
+                    let agent = dir.join("agents").join(format!("{n}.md"));
+                    [(skill, text(n)), (agent, text(n))]
+                })
+                .collect();
+            let texts = writes.iter().map(|(p, t)| (p.as_path(), t.as_str()));
+            let after = before.after(&texts.collect::<Vec<_>>()).unwrap();
+            for (path, text) in &writes {
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, text).unwrap();
+            }
+            let read = read(&dir);
+            assert_eq!(after.skills, read.skills);
+            assert_eq!(after.agents, read.agents);
+            fs::remove_dir_all(&dir).unwrap();
+        }
+    }
+
     // A migration can write a new item through a link whose target doesn't
     // exist, and a source can be the directory that will contain that target.
-    // sokf-tests: AHA-9_AC-10
     #[cfg(unix)]
     #[test]
     fn an_item_is_found_through_its_own_link() {

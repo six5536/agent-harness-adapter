@@ -18,7 +18,6 @@
 
 # The worklogs of the sessions that run workers, and the worklog store's
 # registration with sokf, written by `mise run setup`.
-# sokf-implements: six5536/project-core:#watch-3_ac-3
 /.worklog/
 /.sokf/roots.d/worklog.toml
 

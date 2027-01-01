@@ -18,6 +18,7 @@ use crate::{
         part::Kind,
         write::{Plan, is_unchanged, resolved},
     },
+    jsonc::without_mark,
 };
 
 /// Makes every check of [`install`](super::install()), and writes nothing, so
@@ -41,8 +42,6 @@ pub(super) fn existing_text(plan: &Plan, path: &Path) -> Result<Option<String>> 
 
 /// Plans the permission to execute for the files of the current part `e` that
 /// lack it, and returns whether there are any.
-// sokf-implements: KIT-4_AC-11
-// sokf-implements: KIT-4_AC-12
 pub(super) fn plan_permissions(run: &Run, plan: &mut Plan, e: &Examined<'_>) -> bool {
     let at = run.cx.path(&e.path);
     for rel in &e.not_executable {
@@ -55,8 +54,6 @@ pub(super) fn plan_permissions(run: &Run, plan: &mut Plan, e: &Examined<'_>) -> 
 /// entry that has the content of another harness's part. Refuses a text that
 /// the setup can't copy, and a write of a text into its own file, except that a
 /// file of a file part stays unwritten when only its line ends would change.
-// sokf-implements: KIT-4_AC-7
-// sokf-implements: KIT-7_AC-1
 pub(super) fn plan_part(run: &Run, plan: &mut Plan, e: &Examined<'_>, forced: bool) -> Result<()> {
     let fs_path = run.cx.path(&e.path);
     match &e.part.kind {
@@ -80,7 +77,6 @@ pub(super) fn plan_part(run: &Run, plan: &mut Plan, e: &Examined<'_>, forced: bo
                 if earlier.is_none_or(|t| !same_text(&rel, &t, &text)) {
                     plan.keep_permissions(&path);
                 }
-                // sokf-implements: KIT-4_AC-10
                 if run.lacks_permission(e.part, &e.path, &rel) {
                     plan.make_executable(path.clone());
                 }
@@ -138,9 +134,6 @@ pub(super) struct Unlinked {
 /// still goes, as [`remove_part_file`] says. `now` has the parts that stay.
 /// Returns each [`Unlinked`] file, or `None` when the part can't be removed: an
 /// external part that its tool can't remove.
-// sokf-implements: KIT-22_AC-1
-// sokf-implements: KIT-22_AC-2
-// sokf-implements: KIT-22_AC-22
 pub(super) fn plan_removal(
     run: &Run,
     plan: &mut Plan,
@@ -207,9 +200,6 @@ pub(super) fn leaves_files(run: &Run, plan: &Plan, e: &Examined<'_>) -> bool {
 /// when the path of a file that stays leads through that link. Returns the
 /// place of the file when the file stays only because [`Run::owns_target`] is
 /// false.
-// sokf-implements: KIT-22_AC-26
-// sokf-implements: KIT-22_AC-28
-// sokf-implements: KIT-32_AC-6
 pub(super) fn remove_part_file(
     run: &Run,
     plan: &mut Plan,
@@ -256,14 +246,15 @@ fn remove_file(plan: &mut Plan, path: PathBuf) {
 }
 
 /// Plans the removal of the tool's block from the file at `path`. When the file
-/// contains nothing else, [`Plan::empty`] says what happens to it.
+/// contains nothing else, or only a byte order mark, [`Plan::empty`] says what
+/// happens to it.
 pub(super) fn remove_block(plan: &mut Plan, markers: &Markers, path: PathBuf) -> Result<()> {
     let Some(text) = existing_text(plan, &path)? else {
         plan.delete_emptied(path);
         return Ok(());
     };
     match markers.remove(&text) {
-        Some(out) if out.trim().is_empty() => plan.empty(path, out),
+        Some(out) if without_mark(&out).trim().is_empty() => plan.empty(path, out),
         Some(out) => plan.set(path, out),
         None => plan.delete_emptied(path),
     }
@@ -308,8 +299,6 @@ pub(super) fn remove_entries(
 /// because it can be the user's own. Neither does an entry that the record's
 /// match finds there at a hook event, because the run has already removed the
 /// entries that the tool's own match finds.
-// sokf-implements: KIT-22_AC-12
-// sokf-implements: KIT-30_AC-38
 pub(super) fn remove_needed(
     run: &Run,
     plan: &mut Plan,
@@ -347,18 +336,16 @@ pub(super) fn remove_needed(
     Ok(())
 }
 
-/// Whether `e` is a region found current, the kind of part that
-/// `KIT-26_AC-4` puts in place. An edited region stays where it is.
-// sokf-implements: KIT-26_AC-5
+/// Whether `e` is a region found current, the kind of part whose blocks an
+/// install puts in order. An edited region stays where it is.
 pub(super) fn is_current_region(e: &Examined<'_>) -> bool {
     e.state == State::Current && matches!(e.part.kind, Kind::Region { .. })
 }
 
 /// For a current region ([`is_current_region`]) in the file's `text`, which
-/// install puts in place (`KIT-26_AC-4`): the file's new text, and whether
+/// install puts in place: the file's new text, and whether
 /// the blocks move, or else only the opening marker changes. Both install
 /// and status call this function.
-// sokf-implements: KIT-26_AC-4
 pub(super) fn placing(markers: &Markers, text: Option<&str>) -> Option<(String, bool)> {
     let text = text?;
     let placed = markers.place(text)?;

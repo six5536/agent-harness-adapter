@@ -72,9 +72,12 @@ jobs:
         with:
           cache-s3-access-key-id: ${{ secrets.CI_CACHE_S3_ACCESS_KEY_ID }}
           cache-s3-secret-access-key: ${{ secrets.CI_CACHE_S3_SECRET_ACCESS_KEY }}
+      # The job needs no service, so it skips the tasks that start one, those of the service
+      # packs. mise ignores a listed task that the project doesn't have.
       - run: mise run -q setup:ci
         env:
           TASK: publish
+          MISE_TASK_SKIP: setup:ci:postgresql,setup:ci:s3-rustfs
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: dist
@@ -82,7 +85,7 @@ jobs:
       - id: crates
         if: hashFiles('Cargo.lock') != ''
         run: |
-          needed="$(mise run -q rust:publish:needed)"
+          needed="$(mise run -q publish:needed:rust)"
           echo "needed=$needed" >> "$GITHUB_OUTPUT"
       - name: Authenticate to crates.io with trusted publishing
         id: crates-auth

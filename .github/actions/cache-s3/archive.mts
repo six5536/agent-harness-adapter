@@ -21,7 +21,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, join, win32 } from "node:path";
+import { failureCause } from "../../../.config/mise/scripts/lib/failure-cause.mts";
 import type { Context, Env, Result } from "./cache-s3.mts";
+import { t } from "./texts.mts";
 
 // The environment for each program other than the AWS CLI and sccache's server, without the
 // store's keys. Those programs don't need the keys, and mise can run the project's code.
@@ -51,10 +53,13 @@ export type Pipe = (from: Step, to: Step) => Promise<[Result, Result]>;
 function ended(child: ReturnType<typeof spawn>, stderr: { text: string }): Promise<Result> {
   return new Promise((resolve) => {
     child.on("error", (error) => {
-      resolve({ status: null, stdout: "", stderr: error.message });
+      const cause = failureCause({ error, signal: null, status: null });
+      resolve({ status: null, stdout: "", stderr: cause });
     });
-    child.on("close", (status) => {
-      resolve({ status, stdout: "", stderr: stderr.text });
+    child.on("close", (status, signal) => {
+      const { text } = stderr;
+      const cause = status === 0 ? text : failureCause({ stderr: text, signal, status });
+      resolve({ status, stdout: "", stderr: cause });
     });
   });
 }
@@ -108,8 +113,8 @@ export const runPipe: Pipe = (from, to) => {
 };
 
 // The path of the platform's tar: GNU tar on Linux, and bsdtar on macOS and Windows. The
-// full path keeps another tar on the PATH, such as the GNU tar of Git for Windows, from
-// running instead.
+// full path keeps another tar on the PATH from running instead, such as the GNU tar of Git
+// for Windows, which is slow on many small files.
 export function tarProgram(platform: string, env: Env): string {
   return platform === "win32"
     ? win32.join(env.SystemRoot ?? env.windir ?? "C:\\Windows", "System32", "tar.exe")
@@ -405,17 +410,17 @@ export function linkKinds(fullPaths: string[], context: Context): LinkKind[] {
     { cwd: folder, env: plainEnv(context.env) },
   );
   if (run.status !== 0) {
-    throw new Error(`PowerShell couldn't tell the kinds of the links: ${run.stderr.trim()}`);
+    throw new Error(t("linkKindsFailed", { reason: run.stderr.trim() }));
   }
   const kinds: unknown = JSON.parse(run.stdout);
   if (!Array.isArray(kinds) || kinds.length !== fullPaths.length) {
-    throw new Error(`PowerShell told the kinds of the links as ${run.stdout.trim()}`);
+    throw new Error(t("linkKindsUnreadable", { output: run.stdout.trim() }));
   }
   return kinds.map((kind: unknown, index) => {
     if (kind === "junction" || kind === "dir" || kind === "file") {
       return kind;
     }
-    throw new Error(`${fullPaths[index] ?? ""} is a link of the kind ${String(kind)}`);
+    throw new Error(t("unknownLinkKind", { path: fullPaths[index] ?? "", kind: String(kind) }));
   });
 }
 
@@ -432,7 +437,8 @@ function makeLinks(base: string, links: Link[]): string[] {
       symlinkSync(link.target, path, link.kind);
       return [];
     } catch (error) {
-      return [`${link.path}: ${error instanceof Error ? error.message : String(error)}`];
+      const reason = error instanceof Error ? error.message : String(error);
+      return [t("linkNotMade", { path: link.path, reason })];
     }
   });
 }
@@ -451,12 +457,14 @@ function isLink(value: unknown): value is Link {
 }
 
 // Writes an archive of the paths under `base` that restores them exactly, and returns the
-// error that stopped it, or undefined. It never changes the tree. On Linux and macOS, the
-// platform's tar archives each file, folder, and link as it is. On Windows, bsdtar follows a
-// junction as a folder and fails at a junction that leads nowhere. The save therefore gives
-// bsdtar a list of every entry except the links, with recursion off, so that bsdtar neither
-// walks into a junction nor reads a link. The save records the links in a file of the
-// archive.
+// error that stopped it, or undefined. It never changes the tree: if it removed the links
+// while tar ran, a job that ended at that moment would leave the tools broken. On Linux and
+// macOS, the platform's tar archives each file, folder, and link as it is. On Windows, bsdtar
+// follows a junction as a folder and fails at a junction that leads nowhere. The save
+// therefore gives bsdtar a list of every entry except the links, with recursion off, so that
+// bsdtar neither walks into a junction nor reads a link. The save records the links in a file
+// of the archive. Neither 7-Zip nor node-tar can replace bsdtar and the record, because
+// neither restores every kind of link exactly.
 export async function writeArchive(
   context: Context,
   base: string,
@@ -479,7 +487,7 @@ export async function writeArchive(
   // bsdtar reads its list in the code page of the system, not in UTF-8.
   const unlisted = [...entries, ...found].find((path) => !/^[ -~]*$/u.test(path));
   if (unlisted !== undefined) {
-    return `${unlisted} has a name outside printable ASCII, which bsdtar can't read from its list`;
+    return t("notAscii", { path: unlisted });
   }
   const kinds = linkKinds(
     found.map((path) => join(base, path)),
@@ -509,7 +517,6 @@ export async function writeArchive(
 // Extracts an archive into `base` with each mode as it was saved, makes again each link
 // recorded in an archive made on Windows, and returns the error that stopped it, or
 // undefined.
-// sokf-implements: six5536/ci-cache-s3:#cache-3_ac-1
 export async function readArchive(
   context: Context,
   base: string,
@@ -542,14 +549,15 @@ export async function readArchive(
     links = JSON.parse(readFileSync(record, "utf8"));
   } catch (error) {
     rmSync(record, { force: true });
-    return `${linksFile} isn't JSON: ${error instanceof Error ? error.message : String(error)}`;
+    const reason = error instanceof Error ? error.message : String(error);
+    return t("linksNotJson", { file: linksFile, reason });
   }
   rmSync(record);
   if (!Array.isArray(links) || !links.every((link) => isLink(link))) {
-    return `${linksFile} holds no list of links`;
+    return t("linksInvalid", { file: linksFile });
   }
   const broken = makeLinks(base, links);
-  return broken.length === 0 ? undefined : `the links couldn't be made: ${broken.join("; ")}`;
+  return broken.length === 0 ? undefined : t("linksNotMade", { reasons: broken.join("; ") });
 }
 
 // zstd compresses on every core at a low compression level, which favours the time of a job
@@ -564,7 +572,10 @@ export function failure(steps: [Step, Step], results: [Result, Result]): string 
     result.status === 0
       ? []
       : [
-          `${steps[index]?.command ?? ""}: ${result.stderr.trim() || `exit ${String(result.status)}`}`,
+          t("commandFailed", {
+            command: steps[index]?.command ?? "",
+            reason: result.stderr.trim(),
+          }),
         ],
   );
   return errors.length === 0 ? undefined : errors.join("; ");

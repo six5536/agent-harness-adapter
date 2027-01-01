@@ -20,7 +20,7 @@ test("a file under a pack's knowledge store is a document, with or without the l
 });
 
 test("any other file is code", () => {
-  assert.equal(isDocument("/.config/mise/scripts/run-tests.mts"), false);
+  assert.equal(isDocument("/.config/mise/scripts/test-tiers/run-tests.mts"), false);
   assert.equal(isDocument("/knowledge.toml"), false);
   assert.equal(isDocument("knowledge"), false);
   assert.equal(isDocument("/.packs/@six5536/project-core/other.yaml"), false);

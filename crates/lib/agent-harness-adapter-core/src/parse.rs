@@ -10,32 +10,31 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, error::Category};
 use toml_edit::Document;
 
-/// `text`, parsed as JSON of the type `T`, or a message about what is wrong.
-// sokf-implements: KIT-16_AC-2
+use crate::jsonc::without_mark;
+
+/// `text`, parsed as JSON of the type `T`, or a message about what is wrong. A
+/// byte order mark at the start is left out.
 pub(crate) fn json<T: DeserializeOwned>(text: &str) -> Result<T, String> {
-    serde_json::from_str(text).map_err(|e| json_message(&e))
+    serde_json::from_str(without_mark(text)).map_err(|e| json_message(&e))
 }
 
 /// The value `value` of the JSON text `text` as the type `T`, or a message about
 /// what is wrong.
-// sokf-implements: KIT-16_AC-2
 pub(crate) fn json_value<T: DeserializeOwned>(value: Value, text: &str) -> Result<T, String> {
     serde_json::from_value(value).map_err(|e| {
         // The error of a value has no position, but that of the text has one.
-        let of_text = serde_json::from_str::<T>(text).err();
+        let of_text = serde_json::from_str::<T>(without_mark(text)).err();
         json_message(&of_text.unwrap_or(e))
     })
 }
 
 /// `text`, parsed as TOML of the type `T`, or a message about what is wrong.
-// sokf-implements: KIT-16_AC-2
 pub(crate) fn toml<T: DeserializeOwned>(text: &str) -> Result<T, String> {
     toml_edit::de::from_document(toml_document(text)?)
         .map_err(|e| toml_message(text, e.span(), &without_text(e.message())))
 }
 
 /// `text`, parsed as TOML, or a message about what is wrong.
-// sokf-implements: KIT-16_AC-2
 pub(crate) fn toml_document(text: &str) -> Result<Document<String>, String> {
     // The parser's own messages are fixed texts.
     Document::parse(text.to_string()).map_err(|e| toml_message(text, e.span(), e.message()))
@@ -117,7 +116,6 @@ mod tests {
 
     const SECRET: &str = "s3cret, expected y at line 9";
 
-    // sokf-tests: KIT-16_AC-2
     #[test]
     fn a_json_error_gives_a_position_and_no_text() {
         let list = "invalid type, expected a sequence";
@@ -153,7 +151,6 @@ mod tests {
         assert_eq!(e, "invalid type, expected struct Shape");
     }
 
-    // sokf-tests: KIT-16_AC-2
     #[test]
     fn a_toml_error_gives_a_position_and_no_text() {
         for (text, says) in [

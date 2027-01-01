@@ -1,6 +1,7 @@
 // Builds the release binary for one Rust target, and copies it to dist/<platform> and
 // to the bin/ folder of the platform's package under packages/. On the host's
-// platform, it then runs the smoke tests.
+// platform, it then runs the smoke tests. On an arm64 Mac, it runs the binary for Intel
+// Macs once, under Rosetta.
 //
 // Usage: launcher-build.mts <rust-target> <platform>
 
@@ -8,71 +9,101 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
-import { platformPackages, readManifest } from "./lib/launcher-packages.mts";
+import { catalogue } from "./lib/catalogue.mts";
+import { failureCause } from "./lib/failure-cause.mts";
+import { binaryName, packageFor, readManifest } from "./lib/launcher-packages.mts";
+
+export const t = catalogue({
+  error: "build: {{message}}",
+  usage: "usage: launcher-build.mts <rust-target> <platform>",
+  commandFailed: "{{command}} failed: {{reason}}",
+  noBin: "packages/cli/package.json has no bin: add an entry for the command",
+  headersUnreadable: "can't read the headers of {{path}}: {{reason}}",
+  noHeaders: "readelf found no program headers",
+  dynamic: "{{path}} is dynamically linked, but a musl build must be statically linked",
+  noPackage: "the launcher's optionalDependencies list no package under packages/ for {{platform}}",
+});
 
 function fail(message: string): never {
-  console.error(`build: ${message}`);
+  console.error(t("error", { message }));
   process.exit(1);
 }
 
 function run(command: string, args: string[]): void {
-  const result = spawnSync(command, args, { stdio: "inherit" });
+  const result = spawnSync(command, args, { encoding: "utf8", stdio: "inherit" });
   if (result.status !== 0) {
-    fail(`${command} ${args.join(" ")} failed`);
+    const reason = failureCause(result);
+    fail(t("commandFailed", { command: [command, ...args].join(" "), reason }));
   }
 }
 
-const target = process.argv.at(2);
-const platform = process.argv.at(3);
-if (target === undefined || platform === undefined) {
-  fail("usage: launcher-build.mts <rust-target> <platform>");
+// The program headers of the binary `path`, as readelf prints them in English. In another
+// language, readelf translates the words that the build looks for.
+function programHeaders(path: string): string {
+  const result = spawnSync("readelf", ["-l", path], {
+    encoding: "utf8",
+    env: { ...process.env, LC_ALL: "C" },
+  });
+  if (result.status !== 0) {
+    fail(t("headersUnreadable", { path, reason: failureCause(result) }));
+  }
+  // readelf also exits with 0 where it can't read the headers of a truncated binary.
+  if (!result.stdout.includes("Program Headers:")) {
+    fail(t("headersUnreadable", { path, reason: result.stderr.trim() || t("noHeaders") }));
+  }
+  return result.stdout;
 }
 
-const command =
-  Object.keys(readManifest(join("packages", "cli")).bin ?? {}).at(0) ?? fail("no bin");
-const binary = target.includes("windows") ? `${command}.exe` : command;
-const musl = target.endsWith("-musl");
+function main(): void {
+  const target = process.argv.at(2);
+  const platform = process.argv.at(3);
+  if (target === undefined || platform === undefined) {
+    fail(t("usage"));
+  }
 
-// sokf-implements: six5536/rust-cli-npm:#clinpm-2_ac-2
-// sokf-implements: six5536/rust-cli-npm:#clinpm-2_ac-3
-run("rustup", ["target", "add", target]);
-run("cargo", [
-  musl ? "zigbuild" : "build",
-  "--release",
-  "--locked",
-  "--target",
-  target,
-  "--bin",
-  command,
-]);
+  const command =
+    Object.keys(readManifest(join("packages", "cli")).bin ?? {}).at(0) ?? fail(t("noBin"));
+  const binary = binaryName(platform, command);
+  const musl = target.endsWith("-musl");
 
-const built = join("target", target, "release", binary);
-// sokf-implements: six5536/rust-cli-npm:#clinpm-2_ac-4
-if (musl) {
-  const headers = spawnSync("readelf", ["-l", built], { encoding: "utf8" });
-  if (headers.stdout.includes("program interpreter")) {
-    fail(`${built} is dynamically linked, but it should be a static musl build`);
+  run("rustup", ["target", "add", target]);
+  run("cargo", [
+    musl ? "zigbuild" : "build",
+    "--release",
+    "--locked",
+    "--target",
+    target,
+    "--bin",
+    command,
+  ]);
+
+  const built = join("target", target, "release", binary);
+  if (musl && programHeaders(built).includes("program interpreter")) {
+    fail(t("dynamic", { path: built }));
+  }
+
+  mkdirSync(join("dist", platform), { recursive: true });
+  copyFileSync(built, join("dist", platform, binary));
+
+  const packageDirectory = packageFor(platform);
+  if (packageDirectory === undefined) {
+    fail(t("noPackage", { platform }));
+  }
+  mkdirSync(join(packageDirectory, "bin"), { recursive: true });
+  copyFileSync(built, join(packageDirectory, "bin", binary));
+  chmodSync(join(packageDirectory, "bin", binary), 0o755);
+
+  // The smoke tests run the launcher, which picks the package of the host's platform, so they
+  // can't test the binary that runs under Rosetta. The command arch fails where Rosetta is
+  // missing, so the build never passes without the run.
+  const host = `${process.platform}-${process.arch}`;
+  if (platform === host) {
+    run("mise", ["run", "-q", "test:smoke"]);
+  } else if (platform === "darwin-x64" && host === "darwin-arm64") {
+    run("arch", ["-x86_64", built, "--version"]);
   }
 }
 
-mkdirSync(join("dist", platform), { recursive: true });
-copyFileSync(built, join("dist", platform, binary));
-
-// sokf-implements: six5536/rust-cli-npm:#clinpm-2_ac-6
-// sokf-implements: six5536/rust-cli-npm:#clinpm-2_ac-7
-const packageDirectory = platformPackages().directories.find((directory) => {
-  const manifest = readManifest(directory);
-  return `${manifest.os?.join("") ?? ""}-${manifest.cpu?.join("") ?? ""}` === platform;
-});
-if (packageDirectory === undefined) {
-  fail(`the launcher's optionalDependencies list no package under packages/ for ${platform}`);
-}
-mkdirSync(join(packageDirectory, "bin"), { recursive: true });
-copyFileSync(built, join(packageDirectory, "bin", binary));
-chmodSync(join(packageDirectory, "bin", binary), 0o755);
-
-// sokf-implements: six5536/rust-cli-npm:#clinpm-2_ac-5
-// Only the host's own binary can run here.
-if (platform === `${process.platform}-${process.arch}`) {
-  run("mise", ["run", "-q", "test:smoke"]);
+if (import.meta.main) {
+  main();
 }

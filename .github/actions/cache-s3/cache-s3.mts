@@ -21,8 +21,10 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
+import { failureCause } from "../../../.config/mise/scripts/lib/failure-cause.mts";
 import { type Bound, describe, limitOf, readBound } from "./bound.mts";
 import { awsEnv, copy, headObject, isRecord, savedSince, type Stored, upload } from "./store.mts";
+import { t } from "./texts.mts";
 import {
   archivesExact,
   compareManifests,
@@ -99,6 +101,7 @@ export interface State {
 export interface Result {
   status: number | null;
   stdout: string;
+  // The program's standard error, or the cause of the failure where the program failed.
   stderr: string;
 }
 
@@ -126,25 +129,25 @@ export interface Context {
 
 // Runs a program without a shell, because a shell would split its paths at each blank.
 export const runCommand: Run = (command, args, options) => {
-  if (options.detached === true) {
-    const started = spawnSync(command, args, {
-      cwd: options.cwd,
-      env: options.env,
-      stdio: "ignore",
-    });
-    return { status: started.status, stdout: "", stderr: started.error?.message ?? "" };
-  }
   const result = spawnSync(command, args, {
     cwd: options.cwd,
     env: options.env,
     encoding: "utf8",
+    stdio: options.detached === true ? "ignore" : "pipe",
   });
   return {
     status: result.status,
-    stdout: result.stdout,
-    stderr: result.error === undefined ? result.stderr : result.error.message,
+    stdout: textOf(result.stdout),
+    stderr: result.status === 0 ? textOf(result.stderr) : failureCause(result),
   };
 };
+
+// Returns an output from a result of `spawnSync`, or "" if the result has none. A result has
+// no output where the program ran without pipes or didn't start, although the result's type
+// gives each output as a string.
+function textOf(output: string | null | undefined): string {
+  return output ?? "";
+}
 
 // Returns the store's settings, or the names of the settings that are empty. The region
 // defaults to `auto`, which a provider without regions accepts.
@@ -185,9 +188,7 @@ export function prefixOf(env: Env): string {
   const named =
     parts.length === 2 && parts.every((part) => /^[\w.-]+$/u.test(part) && !/^\.\.?$/u.test(part));
   if (!named || !/^\w+-\w+$/u.test(platform)) {
-    throw new Error(
-      "GITHUB_REPOSITORY, RUNNER_OS, and RUNNER_ARCH must name a repository and a platform",
-    );
+    throw new Error(t("invalidRunner"));
   }
   return `${scopeOf(env.GITHUB_REF ?? "")}/${repository}/${platform}/`;
 }
@@ -198,13 +199,11 @@ export function prefixOf(env: Env): string {
 // restored each tree exactly, including links that lead nowhere and Windows junctions, and
 // keyed each archive by a hash of the files that determined its contents. v3 keeps one
 // archive for each cache, which a job restores whatever the archive contains.
-// sokf-implements: six5536/ci-cache-s3:#cache-1_ac-1
 export const archiveFormat = "v3";
 
 // The key of a cache's archive, a tar compressed by zstd. Each scope, repository, platform,
 // and name has one key, with no hash of any file, so that a job restores what the last save
 // left, and mise and cargo bring it up to date.
-// sokf-implements: six5536/ci-cache-s3:#cache-1_ac-2
 export function archiveKey(prefix: string, name: string): string {
   return `${prefix}${name}/${archiveFormat}/current.tar.zst`;
 }
@@ -234,7 +233,7 @@ export function toolsName(tools: string): string {
 // The pack's built-in caches: the tools, and, in a job that installs every tool in a project
 // with a Cargo.lock, cargo's downloads. A job that installs a smaller set, such as the job
 // that lists the jobs, runs no build, so it would save an empty archive under the key of the
-// downloads.
+// downloads. Neither cache contains target/, because sccache keeps the Rust build.
 export function builtinCaches(tools: string, hasCargoLock: boolean): Cache[] {
   const caches: Cache[] = [{ name: toolsName(tools), paths: ["~/.tools"] }];
   if (hasCargoLock && tools.trim() === "") {
@@ -261,44 +260,42 @@ function isStringList(value: unknown): value is string[] {
 // Parses the project's list of caches. If the text isn't a list of caches, each with a name
 // and paths, the function throws an error that starts with the file's path.
 export function parseCaches(text: string, file = listPath): Cache[] {
-  const fail = (why: string): never => {
-    throw new Error(`${file}: ${why}`);
+  const fail = (reason: string): never => {
+    throw new Error(t("fileError", { file, reason }));
   };
   let list: unknown;
   try {
     list = JSON.parse(text);
   } catch (error) {
-    return fail(`not JSON: ${error instanceof Error ? error.message : String(error)}`);
+    return fail(t("notJson", { reason: error instanceof Error ? error.message : String(error) }));
   }
   if (!Array.isArray(list)) {
-    return fail("not a list of caches");
+    return fail(t("notCaches"));
   }
   const names = new Set<string>();
   return list.map((item: unknown, index): Cache => {
-    const where = `cache ${String(index + 1)}`;
+    const number = index + 1;
     if (!isRecord(item)) {
-      return fail(`${where} is not an object with name and paths`);
+      return fail(t("notCache", { number }));
     }
     // A cache is one archive, whose key depends on no file, so a list that gives key files
     // would promise something that the pack doesn't do.
     if ("keyFiles" in item) {
-      return fail(
-        `${where} has keyFiles, which the pack no longer reads, because each cache is one archive that the save writes again where it changed; remove it`,
-      );
+      return fail(t("keyFiles", { number }));
     }
     const { name, paths } = item;
     if (typeof name !== "string" || !/^[a-z0-9][a-z0-9.-]*$/u.test(name)) {
-      return fail(`${where} needs a name of lowercase letters, digits, dots, and hyphens`);
+      return fail(t("invalidName", { number }));
     }
     if (reservedNames.test(name)) {
-      return fail(`${where} takes the name ${name}, which the pack's own caches use`);
+      return fail(t("reservedName", { number, name }));
     }
     if (names.has(name)) {
-      return fail(`${where} takes the name ${name} a second time`);
+      return fail(t("repeatedName", { number, name }));
     }
     names.add(name);
     if (!isStringList(paths)) {
-      return fail(`${where}, ${name}, needs paths, a list of paths`);
+      return fail(t("noPaths", { number, name }));
     }
     for (const path of paths) {
       const relative = path.startsWith("~/") ? path.slice(2) : path;
@@ -310,13 +307,11 @@ export function parseCaches(text: string, file = listPath): Cache[] {
         parts.some((part) => part === "" || part === "." || part === "..") ||
         relative.startsWith("-")
       ) {
-        fail(
-          `${where}, ${name}, has the path ${path}, which must name a folder or a file inside the home folder or the repository, without . or .. or an empty part, and not start with -`,
-        );
+        fail(t("invalidPath", { number, name, path }));
       }
     }
     if (new Set(paths.map((path) => path.startsWith("~/"))).size > 1) {
-      fail(`${where}, ${name}, mixes paths from the home folder with paths from the repository`);
+      fail(t("mixedPaths", { number, name }));
     }
     return { name, paths };
   });
@@ -350,7 +345,7 @@ function readState(context: Context): State | undefined {
   }
   const state: unknown = JSON.parse(readFileSync(file, "utf8"));
   if (!isState(state)) {
-    throw new Error(`${file} holds no state of the restore`);
+    throw new Error(t("invalidState", { file }));
   }
   return state;
 }
@@ -365,7 +360,9 @@ function archiveFile(context: Context, name: string): string {
 }
 
 // The file of the archive extracted by the restore, which the save keeps until it has
-// compared each file whose time of change differs with that file's copy in the archive.
+// compared each file whose time of change differs with that file's copy in the archive. The
+// file takes disk space until then, which is acceptable because an archive is smaller than a
+// build.
 function restoredFile(context: Context, name: string): string {
   // No other file named after a cache ends with this suffix, so that no two caches share a
   // file, as `foo.restored` and `foo` would share `foo.restored.tar.zst`.
@@ -386,12 +383,13 @@ async function restoreOne(
   key: string,
   context: Context,
 ): Promise<Outcome> {
+  const { name } = cache;
   // The ETag read before the download belongs to the archive that the job builds on, or to
   // an older one. If it belongs to an older one, the only effect is that the save leaves a
   // newer archive in place.
   const stored = headObject(settings, key, context);
   if (stored.state === "absent") {
-    context.log(`ci-cache-s3: ${cache.name} missed ${key}`);
+    context.log(t("missed", { name, key }));
     return { outcome: "absent", stored };
   }
   const archive = restoredFile(context, cache.name);
@@ -402,20 +400,18 @@ async function restoreOne(
   // Another job can delete the key between the HEAD and the download, when that job's
   // archive grows past the bound.
   if (download.status !== 0 && /\(404\)|Not Found|does not exist/iu.test(download.stderr)) {
-    context.log(`ci-cache-s3: ${cache.name} missed ${key}`);
+    context.log(t("missed", { name, key }));
     return { outcome: "absent", stored: { state: "absent" } };
   }
   if (download.status !== 0) {
-    context.log(
-      `::warning::ci-cache-s3: ${cache.name} couldn't read ${key}: ${download.stderr.trim()}`,
-    );
+    context.log(`::warning::${t("noRead", { name, key, reason: download.stderr.trim() })}`);
     return { outcome: "unreadable", stored };
   }
   const { base, members } = located(cache, context);
   const failed = await readArchive(context, base, archive);
   if (failed !== undefined) {
     rmSync(archive, { force: true });
-    context.log(`::warning::ci-cache-s3: ${cache.name} couldn't extract ${key}: ${failed}`);
+    context.log(`::warning::${t("noExtract", { name, key, reason: failed })}`);
     // A cache of the home folder contains only what the archives put there, so the restore
     // deletes the cache's paths, and the save replaces the archive. A cache of the repository
     // can contain files checked out by git, which stay, so its save writes nothing rather
@@ -428,7 +424,7 @@ async function restoreOne(
     }
     return { outcome: "unusable", stored };
   }
-  context.log(`ci-cache-s3: ${cache.name} restored ${key}`);
+  context.log(t("restored", { name, key }));
   return { outcome: "hit", stored };
 }
 
@@ -461,9 +457,9 @@ export async function restore(tools: string, context: Context): Promise<void> {
   const own = tools.trim() === "" ? listed : [];
   const read = readSettings(context.env);
   if ("missing" in read) {
-    const verb = read.missing.length === 1 ? "is" : "are";
+    const names = read.missing.join(", ");
     context.log(
-      `::notice::ci-cache-s3 uses no store, because ${read.missing.join(", ")} ${verb} empty`,
+      `::notice::${read.missing.length === 1 ? t("emptySetting", { name: names }) : t("emptySettings", { names })}`,
     );
     return;
   }
@@ -483,9 +479,8 @@ export async function restore(tools: string, context: Context): Promise<void> {
     { cwd: context.temp, env: awsEnv(read.settings, context) },
   );
   if (bucket.status !== 0) {
-    context.log(
-      `::warning::ci-cache-s3 uses no store, because the bucket ${read.settings.bucket} can't be read: ${bucket.stderr.trim()}`,
-    );
+    const values = { bucket: read.settings.bucket, reason: bucket.stderr.trim() };
+    context.log(`::warning::${t("bucketUnreadable", values)}`);
     return;
   }
   const hasCargoLock = existsSync(join(context.workspace, "Cargo.lock"));
@@ -503,9 +498,8 @@ export async function restore(tools: string, context: Context): Promise<void> {
       const { base, members } = located(cache, context);
       writeFileSync(manifest, treeManifest(base, present(base, members), unwatched));
     } catch (error) {
-      context.log(
-        `::warning::ci-cache-s3: ${cache.name} couldn't restore ${key}: ${error instanceof Error ? error.message : String(error)}`,
-      );
+      const reason = error instanceof Error ? error.message : String(error);
+      context.log(`::warning::${t("noRestore", { name: cache.name, key, reason })}`);
       restored = { outcome: "unreadable", stored: { state: "error", why: "" } };
     }
     const { outcome, stored } = restored;
@@ -529,10 +523,12 @@ export async function restore(tools: string, context: Context): Promise<void> {
 }
 
 // After mise installs the tools, turns on sccache for the job of a Rust project that
-// installed every tool, if mise has sccache. It starts sccache's server with the store's
-// keys, and writes to $GITHUB_ENV only the settings without the keys, so that no later step
-// of the job gets them. RUSTC_WRAPPER gives the path of the program itself, because cargo
-// doesn't run a batch file, and a shim of mise on Windows can be one.
+// installed every tool, if mise has sccache. If the function ran before the install, mise
+// would compile a tool from cargo through a wrapper that doesn't exist yet. The function
+// starts sccache's server with the store's keys, and writes to $GITHUB_ENV only the settings
+// without the keys, so that no later step of the job gets them. RUSTC_WRAPPER gives the path
+// of the program itself, because cargo doesn't run a batch file, and a shim of mise on
+// Windows can be one.
 export function turnOnBuild(tools: string, context: Context): void {
   const state = readState(context);
   const read = readSettings(context.env);
@@ -549,9 +545,7 @@ export function turnOnBuild(tools: string, context: Context): void {
   });
   const program = which.stdout.trim();
   if (which.status !== 0 || program === "") {
-    context.log(
-      "::notice::ci-cache-s3 builds without sccache, because mise has none; pin it in the mise files",
-    );
+    context.log(`::notice::${t("sccacheMissing")}`);
     return;
   }
   const prefix = prefixOf(context.env);
@@ -561,9 +555,7 @@ export function turnOnBuild(tools: string, context: Context): void {
     ...Object.entries(settings).map(([key, value]) => `${key}=${value}`),
   ];
   if (lines.some((line) => /[\r\n]/u.test(line))) {
-    context.log(
-      "::warning::ci-cache-s3 builds without sccache, because a setting holds a line break",
-    );
+    context.log(`::warning::${t("sccacheLineBreak")}`);
     return;
   }
   const start = context.run(program, ["--start-server"], {
@@ -572,14 +564,12 @@ export function turnOnBuild(tools: string, context: Context): void {
     detached: true,
   });
   if (start.status !== 0) {
-    context.log(
-      `::warning::ci-cache-s3 builds without sccache, because its server didn't start (exit ${String(start.status)})`,
-    );
+    context.log(`::warning::${t("sccacheNotStarted", { reason: start.stderr })}`);
     return;
   }
   appendFileSync(envFile, `${lines.join("\n")}\n`);
   writeState(context, { ...state, sccache: program });
-  context.log(`ci-cache-s3: sccache caches the build under ${prefix}sccache/`);
+  context.log(t("sccacheOn", { prefix: settings.SCCACHE_S3_KEY_PREFIX }));
 }
 
 // Saves each cache whose paths changed since the restore, or whose archive the restore
@@ -597,9 +587,8 @@ export async function save(context: Context): Promise<void> {
       try {
         await saveOne(read.settings, bound, cache, context);
       } catch (error) {
-        context.log(
-          `::warning::ci-cache-s3: ${cache.name} saves no archive: ${error instanceof Error ? error.message : String(error)}`,
-        );
+        const reason = error instanceof Error ? error.message : String(error);
+        context.log(`::warning::${t("saveFailed", { name: cache.name, reason })}`);
       } finally {
         rmSync(restoredFile(context, cache.name), { force: true });
       }
@@ -618,17 +607,13 @@ async function saveOne(
   cache: Restored,
   context: Context,
 ): Promise<void> {
+  const { name, key } = cache;
   if (cache.unreadable) {
-    context.log(
-      `ci-cache-s3: ${cache.name} saves nothing, because the restore couldn't read ${cache.key}, which can hold what other branches installed`,
-    );
+    context.log(t("notSavedUnread", { name, key }));
     return;
   }
-  // sokf-implements: six5536/ci-cache-s3:#cache-3_ac-2
   if (!archivesExact(context.platform)) {
-    context.log(
-      `::warning::ci-cache-s3: ${cache.name} saves no archive on ${context.platform}, because no full run of CI has shown that an archive there restores junctions and links that lead nowhere exactly, so the next job installs it cold`,
-    );
+    context.log(`::warning::${t("notSavedPlatform", { name, platform: context.platform })}`);
     return;
   }
   const { base, members } = located(cache, context);
@@ -637,16 +622,11 @@ async function saveOne(
     if (savedSince(settings, cache, context)) {
       return;
     }
-    removeKey(
-      settings,
-      cache,
-      "the restore couldn't extract it, and the job left none of its paths",
-      context,
-    );
+    removeKey(settings, cache, t("deletedBroken", { name, key }), context);
     return;
   }
   if (paths.length === 0) {
-    context.log(`ci-cache-s3: ${cache.name} has nothing to save`);
+    context.log(t("nothingToSave", { name }));
     return;
   }
   const before = existsSync(cache.manifest) ? readFileSync(cache.manifest, "utf8") : "";
@@ -661,13 +641,12 @@ async function saveOne(
       : compared.unsure[0];
   }
   rmSync(restored, { force: true });
-  // sokf-implements: six5536/ci-cache-s3:#cache-2_ac-1
   if (change === undefined && !cache.replace) {
-    context.log(`ci-cache-s3: ${cache.name} unchanged, so ${cache.key} stays`);
+    context.log(t("unchanged", { name, key }));
     return;
   }
   if (change !== undefined) {
-    context.log(`ci-cache-s3: ${cache.name} changed since the restore, first at ${change}`);
+    context.log(t("changed", { name, path: change }));
   }
   if (savedSince(settings, cache, context)) {
     return;
@@ -679,12 +658,9 @@ async function saveOne(
   } catch (error) {
     failed = error instanceof Error ? error.message : String(error);
   }
-  // sokf-implements: six5536/ci-cache-s3:#cache-3_ac-2
   if (failed !== undefined) {
     rmSync(archive, { force: true });
-    context.log(
-      `::warning::ci-cache-s3: ${cache.name} saves no archive, because it couldn't archive its paths exactly: ${failed}`,
-    );
+    context.log(`::warning::${t("notArchived", { name, reason: failed })}`);
     return;
   }
   // Another job might have saved the cache while this one wrote its archive.
@@ -696,41 +672,35 @@ async function saveOne(
   // would grow past its bound, the save deletes the stored archive instead, so that the next
   // job builds the cache cold from the configuration.
   const size = statSync(archive).size;
-  // sokf-implements: six5536/ci-cache-s3:#cache-2_ac-2
   const baseline = cache.baseline ?? size;
   const limit = limitOf(bound, baseline);
-  // sokf-implements: six5536/ci-cache-s3:#cache-2_ac-3
   if (size > limit) {
     rmSync(archive, { force: true });
-    const why = `the archive would be ${String(size)} bytes, past its bound of ${String(limit)} bytes, ${describe(bound, baseline)}`;
+    const values = { name, size, limit, bound: describe(bound, baseline) };
     // If the store had no archive, the save writes none. Otherwise, it deletes the stored
     // archive, even a broken one that the restore couldn't use, so that no job restores it
     // again.
     if (!cache.found) {
-      context.log(`::notice::ci-cache-s3: ${cache.name} saves no archive, because ${why}`);
+      context.log(`::notice::${t("notSavedPastBound", values)}`);
       return;
     }
-    removeKey(
-      settings,
-      cache,
-      `${why}, so the next job builds it cold and sets a new baseline`,
-      context,
-    );
+    removeKey(settings, cache, t("deletedPastBound", { ...values, key }), context);
     return;
   }
   await upload(settings, cache, archive, { size, baseline }, context);
   rmSync(archive, { force: true });
 }
 
-// Deletes a cache's archive and its baseline from the store, and logs why, so that the next
-// job builds the cache cold.
-function removeKey(settings: Settings, cache: Restored, why: string, context: Context): void {
+// Deletes a cache's archive and its baseline from the store, so that the next job builds the
+// cache cold. After the deletion, it logs the message `deleted`, which gives the reason.
+function removeKey(settings: Settings, cache: Restored, deleted: string, context: Context): void {
+  const { name, key } = cache;
   const remove = context.run(
     "aws",
     [
       "s3",
       "rm",
-      `s3://${settings.bucket}/${cache.key}`,
+      `s3://${settings.bucket}/${key}`,
       "--endpoint-url",
       settings.endpoint,
       "--only-show-errors",
@@ -739,8 +709,8 @@ function removeKey(settings: Settings, cache: Restored, why: string, context: Co
   );
   context.log(
     remove.status === 0
-      ? `::notice::ci-cache-s3: ${cache.name} deleted ${cache.key} and its baseline, because ${why}`
-      : `::warning::ci-cache-s3: ${cache.name} couldn't delete ${cache.key}: ${remove.stderr.trim()}`,
+      ? `::notice::${deleted}`
+      : `::warning::${t("noDelete", { name, key, reason: remove.stderr.trim() })}`,
   );
 }
 
@@ -755,7 +725,7 @@ function stopSccache(state: State, context: Context): void {
     context.log(
       stop.status === 0
         ? stop.stdout.trim()
-        : `ci-cache-s3: sccache --stop-server: ${stop.stderr.trim()}`,
+        : t("sccacheNotStopped", { reason: stop.stderr.trim() }),
     );
   }
 }

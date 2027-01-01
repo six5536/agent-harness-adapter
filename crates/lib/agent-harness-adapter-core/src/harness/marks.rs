@@ -70,8 +70,6 @@ impl Run {
     /// their own file with the tool's. A denied command gets the mark where any
     /// table marks it in the same file with the same value, because the agent
     /// could otherwise run what the user denied.
-    // sokf-implements: KIT-30_AC-27
-    // sokf-implements: KIT-30_AC-28
     pub(super) fn mark_by_path(&self, copy: &mut PartCopy, all: &[Listed<'_>]) {
         if copy.entries.is_empty() {
             return;
@@ -109,7 +107,6 @@ impl Run {
     /// table whose path has no link, or for a denied command, as in
     /// [`Run::mark_by_path`]. It also counts only while the file has the entry
     /// with the marked value.
-    // sokf-implements: KIT-30_AC-31
     pub(super) fn marked_among(&self, location: &str, ops: &[MergeOp]) -> Vec<MergeOp> {
         let Some(doc) = self.doc_at(location) else {
             return Vec::new();
@@ -142,8 +139,6 @@ impl Run {
     ///   mark.
     /// - In every other case, the mark stays as it is, because the user might
     ///   have moved their own file there.
-    // sokf-implements: KIT-30_AC-22
-    // sokf-implements: KIT-30_AC-24
     pub(super) fn mark_the_users(&self, name: &str, copy: &mut PartCopy) {
         if !has_places(name, copy.kind) || copy.kind != CopyKind::Merge {
             return;
@@ -230,8 +225,6 @@ impl Run {
     /// because the run didn't write it. Every other entry in `written` is the
     /// tool's from then on, even where a table still lists what the user had
     /// there before.
-    // sokf-implements: KIT-30_AC-8
-    // sokf-implements: KIT-30_AC-24
     pub(super) fn end_marks(&self, record: &mut Record, name: &str, written: &PartCopy) {
         if written.kind != CopyKind::Merge {
             return;

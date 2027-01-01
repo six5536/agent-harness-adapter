@@ -1,9 +1,13 @@
 //! `agent-harness-adapter hook --hooks PATH HARNESS EVENT` runs the matching
 //! entries of a hooks file, in Claude Code's format, when the hook fires. It
 //! runs each entry through the shell with the hook contract's input, combines
-//! their answers, and gives the result back in the harness's form
-//! (`AHA-4.1`). With `--background N` or `--wake N`, it runs one background
-//! entry instead, and gives the entry's output and exit code back unchanged.
+//! their answers, and gives the result back in the harness's form. With
+//! `--background N` or `--wake N`, it runs one background entry instead, and
+//! gives the entry's output and exit code back unchanged.
+//!
+//! Each entry runs through the code of `bridge.rs`, so that the answer of a hook
+//! is read in one way, whether it comes from a tool's command or from a hooks
+//! file.
 
 use std::{
     fmt::Write as _,
@@ -39,32 +43,32 @@ const ME: &str = "agent-harness-adapter";
 /// file whose entry dispatches again would otherwise never end.
 const DISPATCHING: &str = "AGENT_HARNESS_ADAPTER_DISPATCHING";
 
-/// Dispatch one hook: `hooks` is the `--hooks` path, and `text` the harness's
+/// Dispatch one hook: `hooks` is the `--hooks` path, and `input` the harness's
 /// input. `only` gives a kind of background entry, and a place, counted from
 /// 1, among the event's entries of that kind. With `only`, that entry alone
 /// runs, as a background hook. Without it, the event's ordinary entries run.
-// sokf-implements: AHA-10_AC-1
-// sokf-implements: AHA-10_AC-6
 pub fn dispatch(
     hooks: &str,
     only: Option<(Background, u32)>,
     h: &dyn Harness,
     event: Event,
-    text: &str,
+    input: &HookInput,
     stdout: &mut impl Write,
     stderr: &mut impl Write,
 ) -> io::Result<u8> {
-    let input = bridge::parse(h, event, text);
-    if only.is_some() && background::waits(h, event, &input) {
+    if only.is_some() && background::waits(h, event, input) {
         return bridge::allow(h, event, ME, None, stdout, stderr);
     }
-    let cwd = input
-        .cwd
-        .as_deref()
-        .map(PathBuf::from)
-        .filter(|d| d.is_dir())
-        .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_else(|| PathBuf::from("."));
+    let denial = input.denial(h).filter(|_| only.is_none());
+    // Without the tool, every matcher could match. The input also gives the
+    // folder in which the search for the hooks file starts, so a search without
+    // it can miss the file.
+    if input.tool.is_none()
+        && let Some(denial) = denial
+    {
+        return bridge::answer(h, event, ME, denial, stdout, stderr);
+    }
+    let cwd = working_dir(input);
     let allow = |why: String, stdout: &mut _, stderr: &mut _| {
         let note = format!("{ME}: {why}\n");
         if only.is_some() {
@@ -73,13 +77,17 @@ pub fn dispatch(
             bridge::allow(h, event, ME, Some(note), stdout, stderr)
         }
     };
-    // sokf-implements: AHA-10_AC-7
     if std::env::var_os(DISPATCHING).is_some() {
         let why = format!("{hooks} is not dispatched from inside a dispatch");
         return allow(why, stdout, stderr);
     }
+    if let Some(denial) = lost_folder(hooks, h, input, &cwd).filter(|_| only.is_none()) {
+        return bridge::answer(h, event, ME, denial, stdout, stderr);
+    }
     let (file, project) = match find(hooks, input.root.as_deref(), &cwd) {
         Ok(found) => found,
+        // Another user can plant a file that isn't trusted. A denial would let
+        // that user stop every tool call.
         Err(why) => return allow(why, stdout, stderr),
     };
     let parsed = match HooksFile::read(&file) {
@@ -87,8 +95,6 @@ pub fn dispatch(
         Ok(None) => HooksFile::default(),
         Err(e) => return allow(e.to_string(), stdout, stderr),
     };
-    // sokf-implements: AHA-10_AC-9
-    // sokf-implements: AHA-10_AC-10
     let picked: Vec<(&Group, &Entry)> = match only {
         None => parsed.entries(event, None).collect(),
         Some((kind, n)) => parsed
@@ -97,7 +103,7 @@ pub fn dispatch(
             .take(1)
             .collect(),
     };
-    let subject = subject(h, event, &input);
+    let subject = subject(h, event, input);
     let mut entries = Vec::new();
     let mut broken = Vec::new();
     for (group, entry) in picked {
@@ -119,7 +125,10 @@ pub fn dispatch(
     if only.is_some() && entries.is_empty() {
         return background::allow(None, stderr);
     }
-    let json = bridge::stdin_text(h, &input);
+    if let Some(denial) = denial.filter(|_| !entries.is_empty()) {
+        return bridge::answer(h, event, ME, denial, stdout, stderr);
+    }
+    let json = bridge::stdin_text(h, input);
     let runner = if only.is_some() {
         background::run
     } else {
@@ -127,8 +136,6 @@ pub fn dispatch(
     };
     let run = |e: &Entry| run_entry(e, &json, &cwd, &project, runner);
     if entries.len() == 1 && (only.is_some() || h.id() == "claude") {
-        // sokf-implements: AHA-10_AC-4
-        // sokf-implements: AHA-10_AC-9
         return match run(entries[0]) {
             Ok(ran) => bridge::pass_through(&ran, stdout, stderr),
             Err(why) => {
@@ -153,7 +160,6 @@ pub fn dispatch(
 
 /// The subject that a group's matcher must match at `event` ([`matches()`]).
 fn subject(h: &dyn Harness, event: Event, input: &HookInput) -> Option<String> {
-    // sokf-implements: AHA-10_AC-8
     // Take the tool's Claude Code name from the harness that parsed the
     // input, because the Cursor CLI runs Claude Code's hooks with its own
     // input.
@@ -200,7 +206,6 @@ fn subject(h: &dyn Harness, event: Event, input: &HookInput) -> Option<String> {
 /// continue stops the run and is the answer. Otherwise, the answer is the
 /// entries' contexts joined by a blank line, or, with no context, an allow
 /// with every entry's stderr.
-// sokf-implements: AHA-10_AC-3
 fn combine(
     event: Event,
     harness: &str,
@@ -261,6 +266,35 @@ fn matches(matcher: Option<&str>, subject: Option<&str>) -> Result<bool, regex::
     Ok(Regex::new(&format!("^(?:{m})$"))?.is_match(subject))
 }
 
+/// The folder of `input` in which the agent works, or this process's own if the
+/// input has none that exists.
+fn working_dir(input: &HookInput) -> PathBuf {
+    input
+        .cwd
+        .as_deref()
+        .map(PathBuf::from)
+        .filter(|d| d.is_dir())
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// The denial of a call when no file is found at the relative path `hooks`, and
+/// `input` has a folder that doesn't exist and whose path contains U+FFFD, which
+/// replaces what isn't valid Unicode. The path of the real folder is lost, so
+/// the search doesn't show that there is no hook.
+fn lost_folder(hooks: &str, h: &dyn Harness, input: &HookInput, cwd: &Path) -> Option<Answer> {
+    let folder = [&input.cwd, &input.root]
+        .into_iter()
+        .filter_map(|dir| dir.as_deref())
+        .find(|dir| dir.contains(char::REPLACEMENT_CHARACTER) && !Path::new(dir).is_dir())?;
+    if !is_relative(hooks) || locate(hooks, cwd, fs::home_dir().as_deref()).is_some() {
+        return None;
+    }
+    let mut unread = input.clone();
+    unread.parse_error = Some(format!("the folder `{folder}` isn't valid Unicode"));
+    unread.denial(h)
+}
+
 /// The hooks file at the path `hooks`, and the project directory given to the
 /// entries as `CLAUDE_PROJECT_DIR`, or the reason why the file wasn't found or
 /// isn't used. A relative path is looked for only in the hook input's `root`
@@ -274,6 +308,8 @@ fn find(hooks: &str, root: Option<&str>, cwd: &Path) -> Result<(PathBuf, PathBuf
         return if file.is_file() {
             Ok((file, root))
         } else {
+            // A search in other folders would run another project's hooks twice,
+            // because that project's own plugin runs them too.
             Err(format!("no hooks file {hooks} in {}", root.display()))
         };
     }
@@ -295,7 +331,6 @@ fn find(hooks: &str, root: Option<&str>, cwd: &Path) -> Result<(PathBuf, PathBuf
 /// for a start, a directory, and a path relative to the directory. The file is
 /// used when `distrust` gives no reason for at least one of the `starts`. Only a
 /// relative path is checked, because the user chose the file at any other path.
-// sokf-implements: AHA-10_AC-15
 fn accept(
     hooks: &str,
     found: (PathBuf, PathBuf),
@@ -329,9 +364,13 @@ fn is_relative(hooks: &str) -> bool {
 /// plugins of every project from the session's folder upwards, and each plugin
 /// sends the folder of its own project. A `root` in another checkout of the
 /// session's repository gives `None`, because the hooks there would change
-/// that checkout, not the session's.
-// sokf-implements: AHA-10_AC-13
-// sokf-implements: AHA-10_AC-14
+/// that checkout, not the session's. The dispatcher then searches from `cwd`
+/// rather than run nothing, because git can ignore the worktree's plugin, and
+/// no other plugin then runs the worktree's hooks.
+///
+/// The result isn't a resolved path, because on Windows such a path starts with
+/// `\\?\`, which `cmd` and many other programs don't accept in
+/// `CLAUDE_PROJECT_DIR`.
 fn project_root(root: Option<&str>, cwd: &Path, home: Option<&Path>) -> Option<PathBuf> {
     let root = Path::new(root?);
     let known = || {
@@ -350,8 +389,6 @@ fn project_root(root: Option<&str>, cwd: &Path, home: Option<&Path>) -> Option<P
 /// than `.`, such as `.agents`. The project directory is then the one in which
 /// the path is found. The search stops below the home directory, so that it
 /// never uses the user's own hooks as a project's.
-// sokf-implements: AHA-10_AC-2
-// sokf-implements: AHA-10_AC-5
 fn locate(hooks: &str, cwd: &Path, home: Option<&Path>) -> Option<(PathBuf, PathBuf)> {
     if !is_relative(hooks) {
         let file = match hooks.strip_prefix("~/") {
@@ -371,9 +408,9 @@ fn locate(hooks: &str, cwd: &Path, home: Option<&Path>) -> Option<(PathBuf, Path
 }
 
 /// Run one entry through the shell in `cwd`, with `input` on its stdin,
-/// `CLAUDE_PROJECT_DIR` set to `project`, and [`DISPATCHING`] set. `run`
-/// starts the shell, and gets the entry's timeout.
-// sokf-implements: AHA-10_AC-2
+/// `CLAUDE_PROJECT_DIR` set to `project`, and [`DISPATCHING`] set. It needs a
+/// shell, because an entry is a command line written for Claude Code, which also
+/// runs it through one. `run` starts the shell, and gets the entry's timeout.
 fn run_entry(
     e: &Entry,
     input: &str,

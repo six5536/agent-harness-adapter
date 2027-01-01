@@ -1,7 +1,7 @@
-//! The hook contract (`AHA-2`): Claude Code's hook protocol, used in every
+//! The hook contract: Claude Code's hook protocol, used in every
 //! harness. A hook reads Claude Code's input JSON on stdin, with each tool
-//! call under Claude Code's name for the tool, and with `harness` and
-//! `tool_kind` added. The hook answers through its exit code, stdout,
+//! call under Claude Code's name for the tool, and with `harness`,
+//! `tool_kind`, and `parse_error` added. The hook answers through its exit code, stdout,
 //! and stderr, which the library reads as Claude Code reads them.
 //! `agent-harness-adapter hook` and the bindings use the contract, so that a
 //! hook in any language sees one format.
@@ -42,10 +42,8 @@ pub fn event_from_name(name: &str) -> Option<Event> {
 /// knows the input's harness. For Claude Code, when its raw input is a JSON
 /// object, the result is that object. Otherwise, the result is Claude Code's
 /// fields built from the parsed input, without the absent values. The
-/// function adds `harness` to the result, and `tool_kind` when the input has
-/// a tool call.
-// sokf-implements: AHA-2_AC-1
-// sokf-implements: AHA-2_AC-5
+/// function adds `harness` to the result, `tool_kind` when the input has
+/// a tool call, and `parse_error` when the input has one.
 pub fn input_json(harness: &dyn Harness, input: &HookInput) -> Value {
     // The harness that parsed the input replaces `harness`, because the
     // Cursor CLI runs Claude Code's hooks with Cursor's own input, which
@@ -61,6 +59,9 @@ pub fn input_json(harness: &dyn Harness, input: &HookInput) -> Value {
     out.insert("harness".into(), harness.id().into());
     if let Some(tool) = &input.tool {
         out.insert("tool_kind".into(), tool.kind.as_str().into());
+    }
+    if let Some(cause) = &input.parse_error {
+        out.insert("parse_error".into(), cause.as_str().into());
     }
     Value::Object(out)
 }
@@ -95,9 +96,8 @@ fn built(harness: &dyn Harness, input: &HookInput) -> Map<String, Value> {
     out
 }
 
-// sokf:begin reply
 /// A hook's answer as the contract reads it, and the names of the parts of
-/// the answer that an [`Answer`] can't express (`AHA-2_AC-4`).
+/// the answer that an [`Answer`] can't express.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Reply {
@@ -106,14 +106,20 @@ pub struct Reply {
     /// The names of the parts left out, such as `permissionDecision: ask`.
     pub dropped: Vec<&'static str>,
 }
-// sokf:end reply
+
+/// The JSON `text` of a hook's answer, parsed as [`parse_answer`] parses it, for
+/// a caller that needs an error for an answer that isn't JSON. Each escape of
+/// half of a surrogate pair, such as `\udcff`, becomes U+FFFD, and a byte order
+/// mark at the start is left out. `serde_json` itself rejects both, so a hook
+/// that parses its answer with it can fail, and the harness then allows what
+/// the answer denies.
+pub fn parse_answer_json(text: &str) -> serde_json::Result<Value> {
+    protocol::json(text)
+}
 
 /// A hook's exit code, stdout, and stderr for `event`, read as Claude Code
 /// reads them. The function never fails: what it can't read becomes an
 /// allow, which passes the hook's stderr on.
-// sokf-implements: AHA-2_AC-2
-// sokf-implements: AHA-2_AC-3
-// sokf-implements: AHA-2_AC-4
 pub fn parse_answer(event: Event, exit: i32, stdout: &str, stderr: &str) -> Reply {
     let err = (!stderr.trim().is_empty()).then(|| stderr.to_string());
     let allow = || Answer::Allow {
@@ -143,7 +149,7 @@ pub fn parse_answer(event: Event, exit: i32, stdout: &str, stderr: &str) -> Repl
         };
     }
     let out = stdout.trim();
-    let Some(Value::Object(obj)) = serde_json::from_str::<Value>(out).ok() else {
+    let Some(Value::Object(obj)) = parse_answer_json(out).ok() else {
         let answer = match (non_empty(out), event) {
             (Some(text), Event::SessionStart | Event::PromptSubmit) => Answer::Context {
                 text: text.to_string(),
@@ -209,20 +215,21 @@ fn non_empty(s: &str) -> Option<&str> {
 
 /// `answer` to `event` as Claude Code's answer JSON, for the exit code 0. An
 /// answer that Claude Code can't give for the event is an error.
-// sokf-implements: AHA-2_AC-6
 pub fn answer_json(event: Event, answer: &Answer) -> Result<Value> {
     let out = protocol::answer("claude", event, Some(event_name(event)), answer)?;
     Ok(serde_json::from_str(&out.stdout).expect("the Claude answer is JSON"))
 }
 
 /// The JSON Schema of the contract's input.
+// No type gives this schema or the answer's, so a new field of the contract
+// must be added here by hand.
 #[cfg(feature = "schemars")]
 pub fn input_schema() -> Value {
     let text = serde_json::json!({ "type": "string" });
     serde_json::json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "AHA hook input",
-        "description": "Claude Code's hook input, in every harness, with the added fields `harness` and `tool_kind`.",
+        "description": "Claude Code's hook input, in every harness, with the added fields `harness`, `tool_kind`, and `parse_error`.",
         "type": "object",
         "properties": {
             "hook_event_name": { "enum": Event::ALL.map(event_name) },
@@ -238,6 +245,7 @@ pub fn input_schema() -> Value {
             "agent_type": { "type": "string", "description": "sub-agent start and stop: the sub-agent's type, such as Explore" },
             "harness": { "type": "string", "description": "the harness that ran the hook, such as codex" },
             "tool_kind": { "enum": ["shell", "read", "write", "mcp", "other"] },
+            "parse_error": { "type": "string", "description": "why the harness's input, or the part of it with the tool call's arguments, doesn't parse, when it doesn't" },
         },
         "required": ["hook_event_name", "harness"],
     })

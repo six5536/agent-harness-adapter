@@ -38,7 +38,6 @@ function node(rustTarget: string, nodePlatform: string): void {
   ]);
 }
 
-// sokf-implements: BND-4_AC-1
 function wheel(rustTarget: string): void {
   run(name, "rustup", ["target", "add", rustTarget]);
   const linux = rustTarget.includes("-linux-");

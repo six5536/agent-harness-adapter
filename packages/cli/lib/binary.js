@@ -7,6 +7,27 @@
 
 const manifest = require("../package.json");
 
+/**
+ * Returns a function that gives the message of a key, with each placeholder replaced by its
+ * value. `catalogue` is a copy of project-core's function of the same name, because npm
+ * installs the launcher without project-core's files.
+ */
+function catalogue(texts) {
+  return (key, values = {}) =>
+    texts[key].replaceAll(/\{\{(.+?)\}\}/g, (_, name) => String(values[name]));
+}
+
+/** The messages of the launcher. */
+const t = catalogue({
+  noStart: "failed to run {{command}}: {{reason}}",
+  noPlatform:
+    "There is no prebuilt {{command}} binary for {{platform}}.\n{{command}} has prebuilt binaries for {{supported}}.\nInstall from source instead: {{install}}",
+  noPackage:
+    'The {{command}} platform package "{{package}}" is not installed.\nnpm most likely skipped the optional dependencies when it installed {{command}}.\nReinstall {{command}} without --no-optional, or build from source: {{install}}',
+  unknownRepository:
+    "{{install}}\nReplace {{placeholder}} with the address of the git repository of {{command}}.",
+});
+
 const PLATFORM_SUFFIX = /-(linux|darwin|win32)-(x64|arm64)$/u;
 
 /** Maps "<platform> <arch>" to the name of the package that contains its binary. */
@@ -34,10 +55,43 @@ function binaryName(platform, command = commandName()) {
   return platform === "win32" ? `${command}.exe` : command;
 }
 
-// sokf-implements: six5536/rust-cli-npm:#clinpm-1_ac-5
-// sokf-implements: six5536/rust-cli-npm:#clinpm-1_ac-6
-// sokf-implements: six5536/rust-cli-npm:#clinpm-6_ac-1
-// sokf:begin resolve-binary
+const GITHUB_URL = /^(?:[a-z+]+:\/\/)?(?:\w+@)?github\.com[/:]([\w.-]+\/[\w.-]+)/u;
+const GITHUB_SHORT = /^(?:github:)?([\w.-]+\/[\w.-]+)(?:#.*)?$/u;
+
+/**
+ * Returns the `https` URL of the git repository in the `repository` field of a package.json,
+ * or null where the function can't derive one from the field. npm accepts forms that cargo
+ * rejects, such as `git+https://…` and `owner/name`. An SSH address on GitHub becomes an
+ * `https` URL too, because GitHub refuses SSH to a user without a key, even for a public
+ * repository.
+ */
+function repositoryUrl(repository) {
+  const address = String(repository?.url ?? repository);
+  const github = GITHUB_URL.exec(address) ?? GITHUB_SHORT.exec(address);
+  if (github) {
+    return `https://github.com/${github[1]}`;
+  }
+  return /^(?:git\+)?(https:\/\/[^#]+)/u.exec(address)?.[1] ?? null;
+}
+
+/**
+ * Returns the cargo command that builds the installed version from the project's repository.
+ * Where `repositoryUrl` returns null, the cargo command contains a placeholder, and a second
+ * line asks the user to replace it.
+ * With `--locked`, cargo uses the dependencies in the project's `Cargo.lock`, as the build of
+ * the release does.
+ * The function uses `command`, the name of the installed command, as the crate's name. If the
+ * crate has a different name, cargo finds no such crate in the repository and installs nothing.
+ * The cargo command doesn't install from crates.io, because a crate of the same name there can
+ * be another project's.
+ */
+function sourceInstall(command, { repository, version } = manifest) {
+  const url = repositoryUrl(repository);
+  const placeholder = "REPOSITORY";
+  const install = `cargo install --locked --git ${url ?? placeholder} --tag v${version} ${command}`;
+  return url ? install : t("unknownRepository", { install, placeholder, command });
+}
+
 /**
  * Returns the path of the binary for a platform. Each error tells the user what
  * to do. `requireResolve` defaults to Node's own `require.resolve`.
@@ -48,35 +102,26 @@ function resolveBinary(
   requireResolve = require.resolve,
   packages = packagesFrom(manifest.optionalDependencies),
   command = commandName(),
+  source = manifest,
 ) {
   const pkg = selectPackage(platform, arch, packages);
-  const fromSource = `cargo install ${command}`;
   if (!pkg) {
     const supported = Object.keys(packages)
       .map((key) => key.replace(" ", "-"))
       .join(", ");
+    const install = sourceInstall(command, source);
     throw new Error(
-      `There is no prebuilt ${command} binary for ${platform}-${arch}.\n` +
-        `${command} has prebuilt binaries for ${supported}.\n` +
-        `Install from source instead: ${fromSource}`,
+      t("noPlatform", { command, platform: `${platform}-${arch}`, supported, install }),
     );
   }
   try {
     return requireResolve(`${pkg}/bin/${binaryName(platform, command)}`);
   } catch {
-    throw new Error(
-      `The ${command} platform package "${pkg}" is not installed.\n` +
-        `npm most likely skipped the optional dependencies when it installed ${command}.\n` +
-        `Reinstall ${command} without --no-optional, or build from source: ${fromSource}`,
-    );
+    const install = sourceInstall(command, source);
+    throw new Error(t("noPackage", { command, package: pkg, install }));
   }
 }
-// sokf:end resolve-binary
 
-// sokf-implements: six5536/rust-cli-npm:#clinpm-1_ac-2
-// sokf-implements: six5536/rust-cli-npm:#clinpm-1_ac-3
-// sokf-implements: six5536/rust-cli-npm:#clinpm-1_ac-4
-// sokf:begin exit-code
 /**
  * Returns this process's exit code for the `status` and the `signal` of a child
  * process that has ended. If a signal ended the child process, the code is 128
@@ -91,6 +136,14 @@ function exitCode(result, signals = require("node:os").constants.signals) {
   }
   return result.status ?? 1;
 }
-// sokf:end exit-code
 
-module.exports = { packagesFrom, commandName, selectPackage, binaryName, resolveBinary, exitCode };
+module.exports = {
+  t,
+  packagesFrom,
+  commandName,
+  selectPackage,
+  binaryName,
+  sourceInstall,
+  resolveBinary,
+  exitCode,
+};

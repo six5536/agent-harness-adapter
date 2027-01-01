@@ -7,6 +7,9 @@
 //! <https://geminicli.com/docs/cli/skills/>,
 //! <https://geminicli.com/docs/core/subagents/>, and
 //! <https://geminicli.com/docs/cli/trusted-folders/> (checked 2026-10-06).
+//!
+//! Gemini CLI doesn't start when a settings file begins with a byte order mark,
+//! as its `packages/cli/src/config/settings.ts` shows (checked 2027-01-01).
 
 use std::time::Duration;
 
@@ -34,7 +37,6 @@ const ID: &str = "gemini";
 const SETTINGS: &str = ".gemini/settings.json";
 
 /// Gemini CLI's name for `event`.
-// sokf-implements: HAR-4_AC-3
 fn event_name(event: Event) -> Option<&'static str> {
     Some(match event {
         Event::SessionStart => "SessionStart",
@@ -97,7 +99,6 @@ const CONTEXT: settings::ContextLayout = settings::ContextLayout {
 
 /// The context file that the instructions go in at `cx`, and every context
 /// file loaded by Gemini CLI there.
-// sokf-implements: HAR-4_AC-2
 fn context_files(cx: &Context) -> Result<(String, Vec<String>)> {
     settings::context_files(cx, &CONTEXT)
 }
@@ -121,9 +122,8 @@ fn location(item: Item, cx: &Context) -> Result<Option<String>> {
     }))
 }
 
-/// Claude Code's name for a Gemini CLI tool (`HAR-15_AC-2`), or `None` for a
-/// tool with no Claude Code name.
-// sokf-implements: HAR-15_AC-2
+/// Claude Code's name for a Gemini CLI tool, or `None` for a tool with no
+/// Claude Code name.
 fn claude_name(name: &str) -> Option<&'static str> {
     match name {
         "run_shell_command" => Some("Bash"),
@@ -142,7 +142,6 @@ impl Harness for Gemini {
         ID
     }
 
-    // sokf-implements: HAR-15_AC-1
     fn program(&self) -> Option<&str> {
         Some("gemini")
     }
@@ -151,19 +150,16 @@ impl Harness for Gemini {
         claude_names::named(call, claude_name(&call.name))
     }
 
-    // sokf-implements: HAR-4_AC-1
     fn scopes(&self) -> &[Scope] {
         &[Scope::Project, Scope::User]
     }
 
-    // sokf-implements: HAR-18_AC-5
     fn default_user_folder(&self) -> Option<&str> {
         Some(".gemini")
     }
 
     /// `GEMINI_CLI_HOME` gives the directory that contains `.gemini` and
     /// `.agents`.
-    // sokf-implements: HAR-18_AC-1
     fn folder_variables(&self) -> &[FolderVariable] {
         const {
             &[
@@ -173,7 +169,6 @@ impl Harness for Gemini {
         }
     }
 
-    // sokf-implements: HAR-14_AC-10
     fn kept_companions(
         &self,
         cx: &Context,
@@ -183,7 +178,6 @@ impl Harness for Gemini {
         settings::kept_names(cx, &CONTEXT, before, after)
     }
 
-    // sokf-implements: HAR-14_AC-11
     fn lost_blocks(
         &self,
         cx: &Context,
@@ -193,7 +187,6 @@ impl Harness for Gemini {
         settings::lost_blocks(cx, &CONTEXT, before, after)
     }
 
-    // sokf-implements: HAR-14_AC-12
     fn remarks(
         &self,
         cx: &Context,
@@ -201,16 +194,15 @@ impl Harness for Gemini {
         parts: &[PartResult],
         after: &dyn Fn(&str) -> Option<String>,
     ) -> Remarks {
-        settings::hidden_names(cx, &CONTEXT, integration, parts, after)
+        let mut out = settings::hidden_names(cx, &CONTEXT, integration, parts, after);
+        out.unreadable = settings::mark_warnings(cx, &CONTEXT, after);
+        out
     }
 
-    // sokf-implements: HAR-16_AC-2
     fn used(&self, cx: &Context) -> bool {
         crate::common::used::used(cx, &["GEMINI.md", ".gemini"], &[".gemini"])
     }
 
-    // sokf-implements: HAR-4_AC-6
-    // sokf-implements: HAR-4_AC-8
     fn render(&self, integration: &Integration, cx: &Context) -> Result<Vec<Part>> {
         let mut out = Vec::new();
         for item in integration.items() {
@@ -229,10 +221,12 @@ impl Harness for Gemini {
                 Item::Hooks => {
                     Part::merge(item.as_str(), at, parts::group_hooks(&LAYOUT, integration)?)
                 }
-                // sokf-implements: HAR-4_AC-7
                 Item::Mcp => parts::mcp(&at, "mcpServers", integration, settings::mcp_entry),
                 // The permissions contain only the allowed commands, because
                 // Gemini CLI's form for allowing an MCP tool isn't confirmed.
+                // The denied commands are left out, because Gemini CLI
+                // deprecates `tools.exclude` in favour of policy files, which
+                // work only in the home directory.
                 Item::Permissions if integration.allowed_commands().is_empty() => continue,
                 Item::Permissions => Part::merge(
                     item.as_str(),
@@ -262,12 +256,10 @@ impl Harness for Gemini {
         })
     }
 
-    // sokf-implements: HAR-4_AC-4
     fn parse_hook(&self, event: Event, text: &str) -> serde_json::Result<HookInput> {
         protocol::parse(ID, event, text, tool_kind, "prompt_response")
     }
 
-    // sokf-implements: HAR-4_AC-5
     fn answer(&self, event: Event, answer: &Answer) -> Result<Output> {
         Ok(match (answer, event) {
             (Answer::Allow { stderr }, _) => Output::json(json!({})).stderr(stderr.clone()),
@@ -283,7 +275,6 @@ impl Harness for Gemini {
         })
     }
 
-    // sokf-implements: HAR-4_AC-9
     fn notes(&self, cx: &Context, parts: &[PartResult]) -> Vec<String> {
         if cx.scope == Scope::Project && parts.iter().any(PartResult::wrote) {
             vec!["with folder trust on, Gemini CLI reads the project's settings only in a trusted folder".into()]
@@ -320,11 +311,7 @@ mod tests {
             .command(Command::new("c", "Checks.", "Check $ARGUMENTS.\n"))
     }
 
-    // sokf-tests: HAR-4_AC-1
-    // sokf-tests: HAR-4_AC-3
-    // sokf-tests: HAR-4_AC-6
-    // sokf-tests: HAR-4_AC-7
-    // sokf-tests: HAR-4_AC-8
+    // sokf-tests: stories-tool-authors#st-14
     #[test]
     fn renders_every_item() {
         let dir = temp_dir("gemini");
@@ -372,7 +359,6 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    // sokf-tests: HAR-4_AC-2
     #[test]
     fn the_context_file_follows_the_settings() {
         let dir = temp_dir("gemini-ctx");
@@ -422,8 +408,6 @@ mod tests {
         fs::remove_dir_all(&home).unwrap();
     }
 
-    // sokf-tests: HAR-4_AC-4
-    // sokf-tests: HAR-4_AC-5
     #[test]
     fn input_and_answers() {
         let i = Gemini
@@ -463,7 +447,6 @@ mod tests {
         assert!(out(Event::Stop, Answer::Deny { reason: "r".into() }).is_err());
     }
 
-    // sokf-tests: HAR-4_AC-9
     #[test]
     fn a_note_on_folder_trust() {
         let cx = Context::new("t", Scope::Project, "/nowhere", None);

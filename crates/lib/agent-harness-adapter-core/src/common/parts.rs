@@ -112,7 +112,6 @@ pub(crate) fn commands(
 /// The entry match that matches the entry of any of `hooks`, and of any hook
 /// left out of `integration`, so that an install removes an entry written for
 /// such a hook by an earlier install.
-// sokf-implements: KIT-11_AC-13
 pub(crate) fn owner(integration: &Integration, hooks: &[&Hook]) -> Result<EntryMatch> {
     Ok(EntryMatch::any_of(
         hooks
@@ -124,7 +123,6 @@ pub(crate) fn owner(integration: &Integration, hooks: &[&Hook]) -> Result<EntryM
     ))
 }
 
-// sokf:begin group-hooks
 /// How a harness lays out its group hooks.
 pub(crate) struct GroupHooks {
     /// The path of the array of an event's groups, from the harness's name
@@ -145,7 +143,6 @@ pub(crate) struct GroupHooks {
     /// The harness id, which replaces `{harness}` in a hook's command.
     pub(crate) harness: &'static str,
 }
-// sokf:end group-hooks
 
 /// One `MergeOp::group_entries` for each event that the harness has, with
 /// the tool's hooks of the event grouped by matcher as
@@ -171,7 +168,6 @@ pub(crate) fn group_hooks(layout: &GroupHooks, integration: &Integration) -> Res
             if let Some(t) = h.timeout_value() {
                 entry["timeout"] = (layout.timeout)(t);
             }
-            // sokf-implements: KIT-11_AC-12
             if let Some(b) = h.background_value() {
                 entry[b.setting()] = true.into();
             }
@@ -202,9 +198,8 @@ pub(crate) fn group_hooks(layout: &GroupHooks, integration: &Integration) -> Res
 /// harness's matcher for the hook's named tool, from `named`, or else for
 /// its tool kind, from `of`. At any other event there is none, because a
 /// harness matches the matcher of another event against something other
-/// than a tool's name, such as a sub-agent's type.
-// sokf-implements: KIT-11_AC-6
-// sokf-implements: KIT-11_AC-10
+/// than a tool's name, such as a sub-agent's type, so the hook would never
+/// run.
 pub(crate) fn tool_matcher(
     event: Event,
     hook: &Hook,
@@ -220,7 +215,6 @@ pub(crate) fn tool_matcher(
 
 /// Whether a harness whose matcher for a named tool is `named` leaves
 /// `hook` out, as [`Hook::left_out_by`] says.
-// sokf-implements: KIT-11_AC-10
 pub(crate) fn left_out(hook: &Hook, named: fn(&str) -> Option<&str>) -> bool {
     hook.lacks_matcher(|n| named(n).is_some())
 }

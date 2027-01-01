@@ -16,7 +16,7 @@ test("a dotted key or an inline table before the first table inherits the lints"
   assert.equal(inherits(`lints = {\n  workspace = true,\n}\n${pkg}`), true);
 });
 
-// sokf-tests: six5536/rust:#rust-6_ac-1
+// sokf-tests: six5536/rust:#st-5
 test("a manifest without the opt-in doesn't inherit the lints", () => {
   assert.equal(inherits(pkg), false);
   assert.equal(inherits(`${pkg}\n[lints.rust]\nunsafe_code = "deny"\n`), false);

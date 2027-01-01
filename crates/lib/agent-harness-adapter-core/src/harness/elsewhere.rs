@@ -1,7 +1,6 @@
-//! The installs of the tool's harnesses in folders other than those in use
-//! (`KIT-29_AC-9`). Installs in different folders share each location that
-//! no variable moves and that their harnesses read, such as
-//! `~/.agents/skills`.
+//! The installs of the tool's harnesses in folders other than those in use.
+//! Installs in different folders share each location that no variable moves and
+//! that their harnesses read, such as `~/.agents/skills`.
 
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -48,6 +47,8 @@ pub(super) struct Elsewhere {
     pub(super) in_use: bool,
     /// The folders that the table's name gives.
     pub(super) given: Vec<PathBuf>,
+    /// The harness's main folder, or `None` for a harness without one.
+    pub(super) folder: Option<PathBuf>,
 }
 
 /// The installs of `tool`'s harnesses that `record` lists in tables other
@@ -94,6 +95,7 @@ pub(super) fn elsewhere<T: Tool + ?Sized>(
                 harness: h.id().to_string(),
                 table: table.clone(),
                 given,
+                folder: folder.clone(),
                 in_use: folder.zip(now).is_some_and(|(a, b)| fs::same_dir(&a, &b)),
                 declined: store.declined(h.id())?,
                 earlier: h

@@ -5,6 +5,12 @@
 //! `{"answer": "allow" | "deny" | "continue" | "context", "reason"?, "text"?}`.
 //! The module also fills an extension's template with the tool's name and
 //! hooks.
+//!
+//! An extension takes any failure of a command as an allow, because a broken
+//! tool must not block the agent. The extension itself finds out how a session
+//! started, and sends it as `source` in Claude Code's terms, because only the
+//! extension can ask the agent. It sends no `source` when the agent doesn't
+//! answer, and the dispatcher then runs every session-start entry.
 
 use serde_json::{Value, json};
 
@@ -46,7 +52,6 @@ pub(crate) fn parse(
     Ok(input)
 }
 
-// sokf:begin answer
 /// The answer for an extension of `harness`: allow at any event, deny before
 /// a tool, continue at the stop, and context at the session start, at a
 /// prompt, and after a tool. Any other answer, or one of these answers at
@@ -68,7 +73,6 @@ pub(crate) fn answer(harness: &str, event: Event, answer: &Answer) -> Result<Out
         _ => return Err(protocol::unsupported(harness, event, answer)),
     })
 }
-// sokf:end answer
 
 /// The tool's name as a comment can contain it, with each control character,
 /// such as a line break, replaced by a space.

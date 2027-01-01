@@ -10,7 +10,7 @@ use crate::{
     eol::normalise,
     fs::{one_line, place, read_text, real, shown},
     harness::{
-        Context, Part, Reads, State,
+        Context, Harness, Part, Reads, State,
         examine::Examined,
         install::{Covered, Run},
         merge::Entry,
@@ -18,7 +18,8 @@ use crate::{
         record::{PartCopy, Record, Recorded},
         write::Plan,
     },
-    integration::{HOOKS, Integration, Item, SERVERS, SourceFile, SourceFiles},
+    integration::{DISPATCH, HOOKS, Integration, Item, SERVERS, SourceFile, SourceFiles},
+    jsonc::without_mark,
 };
 
 /// Whether the harness of `cx` finds the source's file `rel` of `item` under
@@ -37,7 +38,7 @@ pub(crate) fn finds(
     let at = cx.path(dir);
     let mut files = integration.source_files().iter();
     files
-        .find(|f| f.item == item && f.rel == rel)
+        .find(|f| f.item == item && f.rel == rel && f.is_used)
         .is_some_and(|f| {
             real(&at) == real(&source.path) || names.iter().any(|n| real(&at.join(n)) == f.path)
         })
@@ -48,8 +49,6 @@ pub(crate) fn finds(
 /// has no files left. Also leaves out each skill, agent, or other file whose
 /// place leads through a link to the wrong place in a source ([`wrong_link`]),
 /// and returns these links.
-// sokf-implements: KIT-19_AC-13
-// sokf-implements: KIT-19_AC-14
 pub(super) fn without_source_files(
     mut part: Part,
     integration: &Integration,
@@ -66,7 +65,7 @@ pub(super) fn without_source_files(
     let first = |rel: &str| rel.split('/').next().unwrap_or(rel).to_string();
     let read = integration.source_files();
     let skill_of = |rel: &str| {
-        let mut files = read.iter().filter(|f| f.item == item);
+        let mut files = read.iter().filter(|f| f.item == item && f.is_used);
         files.find(|f| f.rel == rel)?.skill.as_deref()
     };
     let mut others = Vec::new();
@@ -150,6 +149,10 @@ pub(super) struct Loaded {
     /// Whether the location comes from the choice of the shared locations,
     /// which also gives the warnings about two such locations.
     pub(super) is_chosen: bool,
+    /// The location of the member's own file, for hooks that are in place
+    /// because the file is a link to their source. Another harness that loads
+    /// this file runs the hooks of the source from it.
+    pub(super) link: Option<String>,
 }
 
 impl Loaded {
@@ -166,8 +169,15 @@ impl Loaded {
             location: covered.map_or_else(|| part.location(), |c| c.location.clone()),
             is_written: covered.is_none(),
             is_chosen,
+            link: None,
         }
     }
+}
+
+/// Whether two texts are the same apart from the line ends and a byte order mark
+/// at the start, which the library leaves out of a copy.
+fn has_same_lines(a: &str, b: &str) -> bool {
+    normalise(without_mark(a)) == normalise(without_mark(b))
 }
 
 /// What [`Run::is_own_source`] gives for `integration`.
@@ -181,8 +191,7 @@ fn is_own_source(
     let place = real(path);
     let files = integration.text_files(harness, part, Some(rel));
     files.iter().any(|f| real(&f.path) == place)
-        && read_text(path)
-            .is_ok_and(|there| there.is_some_and(|t| normalise(&t) == normalise(text)))
+        && read_text(path).is_ok_and(|there| there.is_some_and(|t| has_same_lines(&t, text)))
 }
 
 /// What [`Run::own_sources`] gives for `integration`, with the paths of `cx`.
@@ -214,13 +223,17 @@ impl Run {
     /// link is at the part's own location or at one of the locations that the
     /// harness always loads, which `reads` gives. For the skills and the
     /// agents, the source must also have each file of the part under the same
-    /// name.
-    /// `None` for the hooks and the MCP servers, because most harnesses need a
-    /// format other than the source's.
-    // sokf-implements: KIT-19_AC-12
+    /// name. For the hooks, the part's entries must be where the library reads
+    /// the source ([`Run::is_in_hooks_source`]), whether or not the harness can
+    /// run the hooks in the source's form ([`Run::source_warning`]), because a
+    /// dispatch hook in the source would start itself.
+    /// `None` for the MCP servers, because most harnesses need a format other
+    /// than the source's.
     pub(super) fn linked_source(&self, item: Item, part: &Part, reads: &Reads) -> Option<String> {
-        if !matches!(item, Item::Instructions | Item::Skills | Item::Agents) {
-            return None;
+        match item {
+            Item::Instructions | Item::Skills | Item::Agents => {}
+            Item::Hooks if self.is_in_hooks_source(part) => {}
+            _ => return None,
         }
         let source = &self.integration.source(item)?.path;
         let at = shown(&self.cx.root, source);
@@ -249,10 +262,10 @@ impl Run {
 
     /// The warnings about `item` for the harnesses named by the user: one for
     /// each harness that might load two of the locations `loaded`, at least one
-    /// of which the choice of the shared locations didn't give, and one for
-    /// each link of a harness that leads to the wrong place in a source.
-    // sokf-implements: KIT-19_AC-4
-    // sokf-implements: KIT-19_AC-14
+    /// of which the choice of the shared locations didn't give, or that writes
+    /// its own hooks and might also load another harness's link to their source,
+    /// and one for each link of a harness that leads to the wrong place in a
+    /// source.
     pub(super) fn link_warnings(&self, item: Item, loaded: &[Loaded]) -> Vec<String> {
         let mut out = Vec::new();
         for own in loaded.iter().filter(|l| self.members[l.member].named) {
@@ -269,6 +282,8 @@ impl Run {
                     places.push(&l.location);
                 }
             }
+            let links = loaded.iter().filter_map(|l| l.link.as_deref());
+            places.extend(links.filter(|l| own.is_written && m.reads[&item].may_load(l)));
             if places.len() > 1 {
                 let (id, places) = (m.harness.id(), places.join(", "));
                 out.push(format!("{id} might load the {item} twice: {places}"));
@@ -292,7 +307,6 @@ impl Run {
     /// source of the instructions that gives no text, because the library reads
     /// nothing from it, and each file of a raw part, because the tool writes the
     /// file.
-    // sokf-implements: KIT-30_AC-6
     pub(super) fn source_files(&self) -> SourceFiles {
         let integration = &self.integration;
         let has_text = integration.instructions_block().is_some();
@@ -318,16 +332,16 @@ impl Run {
 
     /// Whether `text` is the text of an agent read by the library, as the
     /// library writes it for a harness that takes the agent's file unchanged.
-    /// The comparison ignores a difference in the line ends.
+    /// The comparison is that of [`has_same_lines`].
     pub(super) fn repeats_an_agent(&self, text: &str) -> bool {
         let mut agents = self.integration.agents().iter();
-        agents.any(|a| normalise(&a.to_markdown(&[])) == normalise(text))
+        agents.any(|a| has_same_lines(&a.to_markdown(&[]), text))
     }
 
     /// Whether the file `rel` of the file part `part` of `harness` is its own
     /// source: whether the setup takes the file's text from the file at `path`
     /// itself, and that file already contains `text`, the text that the library
-    /// would write there, apart from the line ends.
+    /// would write there, by the comparison of [`has_same_lines`].
     pub(super) fn is_own_source(
         &self,
         harness: &str,
@@ -350,8 +364,6 @@ impl Run {
     /// it, although the file can be the user's only copy. A run calls this
     /// function after every other change to the record, because several
     /// functions add files to the record.
-    // sokf-implements: KIT-7_AC-11
-    // sokf-implements: KIT-30_AC-29
     pub(super) fn forget_own_sources(&self, plan: &Plan, record: &mut Record) {
         let members = self.members.iter();
         let members = members.map(|m| (m.harness.id(), &m.table, Some(&m.profile)));
@@ -432,7 +444,6 @@ impl Run {
     /// user's. `false` for a harness that has its servers in another object of
     /// the same file, such as `mcp` in OpenCode, because the entries there are
     /// copies written by the library.
-    // sokf-implements: KIT-22_AC-19
     pub(super) fn is_in_servers_source(&self, part: &Part) -> bool {
         let Kind::Merge { ops, .. } = &part.kind else {
             return false;
@@ -447,16 +458,17 @@ impl Run {
     /// the file is the source of the hooks or of the servers, and the entry is
     /// the object from which the library reads them, or is in that object at any
     /// depth. `false` for every other entry of a source, such as a permission in
-    /// a `.claude/settings.json` that is the source of the hooks. `path` has
-    /// every symbolic link resolved.
-    // sokf-implements: KIT-30_AC-32
-    // sokf-implements: KIT-30_AC-33
+    /// a `.claude/settings.json` that is the source of the hooks. Also `false`
+    /// for the dispatch hooks, which an earlier version wrote to the source
+    /// through a link, and which would start themselves there, and for the
+    /// tool's other hooks with the same entry in the record. `path` has every
+    /// symbolic link resolved.
     pub(super) fn is_read_entry(&self, entry: &Entry, path: &Path) -> bool {
         let is_source = |item| {
             let source = self.integration.source(item);
             source.is_some_and(|s| real(&s.path) == path)
         };
-        (entry.is_in_member(HOOKS) && is_source(Item::Hooks))
+        (entry.is_in_member(HOOKS) && is_source(Item::Hooks) && !entry.is_dispatch())
             || (entry.is_in_member(SERVERS) && is_source(Item::Mcp))
     }
 
@@ -468,43 +480,168 @@ impl Run {
             && source.is_some_and(|s| real(&s.path) == real(&self.cx.path(location)))
     }
 
-    /// The warning about `e` when it is an edited part whose MCP servers are in
-    /// the object from which the library reads the servers. An install writes
-    /// nothing there, so the warning says how the user can give the harness and
-    /// the source separate files. `None` for every other part.
-    // sokf-implements: KIT-4_AC-15
-    pub(super) fn source_warning(&self, e: &Examined<'_>) -> Option<String> {
-        if e.state != State::Edited || !self.is_in_servers_source(e.part) {
-            return None;
+    /// Whether `part` is the hooks of a harness, in the object from which the
+    /// library reads the hooks. `false` for a harness that has its events
+    /// elsewhere in the same file, such as at the top in Factory Droid's
+    /// `.factory/hooks.json`, because the library doesn't read the hooks there.
+    fn is_in_hooks_source(&self, part: &Part) -> bool {
+        let Kind::Merge { ops, .. } = &part.kind else {
+            return false;
+        };
+        let source = self.integration.source(Item::Hooks);
+        part.name() == Item::Hooks.as_str()
+            && ops.iter().any(|op| Entry::of(op).is_in_member(HOOKS))
+            && source.is_some_and(|s| real(&s.path) == real(&self.cx.path(&part.location())))
+    }
+
+    /// Whether the setup gives `harness` items of the kind `item` that the
+    /// item's source doesn't have, such as those that the tool declares itself.
+    /// Leaves out each hook that the harness's files never get, because a note
+    /// says so ([`Missed`](crate::harness::missed::Missed)). `false` for the
+    /// instructions, which are one text.
+    fn has_items_beside_source(&self, harness: &dyn Harness, item: Item) -> bool {
+        let integration = &self.integration;
+        let lacks = |name: &str| !integration.is_in_source(item, name);
+        match item {
+            Item::Hooks => integration.hooks().iter().any(|h| {
+                !h.template().contains(DISPATCH)
+                    && harness.hook_events().contains(&h.event())
+                    && !h.left_out_by(harness)
+                    && !integration.has_hook_in_source(h.event(), &h.command(harness.id()))
+            }),
+            Item::Mcp => integration.mcp_servers().iter().any(|s| lacks(s.name())),
+            Item::Skills => integration.skills().iter().any(|s| lacks(s.name())),
+            Item::Agents => integration.agents().iter().any(|a| lacks(a.name())),
+            _ => false,
         }
-        let source = one_line(self.sources.get(&Item::Mcp)?);
-        let (id, part, path) = (
-            self.members[e.member].harness.id(),
-            e.part.name(),
-            one_line(&e.path),
-        );
-        let at = &self.integration.source(Item::Mcp)?.path;
+    }
+
+    /// What the harness of `e` lacks when its own file for `item`, the hooks or
+    /// the MCP servers, is the source under another path: the setup's items that
+    /// the source doesn't have, or else a form of the items that the harness can
+    /// read or run. A harness can run the hooks of the source when it has Claude
+    /// Code's names for the tools, which the matchers there have. `None` when it
+    /// lacks nothing, and for every other part.
+    fn lack_behind_link(&self, e: &Examined<'_>) -> Option<(Item, String)> {
+        const TOOL: &str = "Bash";
+        let harness = self.members[e.member].harness.as_ref();
+        let id = harness.id();
+        let (item, can_read, form) =
+            if e.state == State::Edited && self.is_in_servers_source(e.part) {
+                (Item::Mcp, false, "read the servers in this form")
+            } else if e.in_place
+                && self.is_in_hooks_source(e.part)
+                && self.sources.get(&Item::Hooks) != Some(&e.part.location())
+            {
+                let can_run = harness.tool_matcher(TOOL).as_deref() == Some(TOOL);
+                (Item::Hooks, can_run, "run the hooks in this form")
+            } else {
+                return None;
+            };
+        if self.has_items_beside_source(harness, item) {
+            return Some((item, self.lack_of_items(id, item)));
+        }
+        (!can_read).then(|| (item, format!("{id} might not be able to {form}")))
+    }
+
+    /// The text that the harness `id` lacks the setup's items of the kind `item`
+    /// that the source doesn't have.
+    fn lack_of_items(&self, id: &str, item: Item) -> String {
+        let items = plural(item);
+        format!("{id} doesn't get the other {items} of {}", self.cx.tool)
+    }
+
+    /// The warnings about `item` for the harnesses named by the user: one for
+    /// each harness that loads the source by the source's own path, and so lacks
+    /// the setup's items that the source doesn't have. An install can't add them
+    /// for that harness, because the library would then read them as the user's.
+    /// A harness lacks nothing when another harness writes the items to a
+    /// location that the harness always loads, or as files through a link into
+    /// the source. `loaded` is where each harness loads the item.
+    pub(super) fn beside_source_warnings(&self, item: Item, loaded: &[Loaded]) -> Vec<String> {
+        let (Some(source), Some(at)) = (self.sources.get(&item), self.integration.source(item))
+        else {
+            return Vec::new();
+        };
+        let place = real(&at.path);
+        let is_files = matches!(item, Item::Skills | Item::Agents);
+        let gets = |own: &Loaded| {
+            let reads = &self.members[own.member].reads[&item];
+            loaded.iter().filter(|l| l.is_written).any(|l| {
+                // No run adds a hook or an MCP server to the source.
+                let is_source = real(&self.cx.path(&l.location)) == place;
+                (is_source && is_files) || (!is_source && reads.loads(&l.location))
+            })
+        };
+        let is_named = |l: &&Loaded| self.members[l.member].named;
+        let in_source = loaded.iter().filter(is_named).filter(|l| {
+            let m = &self.members[l.member];
+            l.link.is_none()
+                && !l.is_written
+                && l.location == *source
+                && self.has_items_beside_source(m.harness.as_ref(), item)
+                && !gets(l)
+        });
+        let (items, source) = (plural(item), one_line(source));
+        let place = if is_files { "directory" } else { "file" };
+        in_source
+            .map(|l| {
+                let id = self.members[l.member].harness.id();
+                let lack = self.lack_of_items(id, item);
+                format!(
+                    "{id}: {source} ({item}) is the source of your {items}, so nothing is written there, even with --force, and {lack}: move your {items} to a {place} that {id} doesn't load, use that {place} as the source, and install again"
+                )
+            })
+            .collect()
+    }
+
+    /// The warning about `e` when its harness's own file is the source of the
+    /// part's item under another path, and the harness lacks something
+    /// ([`Run::lack_behind_link`]). An install writes nothing there, so the
+    /// warning says how the user can give the harness and the source separate
+    /// files. `None` for every other part.
+    pub(super) fn source_warning(&self, e: &Examined<'_>) -> Option<String> {
+        let location = e.part.location();
+        let (item, lack) = self.lack_behind_link(e)?;
+        let source = self.sources.get(&item)?;
+        let (id, part) = (self.members[e.member].harness.id(), e.part.name());
+        let (source, items) = (one_line(source), plural(item));
+        // The path of a part in place is the source's.
+        let path = one_line(&location);
+        let at = &self.integration.source(item)?.path;
         // The deletion of a link through which the source's path leads would
         // leave the setup without a source.
-        let (leads, remedy) = match self.link_apart_from(&e.path, at) {
+        let (leads, remedy) = match self.link_apart_from(&location, at) {
             Some(link) => (
-                format!("{path} ({part}) leads to {source}, the source of your MCP servers"),
+                format!("{path} ({part}) leads to {source}, the source of your {items}"),
                 format!(
                     "delete the link {} by hand, and install again",
                     one_line(&shown(&self.cx.root, &link))
                 ),
             ),
             None => (
-                format!(
-                    "{path} ({part}) and {source}, the source of your MCP servers, are one file"
-                ),
-                format!(
-                    "use a separate copy of the file as the source, and run install --force {part}"
-                ),
+                format!("{path} ({part}) and {source}, the source of your {items}, are one file"),
+                // In a copy of the file, the harness would run the user's hooks
+                // itself, and a second time through the dispatch hook.
+                if item == Item::Hooks {
+                    "move the hooks to a separate file, use that file as the source, and install again".to_string()
+                } else {
+                    format!(
+                        "use a separate copy of the file as the source, and run install --force {part}"
+                    )
+                },
             ),
         };
         Some(format!(
-            "{id}: {leads}, so nothing is written there, even with --force, and {id} might not be able to read the servers in this form: {remedy}"
+            "{id}: {leads}, so nothing is written there, even with --force, and {lack}: {remedy}"
         ))
+    }
+}
+
+/// The items of the kind `item`, as a warning calls them.
+fn plural(item: Item) -> &'static str {
+    match item {
+        Item::Mcp => "MCP servers",
+        _ => item.as_str(),
     }
 }

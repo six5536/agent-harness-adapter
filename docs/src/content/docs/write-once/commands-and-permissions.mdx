@@ -94,9 +94,10 @@ as `"*": "allow"` after it, can still undo a denied command, and the install
 warns about such a rule.
 
 To allow the command, remove it from the tool's `deny_commands`. If the tool
-isn't yours, delete its rules from the agent's file, and decline them with
+isn't yours, decline its rules with
 `[harness.opencode] without = ["permissions"]` in the
-[tool's config](/agent-harness-adapter/write-once/scopes/#edits-and-uninstall).
+[tool's config](/agent-harness-adapter/write-once/scopes/#turn-a-part-off-and-on).
+Then run the tool's install again, which removes the rules.
 
 The adapter leaves the denied commands out of every other agent's files, and
 the install says so in a note, such as

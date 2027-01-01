@@ -11,6 +11,8 @@
 // refused by the library throws an `Error` with the library's message, except
 // a call of `follow`, which returns the refusal.
 
+const { StringDecoder } = require("node:string_decoder");
+
 const { loadAddon } = require("./addon");
 
 const native = loadAddon();
@@ -59,7 +61,6 @@ function install(manifest, harnesses, opts) {
  * also takes the named ids off the project's list of harnesses, and "all" leaves
  * the list as it is. A call that names no harness does nothing.
  */
-// sokf-implements: BND-1_AC-4
 function uninstall(manifest, harnesses, opts) {
   return JSON.parse(native.uninstall(...source(manifest), options(harnesses, opts)));
 }
@@ -78,7 +79,6 @@ function status(manifest, harnesses, opts) {
  * as `{harness, part, path, expected, found}`: `expected` is the text that
  * `install` would write, and `found` the text found.
  */
-// sokf-implements: BND-1_AC-5
 function edits(manifest, harnesses, opts) {
   return JSON.parse(native.edits(...source(manifest), options(harnesses, opts)));
 }
@@ -88,10 +88,16 @@ function edits(manifest, harnesses, opts) {
  * one time in each file of an installed harness's instructions. When no file
  * contains the block, write the text in `AGENTS.md` at project scope, and throw
  * at any other scope. A file that already has the text there isn't written.
- * Returns `{report}`, a report to print unchanged.
+ * Returns `{report}`, a report to print unchanged. A `text` that isn't valid
+ * Unicode throws an error, and no file changes.
  */
-// sokf-implements: BND-1_AC-6
 function keepInstructions(manifest, text, opts) {
+  // Node.js gives the addon U+FFFD for each half of a surrogate pair, so the
+  // addon would write a changed text. With the flag `u`, the pattern matches
+  // only a half without its other half. `isWellFormed` needs Node.js 20.
+  if (/\p{Surrogate}/u.test(text)) {
+    throw new Error("text: not valid Unicode: it contains half of a surrogate pair");
+  }
   return JSON.parse(native.keepInstructions(...source(manifest), text, options([], opts)));
 }
 
@@ -108,8 +114,6 @@ function keepInstructions(manifest, text, opts) {
  * the command's exit code, and whether a file has the text to keep. `kept` is
  * `null` without a text to keep. The function never throws.
  */
-// sokf-implements: BND-1_AC-7
-// sokf-implements: BND-1_AC-9
 function follow(tool, opts) {
   opts = opts ?? {};
   if (typeof tool !== "string") {
@@ -140,7 +144,7 @@ function follow(tool, opts) {
 /**
  * The hook contract's input for what `harness` sent at `event`: Claude Code's
  * input, with `harness` and `tool_kind`. A `text` that doesn't parse gives an
- * input with only `hook_event_name` and `harness`.
+ * input with only `hook_event_name`, `harness`, and the cause as `parse_error`.
  */
 function parseHook(harness, event, text) {
   return JSON.parse(native.parseHook(harness, event, text));
@@ -155,16 +159,21 @@ function answerHook(harness, event, answer) {
  * Be a hook command: read the harness's input on stdin, call
  * `decide(input)`, write what the harness expects, and resolve to the exit
  * code. `decide` returns Claude Code's answer JSON, `null` to allow, or a
- * promise of either. `io` gives the stdin, stdout, and stderr (default:
+ * promise of either. At an event that a hook can deny, an input that doesn't
+ * parse is denied without a call of `decide`. `io` gives the stdin, stdout, and stderr (default:
  * `process`).
  */
-// sokf-implements: BND-2_AC-4
 async function runHook(harness, event, decide, io = process) {
+  // A chunk of bytes can end inside a character, so the decoder keeps the
+  // character's first bytes until the next chunk.
+  const decoder = new StringDecoder("utf8");
   let text = "";
   for await (const chunk of io.stdin) {
-    text += chunk;
+    text += ArrayBuffer.isView(chunk) ? decoder.write(chunk) : chunk;
   }
-  const out = answerHook(harness, event, (await decide(parseHook(harness, event, text))) ?? {});
+  text += decoder.end();
+  const { input, denial } = JSON.parse(native.readHook(harness, event, text));
+  const out = denial ?? answerHook(harness, event, (await decide(input)) ?? {});
   if (out.stderr) {
     io.stderr.write(out.stderr);
   }

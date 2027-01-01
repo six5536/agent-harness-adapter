@@ -1,16 +1,21 @@
 //! Whole-file reads and atomic writes that respect what the user set up, so
-//! that a symlink stays a symlink and a file keeps its permissions. The
-//! module also finds the home directory, and gives the rules for showing
-//! and comparing paths on every system.
+//! that a symlink stays a symlink and a file keeps its permissions, its group,
+//! and on Linux its access control list. The module also finds the home
+//! directory, and gives the rules for showing and comparing paths on every
+//! system.
 
 use std::{
-    fs::{self, File, Metadata, OpenOptions, Permissions},
+    fs::{self, File, Metadata, OpenOptions},
     io::{self, ErrorKind, Read as _, Write as _},
     path::{Component, Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
 use crate::{Error, Result};
+
+mod access;
+
+pub use access::{FileAccess, has_more_readers};
 
 /// The most symlinks that [`place`] follows. Linux's limit is also 40.
 const MAX_LINKS: usize = 40;
@@ -31,7 +36,6 @@ thread_local! {
 /// The text of `path`, or `None` when the file is absent. A Unix system's null
 /// device counts as an empty file. Any other file that isn't a regular file,
 /// such as a named pipe, and a file of more than 64 MiB are errors.
-// sokf-implements: KIT-15_AC-1
 pub fn read_text(path: &Path) -> Result<Option<String>> {
     text_of(path, read(path))
 }
@@ -56,8 +60,6 @@ fn text_of(path: &Path, bytes: io::Result<Vec<u8>>) -> Result<Option<String>> {
 /// The bytes of `path`, a regular file of up to [`MAX_BYTES`] or the null
 /// device. The function checks the kind of the file before it opens the file,
 /// because the opening of a named pipe already waits.
-// sokf-implements: KIT-15_AC-7
-// sokf-implements: KIT-15_AC-8
 pub(crate) fn read(path: &Path) -> io::Result<Vec<u8>> {
     let meta = fs::metadata(path)?;
     if is_null(&meta) {
@@ -105,7 +107,6 @@ fn is_null(_: &Metadata) -> bool {
 /// a variable that is empty. `None` when neither is set to a value. When the
 /// variable's path contains a `..`, the function gives the directory to which
 /// that path leads.
-// sokf-implements: KIT-15_AC-3
 pub fn home_dir() -> Option<PathBuf> {
     home_from(|k| std::env::var_os(k)).map(|home| resolve_parents(&home))
 }
@@ -164,7 +165,6 @@ pub(crate) fn real(path: &Path) -> PathBuf {
 /// Every path relative to a root, shown to a user or stored in a file by the
 /// library, comes from this function or from [`shown`], never from
 /// `Path::display`.
-// sokf-implements: KIT-15_AC-10
 pub fn relative(root: &Path, path: &Path) -> Option<String> {
     let abs = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
     let (given, root) = (abs(path), resolve_parents(&abs(root)));
@@ -197,7 +197,6 @@ pub fn relative(root: &Path, path: &Path) -> Option<String> {
 ///
 /// [`Error::File`] when the name isn't valid UTF-8, because the paths of an
 /// integration are text.
-// sokf-implements: KIT-15_AC-13
 pub fn utf8_name(path: &Path) -> Result<&str> {
     let name = path.file_name().unwrap_or_default();
     name.to_str().ok_or_else(|| {
@@ -250,7 +249,6 @@ pub(crate) fn shown_whole(home: &Path, place: &Path) -> String {
 /// `path` without the prefix `\\?\` that Windows puts before a resolved path,
 /// for a program that might not accept the prefix. On every other system,
 /// `path` as it is.
-// sokf-implements: KIT-15_AC-5
 pub fn simplified(path: &Path) -> PathBuf {
     let text = path.to_str().filter(|_| cfg!(windows));
     text.and_then(without_prefix)
@@ -263,7 +261,6 @@ pub fn simplified(path: &Path) -> PathBuf {
 /// no `none` exists, but [`write_atomic`] writes to `a`. A run resolves its
 /// directories with this function before it reads anything there, so that it
 /// reads the files that it writes.
-// sokf-implements: KIT-15_AC-9
 pub(crate) fn resolve_parents(path: &Path) -> PathBuf {
     let parts: Vec<_> = path.components().collect();
     let resolved = parts
@@ -331,8 +328,6 @@ fn without_prefix(text: &str) -> Option<String> {
 /// or isolates a direction of the text. Otherwise, a path from a clone could
 /// add a line to a message, change the terminal, or show the text in another
 /// order.
-// sokf-implements: KIT-15_AC-6
-// sokf-implements: KIT-16_AC-1
 pub fn one_line(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for c in text.chars() {
@@ -364,9 +359,11 @@ fn home_from(var: impl Fn(&str) -> Option<std::ffi::OsString>) -> Option<PathBuf
 /// that a reader never sees half a file, and creates the parent
 /// directories. When `path` is a symlink, the function replaces the file
 /// that the link points to, not the link. The new file keeps the
-/// permissions of the replaced file. The name of the temporary file
-/// is unique to each write, so that concurrent writers never share one.
-// sokf-implements: KIT-15_AC-2
+/// permissions, the group, and on Linux the access control list of the replaced
+/// file. If the system refuses the group or the list, the file's group and all
+/// other users get no permission that one of them lacked before. The name of the
+/// temporary file is unique to each write, so that concurrent writers never
+/// share one.
 pub fn write_atomic(path: &Path, contents: impl AsRef<[u8]>) -> Result<()> {
     replace(
         &place(path).unwrap_or_else(|| path.to_path_buf()),
@@ -375,37 +372,38 @@ pub fn write_atomic(path: &Path, contents: impl AsRef<[u8]>) -> Result<()> {
 }
 
 /// Writes `contents` to `path` as [`write_atomic`] does, but gives the file
-/// `permissions`, whatever file it replaces. On Unix, no other user can open
-/// the file before it has these permissions.
-// sokf-implements: KIT-15_AC-12
+/// `access`, whatever file it replaces. On Unix, no other user can open the file
+/// before it has this access. To write a copy of a file, pass the access that
+/// [`FileAccess::of`] gives for the file, because its
+/// [`Permissions`](fs::Permissions) alone could let more users read the copy.
 pub fn write_atomic_with(
     path: &Path,
     contents: impl AsRef<[u8]>,
-    permissions: Permissions,
+    access: impl Into<FileAccess>,
 ) -> Result<()> {
     let place = place(path).unwrap_or_else(|| path.to_path_buf());
-    replace_with(&place, contents.as_ref(), Some(permissions))
+    replace_with(&place, contents.as_ref(), Some(access.into()))
 }
 
 /// Writes `contents` to `path` as [`write_atomic`] does, but replaces a
 /// symlink at `path` itself, and leaves the link's target as it was.
 pub(crate) fn replace(path: &Path, contents: &[u8]) -> Result<()> {
     let replaced = fs::symlink_metadata(path).ok().filter(Metadata::is_file);
-    replace_with(path, contents, replaced.map(|meta| meta.permissions()))
+    replace_with(
+        path,
+        contents,
+        replaced.map(|meta| FileAccess::with_metadata(path, &meta)),
+    )
 }
 
-/// Writes `contents` to `path` with `permissions`, or with the default ones,
+/// Writes `contents` to `path` with `access`, or with the default permissions,
 /// and replaces a symlink at `path` itself.
-pub(crate) fn replace_with(
-    path: &Path,
-    contents: &[u8],
-    permissions: Option<Permissions>,
-) -> Result<()> {
+pub(crate) fn replace_with(path: &Path, contents: &[u8], access: Option<FileAccess>) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| Error::io(parent, e))?;
     }
-    let (tmp, file) = temporary(path, permissions.is_some())?;
-    let written = fill(file, permissions, contents)
+    let (tmp, file) = temporary(path, access.is_some())?;
+    let written = fill(file, access, contents)
         .map_err(|e| Error::io(&tmp, e))
         .and_then(|()| fs::rename(&tmp, path).map_err(|e| Error::io(path, e)));
     if written.is_err() {
@@ -418,9 +416,8 @@ pub(crate) fn replace_with(
 /// already exists, the function tries the next name, because a repository can
 /// contain a link with that name, which a write must not follow. When
 /// `is_private` is true, only the file's owner can open the file, because
-/// another user who opened it before it got its permissions could read the
-/// contents later.
-// sokf-implements: KIT-15_AC-2
+/// another user who opened it before it got its access could read the contents
+/// later.
 fn temporary(path: &Path, is_private: bool) -> Result<(PathBuf, File)> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
@@ -451,11 +448,11 @@ fn make_private(options: &mut OpenOptions) {
 #[cfg(not(unix))]
 fn make_private(_: &mut OpenOptions) {}
 
-/// Gives `file` the permissions `permissions`, if any, before it writes
-/// `contents` to `file`.
-fn fill(mut file: File, permissions: Option<Permissions>, contents: &[u8]) -> io::Result<()> {
-    if let Some(permissions) = permissions {
-        file.set_permissions(permissions)?;
+/// Gives `file` the access `access`, if any, before it writes `contents` to
+/// `file`.
+fn fill(mut file: File, access: Option<FileAccess>, contents: &[u8]) -> io::Result<()> {
+    if let Some(access) = access {
+        access.give_to(&file)?;
     }
     file.write_all(contents)
 }
@@ -463,7 +460,6 @@ fn fill(mut file: File, permissions: Option<Permissions>, contents: &[u8]) -> io
 /// Whether `path` leads to a file that its owner can execute. Git records only
 /// this permission. No file is executable on Windows, which has no such
 /// permission.
-// sokf-implements: KIT-4_AC-13
 #[cfg(unix)]
 pub(crate) fn is_executable(path: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt as _;
@@ -479,23 +475,23 @@ pub(crate) fn is_executable(_: &Path) -> bool {
 /// it, and leaves a missing file and a file that is already executable as they
 /// are. The function replaces the file with one that has the same contents,
 /// because only the file's owner can change its permissions.
-// sokf-implements: KIT-4_AC-10
 #[cfg(unix)]
 pub(crate) fn make_executable(path: &Path) -> Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
-    let Ok(meta) = fs::metadata(path) else {
+    let Some(access) = FileAccess::of(path) else {
         return Ok(());
     };
-    if !meta.is_file() || is_executable(path) {
+    if is_executable(path) {
         return Ok(());
     }
-    let mode = meta.permissions().mode();
     let contents = read(path).map_err(|e| Error::io(path, e))?;
-    let permissions = Permissions::from_mode(mode | (mode & 0o444) >> 2);
-    write_atomic_with(path, contents, permissions)
+    write_atomic_with(path, contents, access.executable())
 }
 
 #[cfg(not(unix))]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the version for Unix, which has the same callers, can fail"
+)]
 pub(crate) fn make_executable(_: &Path) -> Result<()> {
     Ok(())
 }
@@ -507,7 +503,6 @@ pub(crate) fn make_executable(_: &Path) -> Result<()> {
 ///
 /// The operating system resolves the part of the path that exists, so a Windows
 /// short name and the case of the letters there have the system's form.
-// sokf-implements: KIT-15_AC-4
 pub fn place(path: &Path) -> Option<PathBuf> {
     #[cfg(test)]
     RESOLVED.set(RESOLVED.get() + 1);
@@ -560,8 +555,8 @@ pub fn place(path: &Path) -> Option<PathBuf> {
 }
 
 /// Whether `path` leads through the symlink at `link`, directly or through
-/// another symlink ([`links_on`]).
-pub(crate) fn leads_through(path: &Path, link: &Path) -> bool {
+/// another symlink. Follows at most 40 symlinks.
+pub fn leads_through(path: &Path, link: &Path) -> bool {
     own_place(link).is_some_and(|link| links_on(path).any(|on| on == link))
 }
 
@@ -617,7 +612,6 @@ pub(crate) fn link_chain(path: &Path) -> Vec<PathBuf> {
 /// its directory, joined with the last name of `path`. A deletion of `path`
 /// deletes what is at this place, even when that is a symlink. `None` when
 /// `place` gives `None` for the directory.
-// sokf-implements: KIT-15_AC-4
 pub fn own_place(path: &Path) -> Option<PathBuf> {
     match (path.parent(), path.file_name()) {
         (Some(dir), Some(name)) => Some(place(dir)?.join(name)),

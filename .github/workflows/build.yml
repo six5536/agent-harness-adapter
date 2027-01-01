@@ -42,6 +42,8 @@ jobs:
       - id: jobs
         shell: bash
         env:
+          # The task needs only Node.js, so mise doesn't install the project's other tools
+          # before it runs the task.
           MISE_TASK_RUN_AUTO_INSTALL: "false"
         run: |
           jobs=$(mise run -q ci:matrix:build)
@@ -77,7 +79,11 @@ jobs:
         with:
           cache-s3-access-key-id: ${{ secrets.CI_CACHE_S3_ACCESS_KEY_ID }}
           cache-s3-secret-access-key: ${{ secrets.CI_CACHE_S3_SECRET_ACCESS_KEY }}
+      # The job needs no service, so it skips the tasks that start one, those of the service
+      # packs. mise ignores a listed task that the project doesn't have.
       - run: mise run -q setup:ci
+        env:
+          MISE_TASK_SKIP: setup:ci:postgresql,setup:ci:s3-rustfs
       - run: mise run "$TASK"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

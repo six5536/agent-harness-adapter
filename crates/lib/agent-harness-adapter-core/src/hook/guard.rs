@@ -52,9 +52,9 @@ impl LoopGuard {
 
     /// Records `hash` for `key`, and fails silently, because the guard is a
     /// cache. A clone can contain the guard's directory with links in it, so
-    /// the function follows no link at a file that it writes.
-    // sokf-implements: KIT-12_AC-2
-    // sokf-implements: KIT-12_AC-3
+    /// the function follows no link at a file that it writes. It follows a link
+    /// at the directory or above it, because the user may have made the link,
+    /// and a guard that recorded nothing would block again and again.
     fn write(&self, key: &str, hash: &str) {
         if !self.dir.is_dir() {
             let _ = replace(&self.dir.join(".gitignore"), b"*\n");
@@ -70,7 +70,6 @@ impl LoopGuard {
     /// Whether the hook should block on `text` for `key`: `false` when the
     /// hook blocked on the same text the last time, else `true`, after the
     /// guard records the plain hash of the text with LF line endings.
-    // sokf-implements: KIT-12_AC-1
     pub fn should_block(&self, key: &str, text: &str) -> bool {
         let hash = harness::plain(normalise(text).as_bytes()).to_string();
         if self.read(key).as_deref() == Some(hash.as_str()) {
@@ -88,7 +87,6 @@ mod tests {
     use super::*;
     use crate::test_support::temp_dir;
 
-    // sokf-tests: KIT-12_AC-2
     #[test]
     fn reads_what_it_wrote_per_key() {
         let dir = temp_dir("guard");
@@ -130,7 +128,6 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    // sokf-tests: KIT-12_AC-2
     #[test]
     fn a_directory_that_exists_gets_no_gitignore() {
         let dir = temp_dir("guard-there");
@@ -139,7 +136,6 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    // sokf-tests: KIT-12_AC-3
     #[cfg(unix)]
     #[test]
     fn a_link_at_a_file_is_replaced() {
@@ -163,7 +159,7 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    // sokf-tests: KIT-12_AC-1
+    // sokf-tests: stories-tool-authors#st-4
     #[test]
     fn blocks_once_per_text() {
         let dir = temp_dir("guard-block");
@@ -179,7 +175,6 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    // sokf-tests: KIT-12_AC-2
     #[test]
     fn an_unwritable_directory_is_silent() {
         let dir = temp_dir("guard-unwritable");
@@ -196,7 +191,6 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(64))]
 
-        // sokf-tests: KIT_P-7
         #[test]
         fn the_guard_blocks_once_per_text(texts in prop::collection::vec(prop::sample::select(vec!["", "1 error", "2 errors"]), 1..10)) {
             let dir = temp_dir("guard-prop");

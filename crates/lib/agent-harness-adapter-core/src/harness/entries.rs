@@ -1,7 +1,8 @@
 //! The examination of a merge part, one entry at a time: the part's state,
 //! from a comparison of each entry with the record, the operations that an
 //! install writes and those that an uninstall removes, and the entries to
-//! record.
+//! record. One fingerprint of the whole part wouldn't be enough, because it
+//! can't tell a shorter list of entries from an edit by the user.
 
 use std::{borrow::Cow, collections::BTreeSet};
 
@@ -109,7 +110,6 @@ impl Merged {
     /// Marks each entry to record as one that was in the file before the tool,
     /// and leaves an uninstall nothing to remove, because the file is the
     /// source of the entries.
-    // sokf-implements: KIT-30_AC-22
     pub(super) fn is_the_users(&mut self) {
         self.undo.clear();
         self.unlisted = false;
@@ -145,7 +145,6 @@ impl Merged {
     /// The entries to record when the part's file is `after`. An allowed
     /// command that gave way to another rule isn't in the file, and so has no
     /// entry.
-    // sokf-implements: KIT-10_AC-16
     pub(super) fn entries_in(&self, after: Option<&Doc>) -> Vec<Entry> {
         let after = after.and_then(Doc::json);
         let rules = self.rules.iter().filter_map(|w| {
@@ -196,8 +195,6 @@ enum Need {
 }
 
 impl Slot<'_> {
-    // sokf-implements: KIT-3_AC-11
-    // sokf-implements: KIT-3_AC-15
     fn need(&self) -> Need {
         if let Some((need, _)) = self.rule {
             return need;
@@ -259,7 +256,6 @@ impl Slot<'_> {
     /// that isn't listed gets no mark when a version up to 0.7.1 wrote the
     /// part last, as `old` says, because such a version doesn't record the
     /// entries. The entries of a hook event never get the mark.
-    // sokf-implements: KIT-30_AC-8
     fn record(&self, old: bool) -> Entry {
         let mut entry = Entry::of(self.declared);
         if self.need() == Need::Nothing && !entry.is_owned() {
@@ -279,8 +275,6 @@ impl Slot<'_> {
 /// allowed commands. In a file that can be the user's own, as `can_be_users`
 /// says, no rule counts as the tool's, so an install leaves a rule for the
 /// pattern of an allowed command as it is.
-// sokf-implements: KIT-3_AC-13
-// sokf-implements: KIT-3_AC-14
 fn rule_slot<'a>(
     op: &'a MergeOp,
     doc: Option<&Doc>,
@@ -295,7 +289,6 @@ fn rule_slot<'a>(
         .iter()
         .find(|r| doc.is_some_and(|doc| r.find(doc).is_some()));
     // The tool's own rule can be in the other list if the user moved it.
-    // sokf-implements: KIT-10_AC-21
     let wrote = |at: In| {
         let elsewhere = |r: &&Entry| !r.found && r.rule_container() != at;
         let entry = |r: &Entry| Entry::of_rule(&rule, r.rule_container());
@@ -310,14 +303,12 @@ fn rule_slot<'a>(
         .found_in(value)
         .filter(|&at| matching.is_none() && wrote(at));
     // A version up to 0.7.1 wrote each rule as a member of an object.
-    // sokf-implements: KIT-30_AC-18
     rule.own = match matching {
         Some(r) => (!r.found).then(|| r.rule_container()),
         None => moved.or(old.then_some(In::Object)),
     };
     // The member that the tool wrote with its earlier effect. The record of a
     // version up to 0.7.1 doesn't say who wrote a member.
-    // sokf-implements: KIT-10_AC-20
     let is_mine = matching.is_some() && rule.own == Some(In::Object);
     let member = rule.member(value).filter(|_| is_mine);
     let other = member.filter(|v| **v != *rule.effect.as_str());
@@ -325,7 +316,6 @@ fn rule_slot<'a>(
     let first = matching.or(recorded.first()).copied();
     let is_present = rule.is_present(value);
     let written = rule.clone();
-    // sokf-implements: KIT-30_AC-39
     if can_be_users {
         (rule.own, rule.replaces) = (None, false);
     }
@@ -395,7 +385,6 @@ fn op_slot<'a>(
     let mut whole = None;
     // The record can come from someone else, so its match alone doesn't make
     // an entry the tool's.
-    // sokf-implements: KIT-30_AC-38
     if let Some(r) = recorded.filter(|_| can_be_users) {
         wide = r.widen_within(op, others);
         whole = std::mem::replace(&mut found, extract(&wide)?);
@@ -459,8 +448,6 @@ fn older_matches(
 /// part last. Such a version records no entries, but adds its own after those of
 /// the user, so the tool started the array only when the array begins with the
 /// first default entry of `ops`.
-// sokf-implements: HAR-14_AC-13
-// sokf-implements: HAR-14_AC-15
 fn as_started<'a>(
     op: &'a MergeOp,
     ops: &[MergeOp],
@@ -507,10 +494,6 @@ fn shows_no_writer(op: &MergeOp) -> bool {
 /// without a declared hook. The same applies to each entry for which the record
 /// doesn't count ([`Slot::trusts_record`]), except that a member stays if the
 /// record marks it as one that was in the file before the tool.
-// sokf-implements: KIT-30_AC-8
-// sokf-implements: KIT-30_AC-25
-// sokf-implements: KIT-30_AC-26
-// sokf-implements: KIT-30_AC-40
 fn our_slots<'s, 'a>(
     slots: &'s [Slot<'a>],
     unused: &[&MergeOp],
@@ -570,7 +553,6 @@ fn in_order<'a>(
 /// doesn't include its name. So when the file lacks such a declared entry, an
 /// earlier entry with another name can have the same value, and the function
 /// compares `value` only with that of the declared entries that the file has.
-// sokf-implements: KIT-30_AC-42
 fn is_of_others(slots: &[Slot<'_>], strays: &[Stray], value: &Recorded) -> bool {
     let is_other = |values: Vec<serde_json::Value>| differs(value, &Found::Entries(values));
     // The recorded value can also include what only a recorded match finds.
@@ -620,7 +602,6 @@ fn state_of_value(
         st = State::Stale;
     }
     // The recorded value can also include the entries that the run leaves.
-    // sokf-implements: KIT-30_AC-38
     if st == State::Edited && slots.iter().any(|s| s.whole.is_some()) {
         let whole = in_order(slots, strays, |s| s.whole.clone().or(s.found.clone()));
         let whole = Observed::Present(Found::Entries(whole));
@@ -630,7 +611,6 @@ fn state_of_value(
     }
     // In a file that can be the user's own, neither a recorded entry nor a
     // value for the whole part makes an entry the tool's.
-    // sokf-implements: KIT-30_AC-39
     let is_the_users =
         |s: &Slot<'_>| !s.trusts_record && s.found.is_some() && s.need() == Need::Force;
     if st == State::Stale && slots.iter().any(is_the_users) {
@@ -648,8 +628,6 @@ fn state_of_value(
 /// ([`Run::limit_at`](crate::harness::install::Run::limit_at)). In such a file,
 /// only a declared match makes an entry of a hook event the tool's, and the
 /// record makes no other entry the tool's.
-// sokf-implements: KIT-3_AC-11
-// sokf-implements: KIT-10_AC-6
 pub(super) fn examine_entries(
     doc: Option<&Doc>,
     ops: &[MergeOp],

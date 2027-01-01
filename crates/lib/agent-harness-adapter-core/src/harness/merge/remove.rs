@@ -1,4 +1,4 @@
-//! The inverse of a merge (`KIT-22_AC-1`): the removal of the tool's entries
+//! The inverse of a merge: the removal of the tool's entries
 //! from a JSON or TOML file, and then of each container on an operation's
 //! path left empty by the removal. The rest of the file, its order, and
 //! its style stay, with two exceptions. A JSON file with a duplicate key is
@@ -55,7 +55,6 @@ fn remove_json(file: &mut Draft<'_>, op: &MergeOp) -> Result<()> {
             key, value, exact, ..
         } => {
             let mut members = target.as_object().into_iter().flatten();
-            // sokf-implements: KIT-22_AC-16
             if let Some(at) = members.position(|(k, v)| k == key && (!exact || v == value)) {
                 file.remove(&place, &[at])?;
             }
@@ -81,7 +80,6 @@ fn remove_json(file: &mut Draft<'_>, op: &MergeOp) -> Result<()> {
 
 /// Removes each container on `path` left empty by the removal, deepest
 /// first.
-// sokf-implements: KIT-22_AC-11
 pub(super) fn prune_json(file: &mut Draft<'_>, path: &[String]) -> Result<()> {
     for depth in (1..=path.len()).rev() {
         let path = &path[..depth];
@@ -122,8 +120,6 @@ fn render_json_unmerge(existing: &str, ops: &[MergeOp], display: &str) -> Result
     let mut file = Draft::open(display, existing)?;
     // A member or an entry that other content needs comes last, because only
     // then does the file show whether any of that content stays.
-    // sokf-implements: KIT-22_AC-10
-    // sokf-implements: KIT-22_AC-12
     let (free, needed): (Vec<_>, Vec<_>) = ops.iter().partition(|op| op.needed_by().is_empty());
     for op in free {
         remove_json(&mut file, op)?;
@@ -264,7 +260,6 @@ fn spans_of(key: &Key, item: &Item, spans: &mut Vec<Range<usize>>) {
 /// The file with `ops` taken out of `existing`, or `None` when nothing
 /// changes. `file` chooses the format, and a refusal gives it as the file's
 /// name.
-// sokf-implements: KIT-22_AC-1
 pub(crate) fn render_unmerge(
     file: &str,
     existing: &str,
@@ -280,7 +275,6 @@ pub(crate) fn render_unmerge(
 /// Whether `text`, what a removal leaves of a file, contains nothing: only
 /// whitespace, or, in a JSON file, an empty object without a comment. `file`
 /// chooses the format.
-// sokf-implements: KIT-22_AC-2
 pub(crate) fn holds_nothing(file: &str, text: &str) -> bool {
     text.trim().is_empty()
         || !is_toml(file)

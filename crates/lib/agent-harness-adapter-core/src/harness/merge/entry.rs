@@ -10,11 +10,13 @@ use super::{
     op::{EntryMatch, MergeOp, Op},
     rule::{Effect, In, Rule},
 };
-use crate::harness::meaning::{self, Vouch};
+use crate::{
+    harness::meaning::{self, Vouch},
+    integration::DISPATCH,
+};
 
 /// One recorded entry of a merge part, or all the tool's entries of one hook
 /// event, which share one hash.
-// sokf-implements: KIT-7_AC-4
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Entry {
     /// The path of the entry's container.
@@ -360,6 +362,16 @@ impl Entry {
         matches!(self.by, Finder::Owned { .. })
     }
 
+    /// Whether the match that finds the entry, or one of the matches in it,
+    /// finds the dispatch hooks of an integration, whatever its adapter is.
+    pub(crate) fn is_dispatch(&self) -> bool {
+        let Finder::Owned { owned, .. } = &self.by else {
+            return false;
+        };
+        let mut all = leaves(owned).into_iter();
+        all.any(|m| matches!(m, EntryMatch::Prefix(p) if p.ends_with(DISPATCH)))
+    }
+
     /// Whether `other` is an entry at the same place with the same value.
     pub(crate) fn is_equal(&self, other: &Entry) -> bool {
         self.same_place(other) && self.has_value_of(other)
@@ -387,7 +399,6 @@ impl Entry {
         let found = doc.extract(&self.finder()).ok().flatten()?;
         let is_rule = matches!(self.by, Finder::Rule(_));
         // A rule with another effect isn't the recorded one.
-        // sokf-implements: KIT-22_AC-16
         (!is_rule || self.matches(&found)).then_some(found)
     }
 
@@ -533,7 +544,6 @@ mod tests {
         ]
     }
 
-    // sokf-tests: KIT-7_AC-4
     #[test]
     fn entries_read_back_and_contain_no_value() {
         let mut entries: Vec<Entry> = ops().iter().map(Entry::of).collect();

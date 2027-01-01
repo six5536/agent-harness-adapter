@@ -15,7 +15,7 @@ use crate::{
         behind_link::{WHOLE, has_places},
         examine::Examined,
         found::FilePlaces,
-        install::{Covered, Run},
+        install::{Covered, Member, Run},
         merge::{Doc, Entry},
         part::Kind,
         planning::existing_text,
@@ -37,11 +37,23 @@ impl Leftover {
     /// `forced`, for one that doesn't.
     fn staying(&self, forced: bool, used: bool) -> Option<PartCopy> {
         let stays = |p: &Piece| match p.fate {
-            Fate::Held | Fate::OnlyText => true,
+            Fate::Held | Fate::OnlyText | Fate::Unread => true,
             Fate::Changed | Fate::Needed => !forced,
             Fate::Used => used,
             Fate::Gone | Fate::Clean | Fate::Outside(_) | Fate::Behind | Fate::Old => false,
         };
+        self.only(stays)
+    }
+
+    /// The copy with only the pieces that stay because another harness needs
+    /// them, or `None` when none does.
+    pub(super) fn held(&self) -> Option<PartCopy> {
+        self.only(|p| p.fate == Fate::Held)
+    }
+
+    /// The copy with only the pieces for which `stays` is true, or `None` when
+    /// there are none.
+    fn only(&self, stays: impl Fn(&Piece) -> bool) -> Option<PartCopy> {
         let kept: Vec<&Piece> = self.pieces.iter().filter(|p| stays(p)).collect();
         if kept.is_empty() {
             return None;
@@ -112,7 +124,6 @@ impl Leftovers {
         if run.is_in_servers_source(e.part) {
             // Every server in the source is the user's, so each one gets the
             // mark of the user's entries.
-            // sokf-implements: KIT-30_AC-22
             for copy in &mut here {
                 run.renew_places(name, copy);
             }
@@ -168,14 +179,16 @@ impl Leftovers {
     /// [`copies_of`] assumes for the value, because the library assumes them
     /// only while the table lists no copy.
     ///
+    /// Also records what an uninstall leaves of a declined part because another
+    /// harness needs it. The table of that harness gets it, so that the
+    /// harness's next install, which writes the harness's own copy, removes it.
+    ///
     /// A table can list a block with a value other than that of the block in
     /// the file, when the tool wrote the block of a named harness over the
     /// block of the table's harness. When no table has the value of the block
     /// in the file, the run records that value for a harness that writes its
     /// own block there, so that the harness's next install finds the block
     /// stale, not edited. `plan` gives the files as they are after the run.
-    // sokf-implements: KIT-7_AC-7
-    // sokf-implements: KIT-30_AC-17
     pub(in crate::harness) fn hand_over(
         &self,
         run: &Run,
@@ -223,18 +236,22 @@ impl Leftovers {
         let written = record.all_written().flat_map(Written::copies);
         let mut listed = FilePlaces::of(run, written.chain(&assumed));
         let files = FilesOfUsers::default();
-        for l in &self.list {
+        if whose == For::Uninstall {
+            self.hand_over_held(run, record, &mut listed);
+        }
+        // The harness that uses an external part has its value in its own table.
+        let is_external = |l: &&Leftover| l.copy.kind == CopyKind::External;
+        for l in self.list.iter().filter(|l| !is_external(l)) {
             let stays = |p: &&Piece| matches!(p.fate, Fate::Used | Fate::OnlyText);
             for piece in l.pieces.iter().filter(stays) {
                 let path = real(&l.path(run, piece));
                 // An entry that was in the file before the tool belongs to the
                 // user, and so do a file in a source and an entry that the
                 // library reads there.
-                // sokf-implements: KIT-30_AC-33
                 let of_the_user = match &piece.what {
                     What::File(_) => sources.iter().any(|s| path.starts_with(s)),
                     What::Entry(e) => e.found || run.is_read_entry(e, &path),
-                    What::Block => false,
+                    What::Block | What::External => false,
                 };
                 let is_listed = match piece.what {
                     What::File(_) => listed.has(run, &path),
@@ -262,27 +279,18 @@ impl Leftovers {
                 // it. Without a table that lists it, a later run wouldn't warn
                 // about the block, or remove it after the source gets other
                 // text.
-                // sokf-implements: KIT-30_AC-23
                 if piece.fate == Fate::OnlyText {
                     let heir = run.members.iter().find(|m| {
                         (whose == For::Install || !m.named) && !m.refused.contains(&l.part)
                     });
                     if let Some(m) = heir {
-                        // For a value without listed copies, the table also
-                        // gets the copies that the library assumes for it, so
-                        // that a later run still finds them.
-                        let old = record.written(&m.table, &l.part).is_none();
-                        let value = record.value(&m.table, &l.part).filter(|_| old);
-                        let mut copies =
-                            value.map_or_else(Vec::new, |v| copies_of(run, m, &l.part, v));
-                        copies.push(l.copy.clone());
-                        add_copies(run, record, (&m.table, &l.part), copies, &mut listed);
+                        let (to, copy) = ((m.table.as_str(), Some(m)), l.copy.clone());
+                        add_to_table(run, record, to, copy, &l.part, &mut listed);
                     }
                     continue;
                 }
                 // A file or an MCP server that this table doesn't list at the
                 // place to which its path leads now can be the user's.
-                // sokf-implements: KIT-7_AC-7
                 let rel = match &piece.what {
                     What::File(rel) => rel,
                     _ => WHOLE,
@@ -299,6 +307,17 @@ impl Leftovers {
                 if let Some((table, name, copy)) = user {
                     add_copies(run, record, (table, name), vec![copy], &mut listed);
                 }
+            }
+        }
+    }
+
+    /// Records each leftover that stays because another harness needs it in the
+    /// table of that harness.
+    fn hand_over_held(&self, run: &Run, record: &mut Record, listed: &mut FilePlaces) {
+        for l in &self.list {
+            if let (Some(holder), Some(copy)) = (&l.holder, l.held()) {
+                let m = run.members.iter().find(|m| m.table == holder.table);
+                add_to_table(run, record, (&holder.table, m), copy, &l.part, listed);
             }
         }
     }
@@ -417,6 +436,26 @@ fn files_by_place<'a>(run: &Run, part: &'a Part) -> BTreeMap<PathBuf, &'a str> {
     out
 }
 
+/// Adds `copy`, a copy of `part` that no harness writes, to `table`, the table of
+/// `member`, or, when `member` is `None`, of a harness in a folder not in use.
+/// When the table has only a value for the part, it also gets the copies that
+/// the library assumes for that value, so that a later run still finds them.
+fn add_to_table(
+    run: &Run,
+    record: &mut Record,
+    (table, member): (&str, Option<&Member>),
+    copy: PartCopy,
+    part: &str,
+    listed: &mut FilePlaces,
+) {
+    let old = record.written(table, part).is_none();
+    let value = record.value(table, part).filter(|_| old);
+    let assumed = member.zip(value).map(|(m, v)| copies_of(run, m, part, v));
+    let mut copies = assumed.unwrap_or_default();
+    copies.push(copy);
+    add_copies(run, record, (table, part), copies, listed);
+}
+
 /// Adds `copies` to those that `record` lists for `part` in `table`, and the
 /// places of their files to `listed`.
 fn add_copies(
@@ -502,7 +541,6 @@ fn lists(run: &Run, copy: &PartCopy, name: &str, what: &What, path: &Path) -> bo
 /// value that `from` has for that file. `None` when `part` doesn't write the
 /// piece, or when the piece is an ordered rule that the file no longer has after
 /// `plan`, because the rule moved or gave way to the user's.
-// sokf-implements: KIT-10_AC-16
 fn copy_of(
     run: &Run,
     part: &Part,
@@ -568,8 +606,6 @@ fn copy_of(
 /// a merge part whose entries its table listed is removed from the table.
 /// Nothing is left of those entries, and with only a value in the table, every
 /// entry in the file would count as the tool's.
-// sokf-implements: KIT-4_AC-2
-// sokf-implements: KIT-7_AC-15
 pub(in crate::harness) fn record_shared(
     run: &Run,
     examined: &[Examined<'_>],

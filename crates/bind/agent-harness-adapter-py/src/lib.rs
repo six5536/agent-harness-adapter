@@ -24,7 +24,6 @@ fn serde_json_value(text: &str) -> PyResult<bind::Value> {
 
 /// Install the manifest's integration, with `options` as JSON, and return
 /// the result as JSON.
-// sokf-implements: BND-1_AC-3
 #[pyfunction]
 #[pyo3(signature = (path, json, options))]
 fn install(path: Option<String>, json: Option<String>, options: &str) -> PyResult<String> {
@@ -68,7 +67,6 @@ fn edits(path: Option<String>, json: Option<String>, options: &str) -> PyResult<
 
 /// Keep `text` as the project's own beside the tool's block, with `options`
 /// as JSON, and return `{report}`, the report of what it kept, as JSON.
-// sokf-implements: BND-1_AC-6
 #[pyfunction]
 #[pyo3(signature = (path, json, text, options))]
 fn keep_instructions(
@@ -83,9 +81,8 @@ fn keep_instructions(
         .map_err(err)
 }
 
-/// Follow the project (`KIT-28`), with `options` as JSON, and return
+/// Follow the project, with `options` as JSON, and return
 /// `{report, exit, kept}` as JSON.
-// sokf-implements: BND-1_AC-7
 #[pyfunction]
 fn follow(tool: &str, options: &str) -> String {
     bind::follow(tool, options).to_string()
@@ -95,6 +92,14 @@ fn follow(tool: &str, options: &str) -> String {
 #[pyfunction]
 fn parse_hook(harness: &str, event: &str, text: &str) -> PyResult<String> {
     bind::parse_hook(harness, event, text)
+        .map(|v| v.to_string())
+        .map_err(err)
+}
+
+/// The contract's input, and the denial of an input that doesn't parse, as JSON.
+#[pyfunction]
+fn read_hook(harness: &str, event: &str, text: &str) -> PyResult<String> {
+    bind::read_hook(harness, event, text)
         .map(|v| v.to_string())
         .map_err(err)
 }
@@ -122,6 +127,7 @@ fn _native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(keep_instructions, m)?)?;
     m.add_function(wrap_pyfunction!(follow, m)?)?;
     m.add_function(wrap_pyfunction!(parse_hook, m)?)?;
+    m.add_function(wrap_pyfunction!(read_hook, m)?)?;
     m.add_function(wrap_pyfunction!(answer_hook, m)?)?;
     m.add_function(wrap_pyfunction!(schema, m)?)?;
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;

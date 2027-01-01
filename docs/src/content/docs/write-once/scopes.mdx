@@ -100,11 +100,11 @@ When an agent could load something twice, the install warns.
 | State | Means |
 | --- | --- |
 | `current` | as the install would write it |
-| `stale` | out of date: `install` rewrites it |
+| `stale` | out of date, or no longer wanted: `install` rewrites or removes it |
 | `absent` | not there yet |
 | `edited` | changed by hand: left alone unless forced with `--force <part>` |
 | `shared` | another agent's copy, or the source itself, provides it |
-| `skipped` | declined in `.agents/config.toml` |
+| `skipped` | [turned off](#turn-a-part-off-and-on) in `.agents/config.toml` |
 
 `status` exits with code 1 when any part is not `current`, `shared`, or
 `skipped`: a copy out of date, a part missing, or a file edited by hand. It also
@@ -155,10 +155,53 @@ current.
   `--harness`, `uninstall` also removes the agent from the config's list.
 - A refused install writes nothing, and every write is atomic and only made
   when the content changes.
-- To leave parts out, list them for each agent in `.agents/config.toml`, as
-  `[harness.claude] without = ["hooks", "mcp"]`. No command writes that file,
-  and a declined part keeps its record, so the part is up to date again when
-  you take it off the list.
+
+## Turn a part off and on
+
+To turn a part off, such as the hooks of one agent, run `disable`. To turn it on
+again, run `enable`:
+
+```sh
+agent-harness-adapter disable hooks --harness claude
+agent-harness-adapter enable hooks --harness claude
+```
+
+`status` gives the name of each part in brackets. Without `--harness`, both
+commands change every installed agent that has the part. In reports and messages,
+a part that is off is _declined_ or `skipped`.
+
+- `disable` adds the part to the list `without` in `.agents/config.toml`, and
+  removes what the adapter wrote for the part. `enable` takes the part off the
+  list, and installs it. The file isn't
+  [the config](/agent-harness-adapter/reference/config/), and the commands keep
+  the rest of the file as you wrote it.
+- You can also edit the list by hand, as in
+  `[harness.claude] without = ["hooks", "mcp"]`. The next `install` or
+  `uninstall` for that agent then applies the change.
+- If you commit `.agents/config.toml`, the part is off for everyone who uses the
+  repository.
+- The project scope and the local scope share `.agents/config.toml`, but each
+  command changes the agents' files only at its own scope. The next `install` at
+  the other scope applies the change there.
+- For an agent that isn't installed, both commands change only the list. The next
+  `install` for that agent applies the change.
+- A part that is off stays in the agent's files, with a warning, if someone
+  changed it, if the agent's file doesn't parse, or if another installed agent
+  still needs the part. An `install` leaves such a part even with `--force`.
+- An agent still loads a part that is off if the agent also reads the part
+  elsewhere: from your source, as Codex reads `AGENTS.md`, or from another
+  agent's file, as Kilo Code reads the MCP servers in `opencode.json`. `disable`,
+  `install`, and `status` then print a warning that gives the file.
+- If an agent loads such a part from another agent's file, and neither agent
+  should load the part, turn it off in the other agent too.
+- If Claude Code still loads `AGENTS.md` through the line `@AGENTS.md` in
+  `CLAUDE.md`, delete that line. You don't need to turn the part off in another
+  agent.
+- No command stops an agent from reading your source. To end a warning about your
+  source, turn the part on again with `enable`, or stop the agent yourself, for
+  example by deleting your own link to the source.
+- If the list contains a name that no part of the tool has, such as `hoks`, the
+  adapter warns about the name. `enable hoks` removes it from the list.
 
 ## A folder or file replaced by a link
 
@@ -193,6 +236,15 @@ them as follows:
   servers, such as `.mcp.json`, and later replace the link with a copy of the
   source, the servers in the copy count as your own. After you change the
   source, the part is `edited`, and only `install --force mcp` updates the copy.
+- If an agent's file is a link to the source of your hooks, such as a
+  `.qwen/settings.json` that leads to a `.claude/settings.json` with your hooks,
+  no run writes a hook there, because that hook would start itself. The part is
+  `shared … in place`. Claude Code runs the hooks in the source as they are. For
+  any other agent, a warning says how to give the agent a separate file, because
+  the agent might not know Claude Code's names for the events and the tools.
+  Factory Droid's `.factory/hooks.json` and Devin's `.devin/hooks.v1.json` are
+  exceptions: these agents read their hooks from another place in the file, so
+  `install` adds the hooks there.
 
 After you move an agent's folder and leave a link in its place, run `install`
 before you change your sources. The adapter then updates the files at the new

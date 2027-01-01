@@ -1,29 +1,28 @@
 //! A setup at one scope: the integration of a manifest or of the config,
-//! with the config's list of harnesses (`AHA-8`). The command and the
-//! bindings install, remove, and report a setup through this module, so that
-//! both follow the list in the same way.
+//! with the config's list of harnesses. The command and the bindings install,
+//! remove, and report a setup through this module, so that both follow the
+//! list in the same way.
 
 mod forced;
 mod limit;
+mod parts;
 
-use std::{
-    fs::Permissions,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 pub(crate) use limit::bounds;
+pub use parts::Toggled;
 
 use super::{Found, Manifest, ManifestTool, config::is_config, config_text, find_config, list};
 use crate::{
-    Error, Result, fs,
+    Error, Result,
+    fs::{self, FileAccess},
     harness::{
         self, Bounds, Edit, FilePermissions, Force, Harness, HarnessList, InstallOptions,
         InstallResult, Scope, Tool, UninstallOptions, check_install, check_uninstall, installed_in,
-        is_table_of, read_record, status_within,
+        is_table_of, read_record, skipped_note, status_within, unknown_note, unknown_tables,
     },
 };
 
-// sokf:begin asked
 /// The harnesses that an install asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -36,9 +35,7 @@ pub enum Asked<'a> {
     /// The harnesses that the user picked, which become the list.
     Picked(&'a [String]),
 }
-// sokf:end asked
 
-// sokf:begin change
 /// What an install or an uninstall does, found before it writes anything:
 /// the harnesses that it changes, and the list that it writes into the
 /// config.
@@ -57,7 +54,6 @@ pub struct Change {
     /// The warnings about the list that the result gives.
     warnings: Vec<String>,
 }
-// sokf:end change
 
 /// The config of a setup.
 #[derive(Debug, Clone)]
@@ -75,7 +71,6 @@ impl Config {
     }
 }
 
-// sokf:begin setup
 /// A setup at one scope, from a config or from another manifest.
 #[derive(Debug, Clone)]
 pub struct Setup {
@@ -92,7 +87,6 @@ pub struct Setup {
     /// The permissions of the files that an install creates.
     permissions: FilePermissions,
 }
-// sokf:end setup
 
 /// What the record has at the scope.
 struct Recorded {
@@ -100,6 +94,10 @@ struct Recorded {
     /// The id and the table of each harness installed in the folder in use,
     /// in the tool's order.
     installed: Vec<(String, String)>,
+    /// The tables of harnesses that the tool doesn't have.
+    unknown: Vec<String>,
+    /// The record's path, as a report shows it.
+    shown: String,
 }
 
 impl Recorded {
@@ -120,13 +118,24 @@ impl Recorded {
             .find(|t| is_table_of(t, id) && !in_use(t))
             .map(String::as_str)
     }
+
+    fn has_unknown(&self, id: &str) -> bool {
+        self.unknown.iter().any(|t| list::id_of(t) == id)
+    }
+
+    /// The warnings about the harnesses that the tool doesn't have and that
+    /// `list` leaves out.
+    fn unknown(&self, list: &[String]) -> Vec<String> {
+        let is_listed = |t: &&String| list.iter().any(|id| id == list::id_of(t));
+        let unlisted = self.unknown.iter().filter(|t| !is_listed(t));
+        unlisted.map(|t| skipped_note(t, &self.shown)).collect()
+    }
 }
 
 impl Setup {
     /// The setup of `tool`, from a manifest that the caller gives, at
     /// `scope`. When the manifest is the config of `tool`'s project, the setup
-    /// has the limit of a config's setup (`KIT-32`), but no list.
-    // sokf-implements: KIT-32_AC-9
+    /// has the limit of a config's setup, but no list.
     pub fn new(tool: ManifestTool, scope: Scope) -> Self {
         let file = tool.manifest.file.as_deref();
         let is_config = file.is_some_and(|f| is_config(f, &tool.project));
@@ -169,9 +178,7 @@ impl Setup {
 
     /// The setup of a new config named `name` under `root`. This function
     /// doesn't write the config: the first install does. `project` is the
-    /// project's directory. The new config reads each standard source
-    /// (`AHA-8_AC-1`).
-    // sokf-implements: AHA-7_AC-11
+    /// project's directory. The new config reads each standard source.
     pub fn create(
         scope: Scope,
         name: &str,
@@ -222,7 +229,6 @@ impl Setup {
     /// The config's list, at a scope where it counts: `None` for a setup from
     /// another manifest, for a config without a list, and at the local scope,
     /// whose files belong to one machine.
-    // sokf-implements: AHA-8_AC-15
     pub fn list(&self) -> Option<&[String]> {
         self.config.as_ref()?;
         match self.scope {
@@ -234,7 +240,6 @@ impl Setup {
     /// Whether a run can write the config's first list: at the project
     /// scope, unless the project is the home directory, whose config belongs
     /// to the user scope.
-    // sokf-implements: AHA-8_AC-18
     fn writes_first(&self) -> bool {
         self.scope == Scope::Project
             && self
@@ -268,16 +273,20 @@ impl Setup {
     fn recorded(&self) -> Result<Recorded> {
         let root = harness::root_of(&self.tool, self.scope)?;
         let path = harness::record_of(&self.tool, self.scope)?;
-        let record = read_record(&path, &fs::shown(&root, &path))?;
+        let shown = fs::shown(&root, &path);
+        let record = read_record(&path, &shown)?;
         let home = Some(self.tool.home.as_path());
         let mut installed = Vec::new();
-        for h in self.tool.harnesses() {
+        let harnesses = self.tool.harnesses();
+        for h in &harnesses {
             let tables = record.harnesses.keys();
             if let Some((_, table)) = installed_in(h.as_ref(), self.scope, &root, home, tables)? {
                 installed.push((h.id().to_string(), table));
             }
         }
         Ok(Recorded {
+            unknown: unknown_tables(&harnesses, record.harnesses.keys()),
+            shown,
             tables: record.harnesses.into_keys().collect(),
             installed,
         })
@@ -320,8 +329,6 @@ impl Setup {
     /// contain and whose setup is only in a folder not in use. Adds a warning
     /// for each id that the library doesn't know, and for each harness left
     /// out because of its folder.
-    // sokf-implements: AHA-8_AC-10
-    // sokf-implements: AHA-8_AC-16
     fn targets(
         &self,
         list: &[String],
@@ -375,11 +382,6 @@ impl Setup {
     ///
     /// [`Error::UnknownHarness`] or [`Error::UnsupportedScope`] for a harness
     /// asked for, and each error of reading the record.
-    // sokf-implements: AHA-8_AC-2
-    // sokf-implements: AHA-8_AC-6
-    // sokf-implements: AHA-8_AC-7
-    // sokf-implements: AHA-8_AC-9
-    // sokf-implements: AHA-8_AC-11
     pub fn plan_install(&self, asked: Asked<'_>) -> Result<Option<Change>> {
         let named = match asked {
             Asked::Plain => Vec::new(),
@@ -413,6 +415,8 @@ impl Setup {
             }
         };
         let install = self.targets(&list, &named, &recorded, &mut warnings);
+        // A harness on the list already has a warning.
+        warnings.extend(recorded.unknown(&list));
         let remove: Vec<String> = recorded
             .ids()
             .into_iter()
@@ -438,9 +442,6 @@ impl Setup {
     /// # Errors
     ///
     /// As for [`plan_install`](Setup::plan_install).
-    // sokf-implements: AHA-8_AC-6
-    // sokf-implements: AHA-8_AC-8
-    // sokf-implements: AHA-8_AC-12
     pub fn plan_uninstall(&self, harnesses: &[String]) -> Result<Change> {
         let recorded = self.recorded()?;
         let mut warnings = Vec::new();
@@ -469,12 +470,18 @@ impl Setup {
                     true
                 });
             }
+            let has_other = |id: &str| all && recorded.has_unknown(id);
             warnings.extend(
                 new.iter()
-                    .filter(|id| !list::is_known(id))
+                    .filter(|id| !list::is_known(id) && !has_other(id))
                     .map(|id| self.unknown(id)),
             );
             list = self.changed(new);
+        }
+        // Where both the list and the record have a harness, the run gives only
+        // the warning about the record, which says that the setup is still in it.
+        if all {
+            warnings.extend(recorded.unknown(&[]));
         }
         Ok(Change {
             install: Vec::new(),
@@ -516,7 +523,6 @@ impl Setup {
     }
 
     /// Makes every check of [`install`](Setup::install), and writes nothing.
-    // sokf-implements: AHA-8_AC-14
     pub fn check_install(&self, change: &Change, force: &Force) -> Result<()> {
         self.config_place(change)?;
         let tool = self.tool_for(change);
@@ -573,23 +579,22 @@ impl Setup {
         Ok(())
     }
 
-    /// Sets the permissions of the files that an [`install`](Setup::install)
-    /// creates, as pairs of a path and its permissions, such as for a file that
-    /// a migration deleted. The library gives a new file its permissions before
-    /// it writes the text. A file that already exists keeps its own.
-    // sokf-implements: KIT-4_AC-16
+    /// Sets who can use the files that an [`install`](Setup::install) creates,
+    /// as pairs of a path and its access, such as for a file that a migration
+    /// deleted. The library gives a new file its access before it writes the
+    /// text. A file that already exists keeps its own. See
+    /// [`fs::write_atomic_with`] for the access to pass.
     pub fn set_file_permissions(
         &mut self,
-        files: impl IntoIterator<Item = (PathBuf, Permissions)>,
+        files: impl IntoIterator<Item = (PathBuf, impl Into<FileAccess>)>,
     ) {
         let files = files.into_iter();
-        let files = files.map(|(path, given)| (fs::place(&path).unwrap_or(path), given));
+        let files = files.map(|(path, given)| (fs::place(&path).unwrap_or(path), given.into()));
         self.permissions = files.collect();
     }
 
     /// `error`, or its [`unfinished`](Error::unfinished) form when the run has
     /// already changed files.
-    // sokf-implements: KIT-6_AC-3
     fn after_changes(&self, error: Error) -> Error {
         if self.changed {
             error.unfinished()
@@ -609,8 +614,6 @@ impl Setup {
     ///
     /// Each refusal comes before any write, except one in
     /// [`Error::Unfinished`].
-    // sokf-implements: AHA-8_AC-9
-    // sokf-implements: AHA-8_AC-14
     pub fn install(&mut self, change: &Change, force: &Force) -> Result<InstallResult> {
         let result = self
             .run_install(change, force)
@@ -677,7 +680,6 @@ impl Setup {
     }
 
     /// `result` with what `change` says of the list.
-    // sokf-implements: KIT-4_AC-6
     fn reported(&self, mut result: InstallResult, change: &Change) -> InstallResult {
         result.warnings.extend(change.warnings.iter().cloned());
         result.list = change.list.as_ref().map(|ids| HarnessList {
@@ -698,9 +700,6 @@ impl Setup {
     /// every harness that is on the list or in the record, and says which
     /// harnesses are in only one of the two. When the record has no harness,
     /// such a result contains no harness either.
-    // sokf-implements: AHA-8_AC-10
-    // sokf-implements: AHA-8_AC-13
-    // sokf-implements: KIT-5_AC-5
     pub fn status(&self, harnesses: &[String]) -> Result<InstallResult> {
         let recorded = self.recorded()?;
         let mut warnings = Vec::new();
@@ -716,7 +715,9 @@ impl Setup {
                 ids = list::with(listed, ids);
             }
         }
-        if !self.is_whole(harnesses) {
+        if self.is_whole(harnesses) {
+            warnings.extend(recorded.unknown(self.list().unwrap_or_default()));
+        } else {
             ids = harness::expand(&self.tool, harnesses, self.scope);
         }
         let mut result = self.status_of(&ids)?;
@@ -764,10 +765,4 @@ pub(crate) fn shown_config(found: &Found, scope: Scope) -> String {
         Scope::User => format!("~/{path}"),
         _ => path,
     }
-}
-
-/// The message about `id`, an id that the list of `config` contains and the
-/// library doesn't know.
-pub(crate) fn unknown_note(id: &str, config: &str) -> String {
-    format!("{config} lists `{id}`, which this version doesn't know: skipped")
 }

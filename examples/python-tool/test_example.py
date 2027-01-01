@@ -45,6 +45,8 @@ def main():
     adapter = os.path.abspath(sys.argv[1])
     env_path = os.path.dirname(adapter) + os.pathsep + os.environ.get("PATH", "")
     os.environ["PATH"] = env_path
+    # Python on Windows can open its streams in such a code page.
+    os.environ["PYTHONIOENCODING"] = "cp1252"
     with tempfile.TemporaryDirectory() as proj:
         shutil.copy(os.path.join(HERE, "mytool.py"), proj)
         manifest = os.path.join(HERE, "mytool.harness.toml")
@@ -58,6 +60,10 @@ def main():
             code, out, err = run(start_cmd, proj, {"hook_event_name": start})
             assert code == 0 and "mytool is watching" in out, (harness, out, err)
             code, out, err = run(pre_cmd, proj, call)
+            assert "mytool refuses `rm -rf /`" in out + err, (harness, code, out, err)
+            # The code page doesn't define the second byte of `Á` in UTF-8.
+            accented = json.loads(json.dumps(call).replace("rm -rf /", "rm -rf / # Á"))
+            code, out, err = run(pre_cmd, proj, accented)
             assert "mytool refuses `rm -rf /`" in out + err, (harness, code, out, err)
             safe = json.loads(json.dumps(call).replace("rm -rf /", "ls"))
             code, out, err = run(pre_cmd, proj, safe)

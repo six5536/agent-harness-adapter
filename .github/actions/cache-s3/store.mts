@@ -5,6 +5,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Context, Env, Restored, Result, Settings } from "./cache-s3.mts";
+import { t } from "./texts.mts";
 
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -135,9 +136,7 @@ export function savedSince(settings: Settings, cache: Restored, context: Context
   if (!saved) {
     return false;
   }
-  context.log(
-    `ci-cache-s3: ${cache.name} finds ${cache.key} saved by another job since the restore, so it stays`,
-  );
+  context.log(t("savedElsewhere", { name: cache.name, key: cache.key }));
   return true;
 }
 
@@ -146,7 +145,9 @@ export function savedSince(settings: Settings, cache: Restored, context: Context
 const uploadWaits = [5000, 15_000];
 
 // Uploads a cache's archive with its baseline, and tries again after a failure, unless
-// another job saved the key meanwhile.
+// another job saved the key meanwhile. The baseline is metadata of the archive. If it were a
+// separate object, a failure or another job could leave it beside an archive that it doesn't
+// belong to.
 export async function upload(
   settings: Settings,
   cache: Restored,
@@ -160,27 +161,23 @@ export async function upload(
       new Promise<void>((resolve) => {
         setTimeout(resolve, milliseconds);
       }));
+  const { name, key } = cache;
   for (let attempt = 0; ; attempt += 1) {
-    const sent = copy(settings, archive, `s3://${settings.bucket}/${cache.key}`, context, [
+    const sent = copy(settings, archive, `s3://${settings.bucket}/${key}`, context, [
       "--metadata",
       `baseline=${String(sizes.baseline)}`,
     ]);
     if (sent.status === 0) {
-      context.log(
-        `ci-cache-s3: ${cache.name} saved ${cache.key}, ${String(sizes.size)} bytes, with the baseline ${String(sizes.baseline)}`,
-      );
+      context.log(t("saved", { name, key, ...sizes }));
       return;
     }
+    const reason = sent.stderr.trim();
     if (attempt >= uploadWaits.length) {
-      context.log(
-        `::warning::ci-cache-s3: ${cache.name} couldn't write ${cache.key}: ${sent.stderr.trim()}`,
-      );
+      context.log(`::warning::${t("noWrite", { name, key, reason })}`);
       return;
     }
     const pause = uploadWaits[attempt] ?? 0;
-    context.log(
-      `ci-cache-s3: ${cache.name} tries again in ${String(pause / 1000)} s to write ${cache.key}: ${sent.stderr.trim()}`,
-    );
+    context.log(t("uploadRepeated", { name, key, seconds: pause / 1000, reason }));
     await wait(pause);
     if (savedSince(settings, cache, context)) {
       return;

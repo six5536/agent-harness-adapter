@@ -8,9 +8,10 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { parseSettings } from "./bound.mts";
 import { restore, save } from "./cache-s3.mts";
-import { memoryStore, scratch, settingsEnv, sizes } from "./test-runner.mts";
+import { keyOf, memoryStore, scratch, settingsEnv, sizes } from "./test-runner.mts";
+import { t } from "./texts.mts";
 
-const toolsKey = "dev/owner/repo/Linux-X64/tools/v3/current.tar.zst";
+const toolsKey = keyOf("tools");
 
 // A job that restores the tools, installs a tool, and saves them, with archives of `size`
 // bytes.
@@ -24,13 +25,12 @@ async function changedJob(objects: Map<string, string>, size: number) {
   return run;
 }
 
-// sokf-tests: six5536/ci-cache-s3:#cache-2_ac-2
 test("a save after a cold start records the archive's size as its baseline", async () => {
   const objects = new Map<string, string>();
   const run = await changedJob(objects, 1500);
   assert.equal(objects.get(toolsKey), "1500");
   assert.ok(
-    run.lines.includes(`ci-cache-s3: tools saved ${toolsKey}, 1500 bytes, with the baseline 1500`),
+    run.lines.includes(t("saved", { name: "tools", key: toolsKey, size: 1500, baseline: 1500 })),
     run.lines.join("\n"),
   );
 });
@@ -40,25 +40,27 @@ test("a save within the bound uploads, and keeps the baseline", async () => {
   const run = await changedJob(objects, 2000);
   assert.equal(objects.get(toolsKey), "1000");
   assert.ok(
-    run.lines.includes(`ci-cache-s3: tools saved ${toolsKey}, 2000 bytes, with the baseline 1000`),
+    run.lines.includes(t("saved", { name: "tools", key: toolsKey, size: 2000, baseline: 1000 })),
   );
 });
 
-// sokf-tests: six5536/ci-cache-s3:#cache-2_ac-3
+// sokf-tests: six5536/ci-cache-s3:#st-3
 test("a save past the bound deletes the archive and its baseline, and the next job starts cold", async () => {
   const objects = new Map([[toolsKey, "1000"]]);
   const run = await changedJob(objects, 2001);
   assert.equal(objects.has(toolsKey), false);
   assert.ok(!run.calls.some((call) => call.args[1] === "cp" && !call.args[2]?.startsWith("s3://")));
-  assert.ok(
-    run.lines.includes(
-      `::notice::ci-cache-s3: tools deleted ${toolsKey} and its baseline, because the archive would be 2001 bytes, past its bound of 2000 bytes, 2 times its baseline of 1000 bytes, so the next job builds it cold and sets a new baseline`,
-    ),
-    run.lines.join("\n"),
-  );
+  const deleted = t("deletedPastBound", {
+    name: "tools",
+    key: toolsKey,
+    size: 2001,
+    limit: 2000,
+    bound: t("boundMultiple", { multiple: 2, baseline: 1000 }),
+  });
+  assert.ok(run.lines.includes(`::notice::${deleted}`), run.lines.join("\n"));
   // The next job misses, builds the tools cold, and sets a new baseline.
   const next = await changedJob(objects, 1800);
-  assert.ok(next.lines.includes(`ci-cache-s3: tools missed ${toolsKey}`));
+  assert.ok(next.lines.includes(t("missed", { name: "tools", key: toolsKey })));
   assert.equal(objects.get(toolsKey), "1800");
 });
 
@@ -79,31 +81,32 @@ test("a project's bound is a multiple of the baseline or a fixed size", async ()
   await restore("", run.context);
   mkdirSync(join(run.dirs.home, ".tools"), { recursive: true });
   await save(run.context);
-  assert.ok(
-    run.lines.includes(
-      "::notice::ci-cache-s3: tools saves no archive, because the archive would be 1000 bytes, past its bound of 999 bytes, the fixed size of 999 bytes",
-    ),
-    run.lines.join("\n"),
-  );
+  const notSaved = t("notSavedPastBound", {
+    name: "tools",
+    size: 1000,
+    limit: 999,
+    bound: t("boundFixed"),
+  });
+  assert.ok(run.lines.includes(`::notice::${notSaved}`), run.lines.join("\n"));
 });
 
-// sokf-tests: six5536/ci-cache-s3:#cache-1_ac-3
 test("a malformed setting fails with a message that names the file, even without the store", async () => {
-  const cases: [string, RegExp][] = [
-    ["{", /not JSON/u],
-    ["[]", /not an object of settings/u],
-    ['{"limit": "3x"}', /has limit, which the pack doesn't read/u],
-    ['{"bound": 3}', /bound is 3, where it must be/u],
-    ['{"bound": "1x"}', /bound is "1x"/u],
-    ['{"bound": "big"}', /bound is "big"/u],
-    ['{"bound": "0 GB"}', /bound is "0 GB"/u],
+  const file = ".config/ci-cache-s3/settings.project.json";
+  // The test compares only the start of each message, because the first message ends with a
+  // reason given by the JSON parser.
+  const cases: [string, string][] = [
+    ["{", t("notJson", { reason: "" })],
+    ["[]", t("notSettings")],
+    ['{"limit": "3x"}', t("unknownSettings", { names: "limit" })],
+    ['{"bound": 3}', t("invalidBound", { value: "3" })],
+    ['{"bound": "1x"}', t("invalidBound", { value: '"1x"' })],
+    ['{"bound": "big"}', t("invalidBound", { value: '"big"' })],
+    ['{"bound": "0 GB"}', t("invalidBound", { value: '"0 GB"' })],
   ];
-  for (const [text, message] of cases) {
+  for (const [text, reason] of cases) {
     assert.throws(
       () => parseSettings(text),
-      (error: Error) =>
-        error.message.startsWith(".config/ci-cache-s3/settings.project.json: ") &&
-        message.test(error.message),
+      (error: Error) => error.message.startsWith(t("fileError", { file, reason })),
       text,
     );
   }
@@ -113,7 +116,8 @@ test("a malformed setting fails with a message that names the file, even without
     join(run.dirs.workspace, ".config/ci-cache-s3/settings.project.json"),
     '{"bound": "x"}',
   );
-  await assert.rejects(restore("", run.context), /settings\.project\.json: bound is "x"/u);
+  const reason = t("invalidBound", { value: '"x"' });
+  await assert.rejects(restore("", run.context), new Error(t("fileError", { file, reason })));
 });
 
 test("a save finds the key saved by another job since its restore, and uploads nothing", async () => {
@@ -128,9 +132,7 @@ test("a save finds the key saved by another job since its restore, and uploads n
   run.calls.length = 0;
   await save(run.context);
   assert.ok(
-    run.lines.includes(
-      `ci-cache-s3: tools finds ${toolsKey} saved by another job since the restore, so it stays`,
-    ),
+    run.lines.includes(t("savedElsewhere", { name: "tools", key: toolsKey })),
     run.lines.join("\n"),
   );
   assert.equal(objects.get(toolsKey), "900");
@@ -144,7 +146,7 @@ test("a save after a miss finds the key that another job wrote meanwhile, and up
   mkdirSync(join(run.dirs.home, ".tools"), { recursive: true });
   objects.set(toolsKey, "800");
   await save(run.context);
-  assert.ok(run.lines.some((line) => line.includes("saved by another job since the restore")));
+  assert.ok(run.lines.includes(t("savedElsewhere", { name: "tools", key: toolsKey })));
   assert.equal(objects.get(toolsKey), "800");
 });
 
@@ -164,10 +166,14 @@ test("a broken archive that a save past a fixed bound would replace is deleted",
   mkdirSync(join(run.dirs.home, ".tools"), { recursive: true });
   await save(run.context);
   assert.equal(objects.has(toolsKey), false);
-  assert.ok(
-    run.lines.some((line) => line.includes(`tools deleted ${toolsKey}`)),
-    run.lines.join("\n"),
-  );
+  const deleted = t("deletedPastBound", {
+    name: "tools",
+    key: toolsKey,
+    size: 1000,
+    limit: 999,
+    bound: t("boundFixed"),
+  });
+  assert.ok(run.lines.includes(`::notice::${deleted}`), run.lines.join("\n"));
 });
 
 test("a save uploads where the key holds the archive that its restore found", async () => {
@@ -176,7 +182,7 @@ test("a save uploads where the key holds the archive that its restore found", as
   const objects = new Map([[toolsKey, "1000"]]);
   const run = await changedJob(objects, 1200);
   assert.ok(
-    run.lines.includes(`ci-cache-s3: tools saved ${toolsKey}, 1200 bytes, with the baseline 1000`),
+    run.lines.includes(t("saved", { name: "tools", key: toolsKey, size: 1200, baseline: 1000 })),
   );
 });
 
@@ -204,7 +210,10 @@ test("a key that another job deletes between the restore's HEAD and its download
     return store(call);
   });
   await restore("", run.context);
-  assert.ok(run.lines.includes(`ci-cache-s3: tools missed ${toolsKey}`), run.lines.join("\n"));
+  assert.ok(
+    run.lines.includes(t("missed", { name: "tools", key: toolsKey })),
+    run.lines.join("\n"),
+  );
   mkdirSync(join(run.dirs.home, ".tools"), { recursive: true });
   await save(run.context);
   assert.equal(objects.get(toolsKey), "1000");

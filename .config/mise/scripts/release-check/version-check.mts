@@ -6,6 +6,17 @@
 
 import { spawnSync } from "node:child_process";
 import process from "node:process";
+import { catalogue } from "../lib/catalogue.mts";
+
+export const t = catalogue({
+  failed: "version:check: {{problem}}",
+  taskFailed: "version:check: {{task}} failed: {{output}}",
+  noVersion:
+    "no task reports a version to compare with {{expected}}. A task named version:list:<name> prints a file and its version on each line.",
+  differ: "the versions differ:",
+  differFrom: "the versions differ, or differ from {{expected}}:",
+  version: "  {{file}} {{version}}",
+});
 
 function isNamed(value: unknown): value is { name: string } {
   return (
@@ -28,7 +39,7 @@ function reportedVersions(): Map<string, string> {
   for (const task of versionListTasks()) {
     const result = spawnSync("mise", ["run", "-q", task], { encoding: "utf8" });
     if (result.status !== 0) {
-      console.error(`version:check: ${task} failed: ${result.stderr}`);
+      console.error(t("taskFailed", { task, output: result.stderr }));
       process.exit(1);
     }
     for (const line of result.stdout.split("\n").filter((text) => text.includes(" "))) {
@@ -46,7 +57,7 @@ export function versionProblem(
 ): string | undefined {
   // A release must not pass because nothing states its version.
   if (expected !== undefined && versions.size === 0) {
-    return `no task reports a version to compare with ${expected}. A task named version:list:<name> prints a file and its version on each line.`;
+    return t("noVersion", { expected });
   }
   const distinct = new Set(versions.values());
   if (expected !== undefined) {
@@ -55,17 +66,15 @@ export function versionProblem(
   if (distinct.size <= 1) {
     return undefined;
   }
-  const heading =
-    expected === undefined
-      ? "the versions differ:"
-      : `the versions differ, or differ from ${expected}:`;
-  return [heading, ...[...versions].map(([file, version]) => `  ${file} ${version}`)].join("\n");
+  const heading = expected === undefined ? t("differ") : t("differFrom", { expected });
+  const list = [...versions].map(([file, version]) => t("version", { file, version }));
+  return [heading, ...list].join("\n");
 }
 
 if (import.meta.main) {
   const problem = versionProblem(reportedVersions(), process.argv.at(2));
   if (problem !== undefined) {
-    console.error(`version:check: ${problem}`);
+    console.error(t("failed", { problem }));
     process.exit(1);
   }
 }

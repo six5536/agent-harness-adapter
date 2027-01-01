@@ -2,7 +2,11 @@
 //! commands that an agent can run without asking, and gets back a report, an
 //! exit code, and, when it also gives a text to keep, whether a file has the
 //! text. The library chooses every file, and takes the harnesses from the
-//! project's list (`KIT-28`).
+//! list in the project's config.
+//!
+//! The list decides, not the harnesses' files, because the files can differ
+//! between two clones of a project, and the run in one clone would then undo
+//! the run in the other.
 
 use std::{
     collections::BTreeMap,
@@ -19,6 +23,7 @@ use crate::{
         Markers, Scope, TomlDeclined, Tool, UninstallOptions,
     },
     integration::{BlockOrder, Integration, Item},
+    jsonc::without_mark,
     manifest::{self, Found, list},
     parse,
 };
@@ -79,8 +84,7 @@ impl Request {
     }
 
     /// The request with a text kept by the project as its own beside the
-    /// tool's block (`KIT-27`). [`follow`] keeps the text before it changes
-    /// the block.
+    /// tool's block. [`follow`] keeps the text before it changes the block.
     #[must_use]
     pub fn keep(mut self, text: impl Into<String>) -> Self {
         self.keep = Some(text.into());
@@ -88,7 +92,7 @@ impl Request {
     }
 
     /// The request with `order`, the place of the tool's block among the
-    /// blocks of other tools (`KIT-26`).
+    /// blocks of other tools.
     #[must_use]
     pub fn block_order(mut self, order: BlockOrder) -> Self {
         self.order = order;
@@ -159,7 +163,6 @@ impl Tool for Follower {
     /// A header that mentions no command of the tool, because a tool that
     /// calls [`follow`] might have no command, and the library, not the
     /// tool, writes this record.
-    // sokf-implements: KIT-28_AC-9
     fn record_header(&self) -> String {
         format!(
             "# Written by agent-harness-adapter for {}. Do not edit.",
@@ -185,7 +188,6 @@ impl Tool for Follower {
         }
     }
 
-    // sokf-implements: KIT-28_AC-3
     fn record_path(&self, scope: Scope) -> Result<PathBuf> {
         let file = match scope {
             Scope::Local => "harness.local.toml",
@@ -208,8 +210,8 @@ impl Tool for Follower {
 }
 
 /// Installs, updates, or removes a tool's instructions and its allowed
-/// commands in every harness used by the project (`KIT-28`). First, it keeps
-/// the text given by [`Request::keep`] as the project's own.
+/// commands in every harness used by the project. First, it keeps the text
+/// given by [`Request::keep`] as the project's own.
 ///
 /// The list `harnesses` in the project's config says which harnesses the
 /// project uses. For a project without a list, a request with instructions or
@@ -219,13 +221,13 @@ impl Tool for Follower {
 /// ignores a list. Where no list decides, the function takes the harnesses of
 /// the config's record and those whose files show that they're in use.
 ///
+/// The record can list a harness that only a later version of the library has,
+/// and the function can't take the tool out of such a harness. The report then
+/// gives the harness's id, and the record keeps its table.
+///
 /// The function never fails. A refusal comes before any write, and gives
 /// the report `error: <message>` and the exit code 2. A write that fails
 /// later gives a report of the work done before it, then the error.
-// sokf-implements: KIT-28_AC-6
-// sokf-implements: KIT-28_AC-18
-// sokf-implements: KIT-28_AC-19
-// sokf-implements: KIT-28_AC-20
 pub fn follow(request: &Request) -> Outcome {
     let mut report = String::new();
     // `None` until `run` has kept the text or found no block for it, and then
@@ -237,15 +239,16 @@ pub fn follow(request: &Request) -> Outcome {
     });
     // The steps after the one that keeps the text change the same files, so
     // the answer comes from the files as the call leaves them.
-    let text = request.keep.as_deref().filter(|t| !t.trim().is_empty());
+    let text = request.keep.as_deref();
+    let text = text.filter(|t| !without_mark(t).trim().is_empty());
     let kept = text.map(|t| keeper.is_some_and(|tool| harness::is_kept(&tool, t, request.scope)));
     Outcome { report, exit, kept }
 }
 
 /// The project's directory when the request gives none: the project of the
 /// nearest config at or above the working directory, found as
-/// `agent-harness-adapter` finds it (`AHA-7`), else the root of the git
-/// repository that contains the working directory, else the working directory.
+/// `agent-harness-adapter` finds it, else the root of the git repository that
+/// contains the working directory, else the working directory.
 /// The search for the repository stops before the home directory when the home
 /// directory is the working directory or above it, and otherwise continues up
 /// to the file system's root.
@@ -253,7 +256,6 @@ pub fn follow(request: &Request) -> Outcome {
 /// For a project with two configs, or for a config that the library doesn't
 /// trust, the function gives an error when `strict` is true, and otherwise
 /// writes the reason into `report` and goes on without the config.
-// sokf-implements: KIT-28_AC-22
 fn project_root(home: Option<&Path>, strict: bool, report: &mut String) -> Result<PathBuf> {
     let cwd = std::env::current_dir().map_err(|e| Error::io(".", e))?;
     // With no home, the search runs up to the file system's root.
@@ -266,7 +268,7 @@ fn project_root(home: Option<&Path>, strict: bool, report: &mut String) -> Resul
         }
         Ok(None) => {}
     }
-    Ok(manifest::repository(&cwd, home).unwrap_or(cwd))
+    Ok(manifest::project_repository(&cwd, home).unwrap_or(cwd))
 }
 
 /// The config of the scope, which the library reads as plain data: its name,
@@ -292,7 +294,6 @@ impl Config {
     /// Each error of reading the config, a config of another version, a value
     /// of `harnesses` that is neither `"all"` nor a list of ids, and, when the
     /// config has no list for `scope`, each error of reading the record.
-    // sokf-implements: KIT-28_AC-12
     fn read(
         project: &Path,
         base: &Path,
@@ -364,7 +365,6 @@ impl FirstList {
     /// The first list for the project at `root` with the config `config`, or
     /// `None` when the project uses no harness. A project without a config
     /// gets a new one, as an install writes it.
-    // sokf-implements: KIT-28_AC-11
     fn of(config: Option<&Config>, root: &Path, home: Option<&Path>) -> Result<Option<Self>> {
         let list = list::first(config.map_or(&[], |c| &c.tables), root, home);
         if list.is_empty() {
@@ -386,14 +386,6 @@ impl FirstList {
     }
 }
 
-// sokf-implements: KIT-28_AC-1
-// sokf-implements: KIT-28_AC-3
-// sokf-implements: KIT-28_AC-4
-// sokf-implements: KIT-28_AC-5
-// sokf-implements: KIT-28_AC-7
-// sokf-implements: KIT-28_AC-8
-// sokf-implements: KIT-28_AC-16
-// sokf-implements: KIT-28_AC-17
 #[expect(
     clippy::too_many_lines,
     reason = "one pass over the request, whose steps share the report and the exit code"
@@ -407,12 +399,11 @@ fn run(request: &Request, report: &mut String, keeper: &mut Option<Follower>) ->
     }
     // A new config, which `follow` or a later install can write, gets this
     // name.
-    // sokf-implements: KIT-28_AC-15
     if name.eq_ignore_ascii_case(manifest::NEW_NAME) {
         return Err(own_setup(name));
     }
     check_commands(&request.allowed)?;
-    // `run` checks both texts before any step writes (`KIT-17_AC-12`).
+    // `run` checks both texts before any step writes.
     if let Some(text) = request.keep.as_deref() {
         Markers::check_text(text, harness::TextKind::Kept)?;
     }
@@ -424,7 +415,7 @@ fn run(request: &Request, report: &mut String, keeper: &mut Option<Follower>) ->
     let instructions = request
         .instructions
         .clone()
-        .filter(|t| !t.trim().is_empty());
+        .filter(|t| !without_mark(t).trim().is_empty());
     // A request with either item follows the project, and one with neither
     // removes the tool.
     let follows = instructions.is_some() || !request.allowed.is_empty();
@@ -540,12 +531,19 @@ fn run(request: &Request, report: &mut String, keeper: &mut Option<Follower>) ->
         .filter(|id| !wanted.contains(id))
         .cloned()
         .collect();
+    // The library can't take the tool out of a recorded harness that it
+    // doesn't have, so the report lists each one that the tool should leave.
+    let is_left = |t: &String| match decides {
+        Some((list, _)) if follows => !list.iter().any(|id| id == list::id_of(t)),
+        _ => !follows,
+    };
+    let mut unknown = harness::unknown_tables(&tool.harnesses, held.harnesses.keys());
+    unknown.retain(is_left);
     let mut leave = UninstallOptions::new(gone.clone(), scope);
     leave.own_only = true;
     let mut options = InstallOptions::new(wanted.clone(), scope);
     // A tool runs `follow` often, and the user soon overlooks a warning
     // repeated by each run.
-    // sokf-implements: KIT-20_AC-7
     options.quiet = true;
     // Both checks read what the steps below read, so that each refusal comes
     // before any write.
@@ -604,11 +602,15 @@ fn run(request: &Request, report: &mut String, keeper: &mut Option<Follower>) ->
         let result = harness::uninstall(&removal, &leave)?;
         report.push_str(&result.to_text());
         exit = exit.max(code(&result));
-    } else if !follows {
+    } else if !follows && unknown.is_empty() {
         fs::push_line(
             report,
             &format!("no block of `{name}` at {scope} scope: nothing removed"),
         );
+    }
+    for table in &unknown {
+        let note = harness::skipped_note(table, &shown);
+        fs::push_line(report, &format!("note: {note}"));
     }
     // The report starts with the notes, but the library collects them only
     // after the removal, because the tool's own commands could otherwise make
@@ -663,14 +665,12 @@ fn own_setup(name: &str) -> Error {
 /// that the library doesn't know, and one for each harness that the files
 /// show in use and the list leaves out. No note says that the list leaves out
 /// `agents`, because `AGENTS.md` is a file for every harness.
-// sokf-implements: KIT-28_AC-13
-// sokf-implements: KIT-28_AC-14
 fn notes(tool: &Follower, scope: Scope, base: &Path, list: &[String], config: &str) -> String {
     let mut out = String::new();
     for id in list.iter().filter(|id| !list::is_known(id)) {
         fs::push_line(
             &mut out,
-            &format!("note: {}", manifest::unknown_note(id, config)),
+            &format!("note: {}", harness::unknown_note(id, config)),
         );
     }
     for id in list::in_use(scope, base, tool.home.as_deref()) {
@@ -701,7 +701,6 @@ fn items_text(integration: &Integration) -> &'static str {
 
 /// Refuses `commands` when one of them isn't the start of a single command,
 /// because its rule could allow far more than the tool's author means.
-// sokf-implements: KIT-28_AC-7
 fn check_commands(commands: &[String]) -> Result<()> {
     match commands
         .iter()
@@ -729,10 +728,6 @@ struct Used {
 /// config's record, and those whose own files show that they're in use. At
 /// the user scope, refuses a variable whose value can't give the folder of a
 /// harness that the function considers, such as a relative path.
-// sokf-implements: KIT-28_AC-2
-// sokf-implements: KIT-28_AC-10
-// sokf-implements: KIT-29_AC-5
-// sokf-implements: KIT-29_AC-8
 fn used(
     tool: &Follower,
     scope: Scope,

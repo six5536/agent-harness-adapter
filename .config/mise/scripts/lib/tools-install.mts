@@ -5,12 +5,15 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { catalogue } from "./catalogue.mts";
+
+export const t = catalogue({
+  notInstalled: "the TypeScript tools aren't installed",
+  outOfDate: "the install of the TypeScript tools is out of date",
+});
 
 // The folder of the shared tools, from the root of the project.
 export const toolsDir = ".config/typescript";
-
-const notInstalled = "the TypeScript tools aren't installed";
-const outOfDate = "the install of the TypeScript tools is out of date";
 
 // Returns the path of the stamp of the install in `dir`.
 function stampPath(dir: string): string {
@@ -40,7 +43,9 @@ export function checkInstall(dir: string): string | undefined {
     return undefined;
   }
   if (!existsSync(stampPath(dir))) {
-    return notInstalled;
+    return t("notInstalled");
   }
-  return readFileSync(stampPath(dir), "utf8").trim() === fingerprint(dir) ? undefined : outOfDate;
+  return readFileSync(stampPath(dir), "utf8").trim() === fingerprint(dir)
+    ? undefined
+    : t("outOfDate");
 }

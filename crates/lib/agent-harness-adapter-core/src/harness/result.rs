@@ -10,8 +10,6 @@ use crate::{
     integration::Item,
 };
 
-// sokf:begin result
-// sokf:begin action
 /// What install or uninstall did to a part.
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -34,7 +32,6 @@ pub enum Action {
     /// still read it.
     Kept,
 }
-// sokf:end action
 
 impl Action {
     /// The action's word in a report.
@@ -49,9 +46,7 @@ impl Action {
     }
 }
 
-// sokf:begin part-result
 /// One line of the report.
-// sokf-implements: KIT-4_AC-3
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
@@ -81,13 +76,12 @@ pub struct PartResult {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[cfg_attr(feature = "schemars", schemars(with = "String"))]
     pub by: Option<String>,
-    /// Whether the shared part is in place: its harness loads the item's
-    /// source, `path`, where it is. The JSON leaves it out when it is false.
-    // `KIT-19_AC-8` defines when a part is in place.
+    /// Whether the shared part is in place: its harness always loads the item's
+    /// source, `path`, where it is, so the library writes nothing for it. The
+    /// JSON leaves it out when it is false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub in_place: bool,
 }
-// sokf:end part-result
 
 impl PartResult {
     /// Whether this run wrote the part: created, rewrote, or updated it.
@@ -131,7 +125,6 @@ impl PartResult {
     }
 }
 
-// sokf:begin results
 /// The outcome for one harness.
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -171,7 +164,6 @@ pub struct InstallResult {
     /// load twice, or about hooks that don't run.
     pub warnings: Vec<String>,
     /// The sources that don't exist. The JSON leaves it out when it is empty.
-    // `KIT-17_AC-8` promises this list.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub missing: Vec<MissingSource>,
     /// The list of harnesses that the run wrote into the config. The JSON
@@ -197,7 +189,6 @@ pub struct InstallResult {
 }
 
 /// The list of the harnesses that a project uses, as a run wrote it.
-// sokf-implements: KIT-4_AC-6
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[non_exhaustive]
@@ -231,8 +222,6 @@ pub struct MissingSource {
     /// The source's path, relative to the root when the source is under it.
     pub path: String,
 }
-// sokf:end results
-// sokf:end result
 
 impl InstallResult {
     /// The JSON Schema of the result's JSON (`--json`).
@@ -257,7 +246,6 @@ impl InstallResult {
     /// `list: <ids> (<config>)`, each only when the result has it. Each line is
     /// escaped as [`one_line`] says, so that a path or a name from a clone
     /// can't add a line or change the terminal.
-    // sokf-implements: KIT-4_AC-4
     pub fn to_text(&self) -> String {
         let mut out = String::new();
         for h in &self.harnesses {
@@ -300,7 +288,6 @@ impl InstallResult {
     /// that ran just before it. A part in both results appears once, with the
     /// state that it had before both runs, and with the action of the uninstall
     /// when the install had nothing to do.
-    // sokf-implements: AHA-8_AC-9
     pub(crate) fn with_earlier(mut self, earlier: Vec<HarnessResult>) -> Self {
         for before in earlier {
             let mut own = self.harnesses.iter_mut();
@@ -327,7 +314,7 @@ impl InstallResult {
     }
 
     /// Whether a part edited by hand was left as found, or an uninstall left
-    /// changed content of the tool (`KIT-28_AC-6`).
+    /// changed content of the tool.
     pub(crate) fn edited_left(&self) -> bool {
         self.left_changed
             || self
@@ -340,9 +327,7 @@ impl InstallResult {
     /// Whether every part reported is current, shared, in place, or
     /// skipped, no harness has a pending companion file, and the setup is in
     /// exactly the harnesses that the config lists, so that `install` has
-    /// nothing to do (`KIT-5_AC-3`, `KIT-5_AC-4`, `KIT-5_AC-5`).
-    // sokf-implements: KIT-5_AC-3
-    // sokf-implements: KIT-5_AC-5
+    /// nothing to do.
     pub fn in_sync(&self) -> bool {
         self.harnesses
             .iter()
@@ -371,8 +356,6 @@ mod tests {
         }
     }
 
-    // sokf-tests: KIT-4_AC-3
-    // sokf-tests: KIT-4_AC-4
     #[test]
     fn text_and_json_carry_the_same_content() {
         let r = InstallResult {
@@ -447,8 +430,6 @@ mod tests {
         assert!(r.harness("pi").is_none());
     }
 
-    // sokf-tests: KIT-4_AC-6
-    // sokf-tests: KIT-5_AC-5
     #[test]
     fn the_list_and_what_differs_from_it_are_reported() {
         let mut r = InstallResult {
@@ -565,7 +546,6 @@ mod tests {
     }
 
     proptest! {
-        // sokf-tests: KIT-4_AC-4
         #[test]
         fn no_text_adds_a_line_or_a_control_character(text in any::<String>()) {
             let r = result(&text);

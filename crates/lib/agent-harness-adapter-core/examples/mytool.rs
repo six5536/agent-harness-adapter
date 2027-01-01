@@ -6,11 +6,7 @@
 //! mytool hook <harness> <event>        # what the installed hooks run
 //! ```
 
-use std::{
-    io::{self, Read},
-    path::PathBuf,
-    sync::Arc,
-};
+use std::{io, path::PathBuf, sync::Arc};
 
 use agent_harness_adapter_core::{
     DeclinedStore, Harness, InstallOptions, Integration, Result, Scope, TomlDeclined, Tool,
@@ -96,14 +92,16 @@ fn hook(harness: &str, event: &str) -> i32 {
         eprintln!("mytool: unknown harness or event: {harness} {event}");
         return 0;
     };
-    let mut stdin = String::new();
-    let _ = io::stdin().read_to_string(&mut stdin);
-    let input = HookInput::parse(h.as_ref(), event, &stdin).unwrap_or_default();
+    let input = HookInput::read(h.as_ref(), event, io::stdin());
+    // An input that doesn't parse gives nothing to check.
+    let denial = input.denial(h.as_ref());
     let command = input
         .tool
         .and_then(|t| claude_names::shell_command(&t.input))
         .unwrap_or_default();
-    let answer = if command.contains("rm -rf") {
+    let answer = if let Some(denial) = denial {
+        denial
+    } else if command.contains("rm -rf") {
         Answer::Deny {
             reason: "mytool: no rm -rf here".into(),
         }

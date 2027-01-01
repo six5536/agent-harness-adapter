@@ -7,11 +7,9 @@ use serde_json::Value;
 
 use crate::Error;
 
-// sokf:begin event
 /// A hook event. Each harness installs a hook for the event under the
 /// harness's own name for it, and installs none for an event that the
 /// harness lacks.
-// sokf-implements: KIT-11_AC-1
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -36,7 +34,6 @@ pub enum Event {
     /// A sub-agent is about to stop.
     SubagentStop,
 }
-// sokf:end event
 
 impl Event {
     /// Every event, in the order listed here.
@@ -88,9 +85,7 @@ impl FromStr for Event {
     }
 }
 
-// sokf:begin tool-call
 /// What a tool call does, found from the harness's name for the tool.
-// sokf-implements: KIT-11_AC-6
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -135,7 +130,6 @@ pub struct ToolCall {
     #[serde(default)]
     pub input: Value,
 }
-// sokf:end tool-call
 
 impl ToolCall {
     /// A tool call with the given name, kind, and input.

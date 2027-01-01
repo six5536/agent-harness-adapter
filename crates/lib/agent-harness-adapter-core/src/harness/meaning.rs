@@ -3,6 +3,11 @@
 //! the record, the plain hashes used by the record and the loop guard, and
 //! what a recorded value says about a fingerprint found. No type of
 //! `same-same` is public outside the crate.
+//!
+//! A change to the formats, to the fences, or to the name or the text given to
+//! the comparer changes the fingerprints, so that every stale part with an
+//! earlier record reads as edited. The unit tests pin the fingerprints of fixed
+//! parts to show such a change.
 
 use std::{fmt::Write as _, sync::OnceLock};
 
@@ -11,10 +16,6 @@ use same_same::{
     WhyUnknown,
 };
 
-// sokf:begin formats
-// sokf-implements: KIT-3_AC-2
-// sokf-implements: KIT-3_AC-3
-// sokf-implements: KIT-3_AC-5
 /// The formats that the adapter compares by meaning: every format of its
 /// parts, and the scripts of JavaScript and TypeScript that a skill can
 /// contain.
@@ -31,7 +32,6 @@ const FORMATS: [Format; 10] = [
     Format::TypeScriptDeclaration,
 ];
 
-// sokf-implements: KIT-3_AC-4
 /// The formats in which the comparer reads a Markdown fence, chosen by the
 /// fence's tag. The comparer reads a fence tagged `json` as JSON with
 /// comments.
@@ -45,7 +45,6 @@ const FENCES: [Format; 8] = [
     Format::TypeScript,
     Format::Tsx,
 ];
-// sokf:end formats
 
 /// The number of entries in the comparer's cache in memory. The number is
 /// far more than the texts read by a run of the adapter, so that a run reads
@@ -73,7 +72,6 @@ fn fingerprint(input: &Input<'_>) -> Fingerprint {
 
 /// The fingerprint of a file's text, in the format chosen by the file's
 /// name, the last component of `path`.
-// sokf-implements: KIT-3_AC-2
 pub(crate) fn file(path: &str, text: &str) -> Fingerprint {
     fingerprint(&Input::bytes(text.as_bytes(), name(path)))
 }
@@ -86,11 +84,10 @@ fn name(path: &str) -> &str {
 /// The fingerprint of a region's block, in the format chosen by its file's
 /// name. The comparer reads the block as a fragment with its own
 /// indentation, never as a range of the whole file, whose named thing
-/// `region-indent` the adapter doesn't read (D-90 of issue 021). The
+/// `region-indent` the adapter doesn't read. The
 /// fragment has no front matter, so that a leading `---` is a thematic
 /// break, and keeps every line as written, so that the block's indentation
 /// counts as it does at the top level of a file.
-// sokf-implements: KIT-3_AC-6
 pub(crate) fn block(file: &str, block: &str) -> Fingerprint {
     fingerprint(&Input::bytes(block.as_bytes(), name(file)).fragment_as_written())
 }
@@ -107,7 +104,6 @@ pub(crate) fn text(text: &str) -> Fingerprint {
 /// and only the verdict `Same` by meaning counts as the same text. A value
 /// that either reader takes as something other than text, such as `no`,
 /// `~`, or `010`, therefore doesn't read as text.
-// sokf-implements: KIT-17_AC-11
 pub(crate) fn reads_as_text(plain: &str, quoted: &str) -> bool {
     // A separate comparer with no cache, so that these values take no
     // entries in the cache used for the parts.
@@ -147,8 +143,6 @@ pub(crate) fn digits(bytes: &[u8]) -> String {
 
 /// Whether a verdict means the same for the adapter: `Same`, or the same
 /// apart from named things other than how a YAML 1.1 reader takes a value.
-// sokf-implements: KIT-3_AC-7
-// sokf-implements: KIT-3_AC-8
 fn is_same(verdict: &Verdict) -> bool {
     match verdict {
         Verdict::Same => true,
@@ -195,7 +189,6 @@ pub(crate) enum Remedy {
 impl Unusable {
     /// The warning about the part `part` of `harness` in `path`, which gives
     /// the user the remedy `remedy`.
-    // sokf-implements: KIT-3_AC-10
     pub(crate) fn warning(&self, harness: &str, part: &str, path: &str, remedy: Remedy) -> String {
         let why = match self {
             Unusable::Old => "its record is from an older version",
@@ -227,7 +220,6 @@ pub(crate) enum Vouch {
 /// `wanted` is the fingerprint of the tool's content, where there is one.
 /// If the tool's content still reads by the record's method, a text found
 /// by another method is an edit, not a change of rules.
-// sokf-implements: KIT-3_AC-10
 pub(crate) fn vouch(recorded: &str, found: &Fingerprint, wanted: Option<&Fingerprint>) -> Vouch {
     let Ok(recorded) = recorded.parse::<Fingerprint>() else {
         return Vouch::Unusable(Unusable::Old);

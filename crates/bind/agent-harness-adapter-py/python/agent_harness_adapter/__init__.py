@@ -12,6 +12,7 @@ function that fails raises ``ValueError`` with the library's message.
 
 import json
 import os
+import re
 from typing import Any, Dict, Iterable, List, Optional, Union
 
 from . import _native
@@ -49,6 +50,24 @@ def _source(manifest: Optional[Manifest]):
 
 def _path(p):
     return None if p is None else os.fspath(p)
+
+
+def _valid_unicode(text: str) -> str:
+    """``text`` with ``U+FFFD`` for what isn't valid Unicode, which the native
+    module refuses. A Python string can contain half of a surrogate pair, and
+    Python gives the halves ``U+DC80`` to ``U+DCFF`` for bytes that aren't
+    UTF-8. Don't use this function for a text that goes into a file, or for a
+    path, because the text would change without an error, and the path would
+    refer to another file."""
+    if not isinstance(text, str):
+        return text  # The native module refuses it with a `TypeError`.
+    # This joins the two halves of a whole pair, as Node.js does.
+    text = text.encode("utf-16", "surrogatepass").decode("utf-16", "surrogatepass")
+    text = re.sub("[\ud800-\udc7f\udd00-\udfff]", "\ufffd", text)
+    # Each half that is left stands for a byte. The bytes are decoded again,
+    # because the bytes of one incomplete character become one U+FFFD, as in
+    # `run_hook`, not one for each byte.
+    return text.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
 
 
 def _options(harnesses, scope, root, home, force=False) -> str:
@@ -115,7 +134,6 @@ def uninstall(
     Returns the result, as ``agent-harness-adapter uninstall --json``
     prints it.
     """
-    # sokf-implements: BND-1_AC-4
     path, text = _source(manifest)
     return json.loads(_native.uninstall(path, text, _options(harnesses, scope, root, home, force)))
 
@@ -149,7 +167,6 @@ def edits(
     installed ones, as ``{"harness", "part", "path", "expected", "found"}``:
     ``expected`` is the text that install would write, and ``found`` the
     text found."""
-    # sokf-implements: BND-1_AC-5
     path, text = _source(manifest)
     return json.loads(_native.edits(path, text, _options(harnesses, scope, root, home)))
 
@@ -167,8 +184,8 @@ def keep_instructions(
     instructions. When no file contains the block, write the text in
     ``AGENTS.md`` at project scope, and raise at any other scope. A file
     that already has the text there isn't written. Returns ``{"report"}``,
-    a report to print unchanged."""
-    # sokf-implements: BND-1_AC-6
+    a report to print unchanged. A ``text`` that isn't valid Unicode raises
+    an error, and no file changes."""
     path, json_text = _source(manifest)
     return json.loads(_native.keep_instructions(path, json_text, text, _options(None, scope, root, home)))
 
@@ -204,8 +221,6 @@ def follow(
     text to keep. For a call refused because a text or a path isn't valid
     Unicode, ``kept`` is ``False`` even without a text to keep. The function
     never raises for a refusal."""
-    # sokf-implements: BND-1_AC-7
-    # sokf-implements: BND-1_AC-9
     if not isinstance(tool, str):
         no_text = keep is None or (isinstance(keep, str) and not keep.strip())
         return {
@@ -226,15 +241,21 @@ def follow(
         "root": _path(root),
         "home": _path(home),
     }
-    return json.loads(_native.follow(tool, json.dumps(options)))
+    return json.loads(_native.follow(_valid_unicode(tool), json.dumps(options)))
 
 
 def parse_hook(harness: str, event: str, text: str) -> Dict[str, Any]:
     """The hook contract's input for what ``harness`` sent at ``event``:
     Claude Code's input (``hook_event_name``, ``tool_name``, ``tool_input``,
     …), with ``harness`` and ``tool_kind``. A ``text`` that doesn't parse
-    gives an input with only ``hook_event_name`` and ``harness``."""
-    return json.loads(_native.parse_hook(harness, event, text))
+    gives an input with only ``hook_event_name``, ``harness``, and the cause
+    as ``parse_error``. A hook that denies anything must then deny too, as
+    ``run_hook`` does, because it can't check the tool call. ``U+FFFD``
+    replaces what isn't valid Unicode in ``text``. Read the input with
+    ``sys.stdin.buffer.read().decode("utf-8", errors="replace")``, because in
+    most locales ``sys.stdin.read()`` raises an error for a byte that isn't
+    UTF-8."""
+    return json.loads(_native.parse_hook(harness, event, _valid_unicode(text)))
 
 
 def answer_hook(harness: str, event: str, answer: Dict[str, Any]) -> Dict[str, Any]:
@@ -245,17 +266,41 @@ def answer_hook(harness: str, event: str, answer: Dict[str, Any]) -> Dict[str, A
     return json.loads(_native.answer_hook(harness, event, json.dumps(answer)))
 
 
+def _read_utf8(stream) -> str:
+    """The text of ``stream``, which harnesses write in UTF-8. Python before
+    3.15 decodes a pipe with the code page on Windows. A stream without a byte
+    buffer, such as ``io.StringIO``, gives its own text."""
+    buffer = getattr(stream, "buffer", None)
+    if buffer is None:
+        return _valid_unicode(stream.read())
+    # A byte that isn't UTF-8 must not stop the hook, which would then check
+    # nothing.
+    return buffer.read().decode("utf-8", errors="replace")
+
+
+def _write_in_utf8(stream) -> None:
+    """Make ``stream`` encode its text in UTF-8, which harnesses read. A stream
+    without an encoding to change, such as ``io.StringIO``, stays as it is."""
+    reconfigure = getattr(stream, "reconfigure", None)
+    if reconfigure is not None:
+        # Without ``errors``, the call would make stderr strict.
+        reconfigure(encoding="utf-8", errors=stream.errors)
+
+
 def run_hook(harness: str, event: str, decide) -> int:
-    # sokf-implements: BND-2_AC-4
     """Be a hook command: read the harness's input on stdin, call
     ``decide(input) -> answer`` (Claude Code's answer JSON as a dict, or
     ``None`` to allow), write what the harness expects, and return the exit
-    code, for ``sys.exit(run_hook(...))``.
+    code, for ``sys.exit(run_hook(...))``. At an event that a hook can deny,
+    an input that doesn't parse is denied without a call of ``decide``. From the call on, ``sys.stdout``
+    and ``sys.stderr`` write UTF-8, also for what ``decide`` prints.
     """
     import sys
 
-    hook_input = parse_hook(harness, event, sys.stdin.read())
-    out = answer_hook(harness, event, decide(hook_input) or {})
+    _write_in_utf8(sys.stdout)
+    _write_in_utf8(sys.stderr)
+    read = json.loads(_native.read_hook(harness, event, _read_utf8(sys.stdin)))
+    out = read["denial"] or answer_hook(harness, event, decide(read["input"]) or {})
     if out["stderr"]:
         sys.stderr.write(out["stderr"])
     sys.stdout.write(out["stdout"])

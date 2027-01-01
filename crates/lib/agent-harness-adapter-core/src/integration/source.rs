@@ -1,8 +1,8 @@
-//! Items read from a source (`KIT-17_AC-7`), a file or a directory kept by
-//! the user, such as `AGENTS.md`, `.agents/skills`, or `.mcp.json`. The
-//! item keeps the source's path. The library therefore writes nothing for a
-//! harness that loads the source where it is (`KIT-19_AC-8`), and writes a
-//! reference for a harness that can point at the source (`KIT-23`).
+//! Items read from a source, a file or a directory kept by the user, such as
+//! `AGENTS.md`, `.agents/skills`, or `.mcp.json`. The item keeps the source's
+//! path. The library therefore writes nothing for a harness that loads the
+//! source where it is, and writes a reference for a harness that can point at
+//! the source.
 
 use std::{
     collections::BTreeMap,
@@ -12,7 +12,11 @@ use std::{
 
 use serde_json::Value;
 
-use super::{Agent, Copies, Given, Item, McpServer, Skill, TextFile, TextOf, skill};
+use super::{
+    Agent, Copies, Given, Item, McpServer, Skill, TextFile, TextOf,
+    one_name::{self, Named},
+    skill,
+};
 use crate::{
     Error, Result,
     fs::{real, resolve_parents},
@@ -20,7 +24,6 @@ use crate::{
     jsonc,
 };
 
-// sokf:begin source
 /// The file or the directory from which an item is read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -30,9 +33,8 @@ pub struct Source {
     /// The source's absolute path.
     pub path: PathBuf,
 }
-// sokf:end source
 
-/// A file from which the library read an item.
+/// A file of an item in a source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SourceFile {
     pub(crate) item: Item,
@@ -44,6 +46,9 @@ pub(crate) struct SourceFile {
     pub(crate) rel: String,
     /// The directory of the file's skill, with every symbolic link resolved.
     pub(crate) skill: Option<PathBuf>,
+    /// Whether an install uses the item. `false` for an item whose name
+    /// another item of the source has. Its files are still the user's.
+    pub(crate) is_used: bool,
 }
 
 impl SourceFile {
@@ -54,6 +59,7 @@ impl SourceFile {
             path: real(path),
             rel: String::new(),
             skill: None,
+            is_used: true,
         }
     }
 
@@ -119,7 +125,6 @@ impl Source {
     /// The source of `item` at `path`, made absolute against the working
     /// directory. The operating system finds nothing at `none/../a` when no
     /// `none` exists, so the source is then `a`, if that exists.
-    // sokf-implements: KIT-15_AC-10
     pub fn new(item: Item, path: impl AsRef<Path>) -> Self {
         let path = path.as_ref();
         let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
@@ -169,9 +174,11 @@ pub(super) fn written_skills(dir: &Path, texts: &[(&Path, &str)]) -> Result<Vec<
             })
             .collect();
         let display = dir.join(rel).display().to_string();
-        out.push(Skill::from_texts(&display, (*skill_md).to_string(), files)?);
+        let skill = Skill::from_texts(&display, skill_md, files)?;
+        let path = dir.join(name);
+        out.push(Named::new(path, name.file_name(), Skill::name, skill));
     }
-    Ok(out)
+    Ok(one_name::in_order(out))
 }
 
 /// The items read from a directory, and the files from which they were read.
@@ -183,20 +190,26 @@ pub(super) struct ReadItems<T> {
     pub(super) texts: Vec<TextFile>,
     /// The documents beside the items, which give no item.
     pub(super) documents: Vec<SourceFile>,
+    /// The warnings about the items that an install doesn't use.
+    pub(super) warnings: Vec<String>,
 }
 
 /// The skills in `dir`: each directory in it that contains a `SKILL.md`,
-/// except hidden ones, in name order.
-// sokf-implements: KIT-17_AC-7
-// sokf-implements: KIT-32_AC-11
+/// except hidden ones, in name order. Of the skills with one name, the one
+/// that [`one_name::used`] chooses comes last.
 pub(super) fn skills(dir: &Path) -> Result<ReadItems<Skill>> {
-    let (mut items, mut files, mut texts) = (Vec::new(), Vec::new(), Vec::new());
+    let mut read = Vec::new();
     for at in entries(dir)? {
-        if !at.join("SKILL.md").is_file() {
-            continue;
+        if at.join("SKILL.md").is_file() {
+            let skill = Skill::from_dir(&at)?;
+            read.push(Named::new(at.clone(), at.file_name(), Skill::name, skill));
         }
-        let skill = Skill::from_dir(&at)?;
-        let dir = real(&at);
+    }
+    let used = one_name::used(&read);
+    let (mut files, mut texts, mut warnings) = (Vec::new(), Vec::new(), Vec::new());
+    for (i, named) in read.iter().enumerate() {
+        let (at, skill, is_used) = (&named.path, &named.item, used[i] == i);
+        let dir = real(at);
         let extra = skill.files().iter().map(|(rel, _)| rel.as_str());
         files.extend(
             std::iter::once("SKILL.md")
@@ -206,16 +219,21 @@ pub(super) fn skills(dir: &Path) -> Result<ReadItems<Skill>> {
                     path: real(&at.join(rel)),
                     rel: format!("{}/{rel}", skill.name()),
                     skill: Some(dir.clone()),
+                    is_used,
                 }),
         );
-        texts.extend(TextFile::of_skill(&at, &skill, &Given::Source));
-        items.push(skill);
+        if is_used {
+            texts.extend(TextFile::of_skill(at, skill, &Given::Source));
+        } else {
+            warnings.push(read[used[i]].warning("skills", named));
+        }
     }
     Ok(ReadItems {
-        items,
+        items: one_name::used_last(read.into_iter().enumerate(), &used),
         files,
         texts,
         documents: Vec::new(),
+        warnings,
     })
 }
 
@@ -229,8 +247,6 @@ pub(crate) const SERVERS: &str = "mcpServers";
 
 /// The MCP servers in the `mcpServers` object of the MCP JSON file `file`,
 /// which can contain comments and trailing commas.
-// sokf-implements: KIT-17_AC-9
-// sokf-implements: KIT-17_AC-13
 pub(super) fn mcp_servers(file: &Path) -> Result<Vec<McpServer>> {
     let display = file.display().to_string();
     let text = skill::read(file)?;
@@ -292,11 +308,8 @@ pub(super) fn mcp_servers(file: &Path) -> Result<Vec<McpServer>> {
 /// Leaves out a document, such as a `README.md`. Also leaves out a file
 /// `<name>.<suffix>.md` for the agent `<name>` when a file without such a suffix
 /// gives the same agent, because an earlier version wrote the file with the
-/// suffix there through a link.
-// sokf-implements: KIT-17_AC-10
-// sokf-implements: KIT-17_AC-17
-// sokf-implements: KIT-17_AC-21
-// sokf-implements: KIT-32_AC-11
+/// suffix there through a link. Of the other agents with one name, the one that
+/// [`one_name::used`] chooses comes last.
 pub(super) fn agents(dir: &Path) -> Result<ReadItems<Agent>> {
     let (mut read, mut documents) = (Vec::new(), Vec::new());
     for path in entries(dir)? {
@@ -307,37 +320,50 @@ pub(super) fn agents(dir: &Path) -> Result<ReadItems<Agent>> {
                 continue;
             }
             let agent = Agent::from_markdown(&text, &path)?;
-            let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-            let rest = stem.strip_prefix(agent.name());
-            let has_suffix = rest.is_some_and(|r| r.starts_with('.'));
-            read.push((has_suffix, path, agent));
+            read.push(Named::new(
+                path.clone(),
+                path.file_stem(),
+                Agent::name,
+                agent,
+            ));
         }
     }
-    let plain = read.iter().filter(|(has_suffix, ..)| !has_suffix);
-    let own: Vec<String> = plain.map(|(.., a)| a.name().to_string()).collect();
-    let is_copy = |has_suffix: bool, a: &Agent| has_suffix && own.iter().any(|n| n == a.name());
-    let (mut items, mut files, mut texts) = (Vec::new(), Vec::new(), Vec::new());
-    for (has_suffix, path, agent) in read {
-        if is_copy(has_suffix, &agent) {
-            continue;
+    let used = one_name::used(&read);
+    let mut copies = Vec::new();
+    let (mut files, mut texts, mut warnings) = (Vec::new(), Vec::new(), Vec::new());
+    for (i, named) in read.iter().enumerate() {
+        let (path, agent) = (&named.path, &named.item);
+        let (is_used, winner) = (used[i] == i, &read[used[i]]);
+        let can_be_copy = named.has_suffix() && !winner.has_suffix();
+        if can_be_copy {
+            copies.push(i);
+        } else {
+            files.push(SourceFile {
+                item: Item::Agents,
+                path: real(path),
+                rel: format!("{}.md", agent.name()),
+                skill: None,
+                is_used,
+            });
         }
-        files.push(SourceFile {
-            item: Item::Agents,
-            path: real(&path),
-            rel: format!("{}.md", agent.name()),
-            skill: None,
-        });
         let text = agent.source_markdown().unwrap_or_default();
-        let copies = Copies::Named(agent.name().to_string());
-        let of = TextOf::Item(Item::Agents);
-        texts.push(TextFile::new(path, of, copies, Given::Source).with_text(text));
-        items.push(agent);
+        if is_used {
+            let copies = Copies::Named(agent.name().to_string());
+            let of = TextOf::Item(Item::Agents);
+            let file = TextFile::new(path.clone(), of, copies, Given::Source);
+            texts.push(file.with_text(text));
+        } else if !can_be_copy || winner.item.source_markdown() != Some(text) {
+            warnings.push(winner.warning("agents", named));
+        }
     }
+    let read = read.into_iter().enumerate();
+    let read = read.filter(|(i, _)| !copies.contains(i));
     Ok(ReadItems {
-        items,
+        items: one_name::used_last(read, &used),
         files,
         texts,
         documents,
+        warnings,
     })
 }
 
@@ -387,7 +413,6 @@ mod tests {
         d
     }
 
-    // sokf-tests: KIT-17_AC-7
     #[test]
     fn skills_are_the_directories_with_skill_md() {
         let d = tmp("skills");
@@ -414,7 +439,6 @@ mod tests {
         assert_eq!(rels, ["a-skill/SKILL.md", "b-skill/SKILL.md"]);
     }
 
-    // sokf-tests: KIT-17_AC-9
     #[test]
     fn mcp_json_reads_both_transports() {
         let d = tmp("mcp");
@@ -456,7 +480,6 @@ mod tests {
         assert!(servers.is_empty(), "{servers:?}");
     }
 
-    // sokf-tests: KIT-17_AC-13
     #[test]
     fn mcp_json_can_have_comments() {
         let d = tmp("mcp-comments");
@@ -473,7 +496,6 @@ mod tests {
         );
     }
 
-    // sokf-tests: KIT-17_AC-10
     #[test]
     fn agents_keep_their_file() {
         let d = tmp("agents");

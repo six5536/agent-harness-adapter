@@ -9,6 +9,15 @@
 
 import { spawnSync } from "node:child_process";
 import { lstatSync } from "node:fs";
+import { catalogue } from "./catalogue.mts";
+
+export const t = catalogue({
+  noList:
+    "`git ls-files` failed. The shell tasks use it to list their files, so they run only in a git repository that git can read.",
+  badName:
+    "The shell tasks leave out {{path}}, because its name contains a line break or isn't UTF-8.",
+  noStart: "{{command}}: {{reason}}",
+});
 
 // The longest list of paths in one run of a tool: half of the 32,767 characters of a
 // Windows command line, which leaves room for the path of the tool and the quotes
@@ -84,15 +93,9 @@ export function listShellFiles(
   maxChars: number = MAX_CHARS,
   isFile: (path: string) => boolean = isRegularFile,
 ): Listing {
-  // sokf-implements: six5536/project-core:#tasks-5_ac-1
-  // sokf-implements: six5536/project-core:#tasks-5_ac-2
-  // sokf-implements: six5536/project-core:#tasks-5_ac-3
   const listed = run("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], true);
-  // sokf-implements: six5536/project-core:#tasks-5_ac-4
   if (listed.status !== 0) {
-    console.error(
-      "The shell tasks list their files with `git ls-files`, which failed, so they run only in a git repository that git reads.",
-    );
+    console.error(t("noList"));
     return { status: listed.status, files: [] };
   }
   // The index lists a file of a merge conflict once for each of its stages.
@@ -100,9 +103,7 @@ export function listShellFiles(
     // shfmt prints one path on each line, so a name with a line break would come back
     // as other paths, and a name that isn't UTF-8 reads as another name, with U+FFFD.
     if (/[\r\n\uFFFD]/u.test(path)) {
-      console.error(
-        `The shell tasks leave out ${JSON.stringify(path)}, whose name holds a line break or isn't UTF-8.`,
-      );
+      console.error(t("badName", { path: JSON.stringify(path) }));
       return false;
     }
     return isFile(path);
@@ -110,7 +111,6 @@ export function listShellFiles(
   const files: string[] = [];
   let status = 0;
   for (const batch of batches(paths, maxChars)) {
-    // sokf-implements: six5536/project-core:#tasks-5_ac-5
     const found = run("shfmt", ["-f", "--apply-ignore", "--", ...batch], true);
     if (status === 0) {
       status = found.status;
@@ -152,7 +152,7 @@ export function spawnRunner(command: string, args: string[], capture: boolean): 
     stdio: capture ? ["ignore", "pipe", "inherit"] : "inherit",
   });
   if (result.error !== undefined) {
-    console.error(`${command}: ${result.error.message}`);
+    console.error(t("noStart", { command, reason: result.error.message }));
     return { status: 1, stdout: "" };
   }
   // Node.js gives no output, null, for a stream that the command inherits.

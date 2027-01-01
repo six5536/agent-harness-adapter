@@ -1,9 +1,28 @@
 //! The `region` kind of part: the tool owns one block of the user's file,
 //! between the tool's markers.
+//!
+//! The order of the blocks is in the markers, because the file is all that the
+//! tools share: each tool has its own record and knows no other tool. Every tool
+//! puts all the blocks of a file in order, and not only its own, because the
+//! order would otherwise depend on which tool installed last. A block in the
+//! wrong place is still current, and moves with its lines as found, because a
+//! rewrite would discard the user's layout.
+//!
+//! A byte order mark at the start of a file is no part of the file's first line,
+//! which can be a marker. Each function skips the mark, and a write keeps it.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
-use crate::{eol::normalise, harness::meaning, integration::BlockOrder};
+use crate::{
+    eol::normalise,
+    integration::BlockOrder,
+    jsonc::{split_mark, without_mark},
+};
+
+mod fence;
+mod kept;
+
+use fence::{Fence, fence_step, is_left_open, open_at_end, unfenced};
 
 /// A tool's harness markers: `<!-- <tool>:harness -->` and
 /// `<!-- /<tool>:harness -->`, each on a separate line. A tool whose block
@@ -29,6 +48,11 @@ struct Block {
     last: bool,
 }
 
+/// `text` with LF line endings, and without the byte order mark at its start.
+fn plain(text: &str) -> String {
+    normalise(without_mark(text))
+}
+
 /// The name of a tool, and whether the tool asks to come last, when `line`,
 /// with its end trimmed, is the opening marker of any tool.
 fn opening(line: &str) -> Option<(&str, bool)> {
@@ -45,61 +69,6 @@ fn opening(line: &str) -> Option<(&str, bool)> {
 fn closing(line: &str) -> Option<&str> {
     let name = line.strip_prefix("<!-- /")?.strip_suffix(":harness -->")?;
     (!name.is_empty()).then_some(name)
-}
-
-/// A code fence's character and length, when `line` opens or closes one:
-/// up to three spaces, then three or more backticks or tildes.
-fn fence(line: &str) -> Option<(char, usize)> {
-    let t = line.trim_start_matches(' ');
-    if line.len() - t.len() > 3 {
-        return None;
-    }
-    let c = t.chars().next().filter(|c| *c == '`' || *c == '~')?;
-    let n = t.chars().take_while(|x| *x == c).count();
-    // The info string of a backtick fence contains no backtick, so a line
-    // whose info string contains one is inline code.
-    let info = &t[n..];
-    (n >= 3 && !(c == '`' && info.contains('`'))).then_some((c, n))
-}
-
-/// Given `open`, the fence open before `line`: the fence open after `line`,
-/// and whether `line` is fenced code or one of its fences, by the rules of
-/// [`unfenced`].
-fn fence_step(open: Option<(char, usize)>, line: &str) -> (Option<(char, usize)>, bool) {
-    match (open, fence(line)) {
-        (None, Some(f)) => (Some(f), true),
-        (Some((c, n)), Some((d, m))) if c == d && m >= n && line.trim().chars().all(|x| x == c) => {
-            (None, true)
-        }
-        (None, None) => (None, false),
-        (o, _) => (o, true),
-    }
-}
-
-/// For each of `lines`, whether it is fenced code or one of its fences, by
-/// the rules of [`unfenced`].
-fn fenced(lines: &[&str]) -> Vec<bool> {
-    let mut open = None;
-    lines
-        .iter()
-        .map(|l| {
-            let (next, inside) = fence_step(open, l);
-            open = next;
-            inside
-        })
-        .collect()
-}
-
-/// `lines` with each line of fenced code and each fence made empty, so that
-/// a marker shown in an example starts no block. A fence closes at a line
-/// of the same character that is at least as long and has nothing after
-/// it. A fence that never closes runs to the end, as in `CommonMark`.
-fn unfenced<'a>(lines: &[&'a str]) -> Vec<&'a str> {
-    lines
-        .iter()
-        .zip(fenced(lines))
-        .map(|(l, f)| if f { "" } else { *l })
-        .collect()
 }
 
 /// A text handed over by a tool for the library to write: its instructions,
@@ -135,8 +104,7 @@ impl Markers {
     }
 
     /// The markers of a tool whose block `order` places among the blocks of
-    /// other tools (`KIT-26`).
-    // sokf-implements: KIT-26_AC-1
+    /// other tools.
     #[must_use]
     pub fn order(mut self, order: BlockOrder) -> Self {
         let tool = &self.tool;
@@ -158,32 +126,122 @@ impl Markers {
         &self.close
     }
 
-    /// The indexes of the tool's marker lines in `lines` of LF text: the
-    /// nearest opening marker, in either form, before the first closing
-    /// marker that has one before it, and that closing marker. An opening
-    /// marker whose closing marker was deleted is therefore the user's text.
-    /// The region never includes the lines between that marker and a later
-    /// region, so `--force` can't delete them.
-    // sokf-implements: KIT-9_AC-1
-    // sokf-implements: KIT-26_AC-1
-    fn locate(&self, lines: &[&str]) -> Option<(usize, usize)> {
-        let opens = |l: &str| opening(l).is_some_and(|(name, _)| name == self.tool);
+    /// Whether `line` is the tool's opening marker, in either form.
+    fn opens(&self, line: &str) -> bool {
+        opening(line.trim_end()).is_some_and(|(name, _)| name == self.tool)
+    }
+
+    /// Whether `line` is the tool's closing marker.
+    fn closes(&self, line: &str) -> bool {
+        line.trim_end() == self.close
+    }
+
+    /// The indexes of the tool's marker lines in `lines` of LF text, fenced code
+    /// or not: the nearest opening marker, in either form, before the first
+    /// closing marker that has one before it, and that closing marker. An
+    /// opening marker whose closing marker was deleted is therefore the user's
+    /// text. The pair never includes the lines between that marker and a later
+    /// pair, so `--force` can't delete them.
+    fn pair(&self, lines: &[&str]) -> Option<(usize, usize)> {
         lines
             .iter()
             .enumerate()
-            .filter(|(_, l)| l.trim_end() == self.close)
-            .find_map(|(c, _)| {
-                let o = lines[..c].iter().rposition(|l| opens(l.trim_end()))?;
-                Some((o, c))
-            })
+            .filter(|(_, l)| self.closes(l))
+            .find_map(|(c, _)| Some((lines[..c].iter().rposition(|l| self.opens(l))?, c)))
+    }
+
+    /// The tool's region in `lines` of LF text: the first of its
+    /// [`regions`](Markers::regions).
+    fn locate(&self, lines: &[&str]) -> Option<(usize, usize)> {
+        self.regions(lines).first().copied()
+    }
+
+    /// The indexes of the marker lines of each block of the tool in `lines` of
+    /// LF text, in file order. A pair of markers in fenced code is an example,
+    /// and so the user's text.
+    ///
+    /// The markers after a fence that never closes are a block all the same,
+    /// because a file can have such a fence before the block that an earlier
+    /// install wrote, and an install that didn't find that block would add
+    /// another one at each run.
+    fn regions(&self, lines: &[&str]) -> Vec<(usize, usize)> {
+        let around = around_pairs(lines);
+        let mut pairs = self.pairs(lines);
+        pairs.retain(|(open, close)| !is_example(&around, *open, *close));
+        pairs
+    }
+
+    /// The indexes of each opening marker of the tool and its closing marker
+    /// ([`end`](Markers::end)) in `lines`, whether they are a block or an
+    /// example in one fence. No pair is inside another one.
+    fn pairs(&self, lines: &[&str]) -> Vec<(usize, usize)> {
+        let (mut pairs, mut fence, mut k) = (Vec::new(), None, 0);
+        while k < lines.len() {
+            let end = self.opens(lines[k]).then(|| self.end(lines, k, fence));
+            if let Some(close) = end.flatten() {
+                pairs.push((k, close));
+                k = close;
+            } else {
+                fence = fence_step(fence, lines[k]).0;
+            }
+            k += 1;
+        }
+        pairs
+    }
+
+    /// The index of the closing marker of the opening marker at `open`. `around`
+    /// is the fence open at that marker.
+    ///
+    /// It is the first closing marker outside fenced code. A block can leave a
+    /// fence open, such as a copy of a source that does, and its closing marker
+    /// then seems to be in fenced code. Such a marker counts when the file shows
+    /// that the fence around it never closes: another example starts in that
+    /// fence, or a fence is open at the end of the file. `None` when the lines up
+    /// to a closing marker could be the user's.
+    fn end(&self, lines: &[&str], open: usize, around: Option<Fence>) -> Option<usize> {
+        // Whether `around` closes in the lines of the pair, and again after
+        // them, so that each marker is an example in a fence of its own.
+        let is_split =
+            |close, ended| ended && around.is_some_and(|f| f.closes_in(&lines[close + 1..]));
+        let (mut fence, mut ended, mut in_code) = (around, false, None);
+        // Whether the open fence shows an opening marker with no closing marker
+        // yet, and whether an earlier fence does.
+        let (mut shown, mut lone) = (false, false);
+        for (k, line) in lines.iter().enumerate().skip(open + 1) {
+            let restarts = fence.is_some_and(|f| f.is_restarted_by(line));
+            if restarts && (in_code.is_some() || shown || lone) {
+                return in_code;
+            }
+            if fence.is_some_and(|f| f.ends_at(line)) {
+                (ended, lone, shown) = (true, lone || shown, false);
+            }
+            let (next, inside) = fence_step(fence, line);
+            fence = next;
+            let (opens, closes) = (self.opens(line), self.closes(line));
+            if (opens || closes) && !inside {
+                // When a later fence never closes, it is the fence around the
+                // marker found in code that doesn't, and this marker is in an
+                // example.
+                if in_code.is_some() && is_left_open(&lines[k + 1..]) {
+                    return in_code;
+                }
+                return (closes && !is_split(k, ended)).then_some(k);
+            }
+            if closes && !shown && !lone && in_code.is_none() && !is_split(k, ended) {
+                in_code = Some(k);
+            }
+            shown = opens || (shown && !closes);
+        }
+        in_code.filter(|_| fence.is_some())
     }
 
     /// The blocks in `lines`, in file order: the tool's region, which comes
     /// last when the tool's order is [`BlockOrder::Last`], and each other
-    /// tool's block that meets
-    /// no block kept before it. The rule of [`locate`](Markers::locate) finds
-    /// another tool's block in the lines outside fenced code. A block inside
-    /// another block is part of that block's text.
+    /// tool's block that meets no block kept before it. The rule of
+    /// [`pair`](Markers::pair) finds another tool's block in the lines outside
+    /// fenced code. It leaves out a pair that [`regions`](Markers::regions)
+    /// would read as an example, because a region put beside that pair would be
+    /// one too. A block inside another block is part of that block's text.
     fn blocks(&self, lines: &[&str]) -> Vec<Block> {
         let own = self.locate(lines).map(|(open, close)| Block {
             open,
@@ -191,6 +249,7 @@ impl Markers {
             last: self.order == BlockOrder::Last,
         });
         let plain = unfenced(lines);
+        let around = around_pairs(lines);
         let mut names: Vec<&str> = Vec::new();
         for (name, _) in plain.iter().filter_map(|l| opening(l.trim_end())) {
             if name != self.tool && !names.contains(&name) {
@@ -200,7 +259,10 @@ impl Markers {
         let mut others: Vec<Block> = names
             .into_iter()
             .filter_map(|name| {
-                let (open, close) = Markers::new(name).locate(&plain)?;
+                let (open, close) = Markers::new(name).pair(&plain)?;
+                if is_example(&around, open, close) {
+                    return None;
+                }
                 let last = opening(plain[open].trim_end()).is_some_and(|(_, last)| last);
                 Some(Block { open, close, last })
             })
@@ -233,7 +295,6 @@ impl Markers {
     /// before each block that does, and the blocks of each kind in their
     /// order as found. Each block moves with its lines as found, and the
     /// lines between the blocks stay where they are.
-    // sokf-implements: KIT-26_AC-2
     fn arrange<'a>(&self, lines: &[&'a str]) -> Vec<&'a str> {
         let blocks = self.blocks(lines);
         let mut order: Vec<Block> = blocks.clone();
@@ -261,10 +322,11 @@ impl Markers {
     }
 
     /// `block` as the region contains it and as [`find`](Markers::find)
-    /// returns it: with LF line endings, and with a final newline when it
-    /// isn't empty.
+    /// returns it: with LF line endings, with a final newline when it isn't
+    /// empty, and without a byte order mark, which only the start of a file can
+    /// have.
     pub(crate) fn body(block: &str) -> String {
-        let mut body = normalise(block);
+        let mut body = plain(block);
         if !body.is_empty() && !body.ends_with('\n') {
             body.push('\n');
         }
@@ -276,9 +338,8 @@ impl Markers {
     /// line after the opening marker belongs to the markers, not to the
     /// block, so that `find` returns a block exactly as
     /// [`render`](Markers::render) wrote it.
-    // sokf-implements: KIT-9_AC-4
     pub fn find(&self, text: &str) -> Option<String> {
-        let text = normalise(text);
+        let text = plain(text);
         let lines: Vec<&str> = text.split('\n').collect();
         let (open, close) = self.locate(&lines)?;
         let mut inner = &lines[open + 1..close];
@@ -293,22 +354,21 @@ impl Markers {
 
     /// The file to write: `existing` with `block` rewritten between the
     /// markers, or added when the markers are absent, or `block` alone when
-    /// the file is absent; then with the blocks in their order (`KIT-26`).
+    /// the file is absent; then with the blocks in their order.
     /// The file keeps its line endings, and nothing outside the region
     /// changes except the place of the blocks. `None` when nothing changes.
-    // sokf-implements: KIT-9_AC-2
-    // sokf-implements: KIT-9_AC-3
     pub fn render(&self, existing: Option<&str>, block: &str) -> Option<String> {
         let new_block = self.framed(block);
         let Some(existing) = existing else {
             return Some(new_block);
         };
+        let (mark, existing) = split_mark(existing);
         let crlf = existing.contains("\r\n");
         let text = normalise(existing);
         let lines: Vec<&str> = text.split('\n').collect();
         let out = self.put(&lines, self.locate(&lines), &new_block);
         let out = if crlf { out.replace('\n', "\r\n") } else { out };
-        (out != existing).then_some(out)
+        (out != existing).then(|| format!("{mark}{out}"))
     }
 
     /// `existing` with the blocks in their order, and with the region opened
@@ -317,9 +377,8 @@ impl Markers {
     /// line endings. The file keeps its line endings. The block between the
     /// markers stays as found, so that its state and its fingerprint don't
     /// change.
-    // sokf-implements: KIT-26_AC-4
-    // sokf-implements: KIT-26_AC-5
     pub(crate) fn place(&self, existing: &str) -> Option<String> {
+        let (mark, existing) = split_mark(existing);
         let crlf = existing.contains("\r\n");
         // A move would rewrite mixed line endings as one kind, so the region
         // stays where it is.
@@ -337,12 +396,12 @@ impl Markers {
         let region = format!("{}\n", region.join("\n"));
         let out = self.put(&lines, Some((open, close)), &region);
         let out = if crlf { out.replace('\n', "\r\n") } else { out };
-        (out != existing).then_some(out)
+        (out != existing).then(|| format!("{mark}{out}"))
     }
 
-    /// Whether the blocks of `text` are out of their order (`KIT-26`).
+    /// Whether the blocks of `text` are out of their order.
     pub(crate) fn out_of_order(&self, text: &str) -> bool {
-        let text = normalise(text);
+        let text = plain(text);
         self.unordered(&text.split('\n').collect::<Vec<_>>())
     }
 
@@ -367,7 +426,6 @@ impl Markers {
     /// alone in an empty file; for a tool that doesn't come last, before the
     /// first block that comes last, followed by one blank line; otherwise at
     /// the end, after one blank line.
-    // sokf-implements: KIT-26_AC-3
     fn insert(&self, text: &str, region: &str) -> String {
         if text.is_empty() {
             return region.to_string();
@@ -389,170 +447,11 @@ impl Markers {
         format!("{head}\n{region}")
     }
 
-    /// The file with `text` kept as plain text right after the region, or at
-    /// the end of the file when it has no region, or `text` alone when the
-    /// file is absent or empty. `None` when the file already contains the
-    /// text outside every block and fenced code, by its lines or by its
-    /// meaning, or when the text is only whitespace.
-    // sokf-implements: KIT-27_AC-3
-    // sokf-implements: KIT-27_AC-4
-    pub(crate) fn keep(&self, name: &str, existing: Option<&str>, text: &str) -> Option<String> {
-        let text = normalise(text);
-        let kept = kept_lines(&text);
-        if kept.is_empty() {
-            return None;
-        }
-        let Some(existing) = existing.filter(|e| !e.is_empty()) else {
-            return Some(format!("{}\n", kept.join("\n")));
-        };
-        // `raw` has each line as found, with its ending, so that a file of
-        // mixed line endings keeps them. `lines` has the same lines without
-        // the `\r`.
-        let raw: Vec<&str> = existing.split('\n').collect();
-        let lines: Vec<&str> = raw
-            .iter()
-            .map(|l| l.strip_suffix('\r').unwrap_or(l))
-            .collect();
-        let region = self.locate(&lines);
-        let blank = |i: usize| lines.get(i).is_none_or(|l| l.trim().is_empty());
-        // The file already contains the text when the text's lines are in a
-        // row outside every block and fenced code, so that a retry writes
-        // nothing, whatever was kept, moved, or reflowed around the text
-        // since.
-        let blocks = self.blocks(&lines);
-        let inside: Vec<bool> = (0..lines.len())
-            .map(|k| {
-                region.is_some_and(|(o, c)| o <= k && k <= c)
-                    || blocks.iter().any(|b| b.open <= k && k <= b.close)
-            })
-            .collect();
-        if held(name, &lines, &inside, &kept) {
-            return None;
-        }
-        // The ending of line `i`: its own, or, for a last line without one,
-        // the file's.
-        let eol = |i: usize| {
-            if raw[i].ends_with('\r') || (i + 1 == raw.len() && existing.contains("\r\n")) {
-                "\r"
-            } else {
-                ""
-            }
-        };
-        let (at, ending) = match region {
-            Some((_, close)) => (close, eol(close)),
-            None => match lines.iter().rposition(|l| !l.trim().is_empty()) {
-                Some(last) => (last, eol(last)),
-                None => return Some(format!("{}\n", kept.join("\n"))),
-            },
-        };
-        let mut out: Vec<String> = raw[..=at]
-            .iter()
-            .map(std::string::ToString::to_string)
-            .collect();
-        // Before more lines follow, a last line without an ending gets the
-        // file's.
-        if !out[at].ends_with(ending) {
-            out[at].push_str(ending);
-        }
-        out.push(ending.to_string());
-        out.extend(kept.iter().map(|l| format!("{l}{ending}")));
-        let after = &raw[at + 1..];
-        match region {
-            // One blank line goes before the line that follows the region.
-            Some(_) if !blank(at + 1) => out.push(ending.to_string()),
-            Some(_) => {}
-            // At the end of the file, the blank lines that were there go.
-            None => {
-                out.push(String::new());
-                return Some(out.join("\n")).filter(|o| o != existing);
-            }
-        }
-        if after.is_empty() {
-            out.push(String::new());
-        }
-        out.extend(after.iter().map(std::string::ToString::to_string));
-        let out = out.join("\n");
-        (out != existing).then_some(out)
-    }
-
-    /// Whether the file `name` with the text `existing` contains `text`
-    /// outside fenced code and the lines that a tool could remove
-    /// ([`removable`]), by the comparison of [`keep`](Markers::keep).
-    // sokf-implements: KIT-28_AC-18
-    pub(crate) fn holds(name: &str, existing: &str, text: &str) -> bool {
-        let (existing, text) = (normalise(existing), normalise(text));
-        let lines: Vec<&str> = existing.split('\n').collect();
-        let kept = kept_lines(&text);
-        !kept.is_empty() && held(name, &lines, &removable(&lines), &kept)
-    }
-
-    /// Whether `lines` contain, outside the lines marked in `inside`, a
-    /// sequence of runs that means the same as the `kept` lines, with both
-    /// read as [`meaning::block`] reads a region's block. A run is a group of
-    /// lines between blank lines outside fenced code. No line marked in
-    /// `inside` is between two runs of a sequence. A sequence has at most as
-    /// many runs as `kept` has lines that aren't blank, because a formatter
-    /// that adds blank lines between Markdown blocks adds no lines of text.
-    // sokf-implements: KIT-27_AC-4
-    fn held_by_meaning(name: &str, lines: &[&str], inside: &[bool], kept: &[&str]) -> bool {
-        let fenced = fenced(lines);
-        // Each run's first line, its last line, and the number of the
-        // stretch of lines not marked in `inside` that contains it.
-        let mut runs: Vec<(usize, usize, usize)> = Vec::new();
-        let mut stretch = 0;
-        let mut open: Option<usize> = None;
-        for k in 0..=lines.len() {
-            let separator =
-                k == lines.len() || inside[k] || (lines[k].trim().is_empty() && !fenced[k]);
-            match (open, separator) {
-                (Some(start), true) => {
-                    runs.push((start, k - 1, stretch));
-                    open = None;
-                }
-                (None, false) => open = Some(k),
-                _ => {}
-            }
-            if k < lines.len() && inside[k] {
-                stretch += 1;
-            }
-        }
-        let want = meaning::block(name, &format!("{}\n", kept.join("\n")));
-        let most = kept.iter().filter(|l| !l.trim().is_empty()).count().max(1);
-        // A change of layout changes no letter, so the search compares a
-        // sequence of runs only when it has as many letters as the text, and
-        // stops when the sequence has more.
-        let letters = |l: &[&str]| -> usize {
-            l.iter()
-                .map(|l| l.chars().filter(|c| c.is_alphabetic()).count())
-                .sum()
-        };
-        let need = letters(kept);
-        for i in 0..runs.len() {
-            let mut have = 0;
-            for j in i..runs.len().min(i + most) {
-                if runs[j].2 != runs[i].2 {
-                    break;
-                }
-                have += letters(&lines[runs[j].0..=runs[j].1]);
-                if have > need {
-                    break;
-                }
-                if have == need {
-                    let found = format!("{}\n", lines[runs[i].0..=runs[j].1].join("\n"));
-                    if meaning::same(&want, &meaning::block(name, &found)) {
-                        return true;
-                    }
-                }
-            }
-        }
-        false
-    }
-
     /// Whether `text`, with its line endings made LF, contains a line that
     /// isn't blank outside every tool's block: the project's own text, not
-    /// only blocks written by tools (`HAR-16`).
+    /// only blocks written by tools.
     pub(crate) fn own_text(text: &str) -> bool {
-        let text = normalise(text);
+        let text = plain(text);
         let lines: Vec<&str> = text.split('\n').collect();
         // No tool has this name, so every block belongs to another tool.
         let blocks = Markers::new("/").blocks(&lines);
@@ -566,8 +465,6 @@ impl Markers {
     /// text can't end the tool's block early, start another block, or hide
     /// the blocks after it. `kind` says which text it is, and so chooses the
     /// error.
-    // sokf-implements: KIT-27_AC-7
-    // sokf-implements: KIT-17_AC-12
     pub(crate) fn check_text(text: &str, kind: TextKind) -> crate::Result<()> {
         if let Some(line) = Self::marker_line(text) {
             return Err(match kind {
@@ -575,16 +472,9 @@ impl Markers {
                 TextKind::Instructions => crate::Error::MarkedInstructions { line },
             });
         }
-        let text = normalise(text);
-        let (mut open, mut opener) = (None, None);
-        for l in text.split('\n') {
-            let was = open;
-            open = fence_step(open, l).0;
-            if was.is_none() && open.is_some() {
-                opener = Some(l);
-            }
-        }
-        match open.and(opener) {
+        let text = plain(text);
+        let lines: Vec<&str> = text.split('\n').collect();
+        match open_at_end(&lines).map(|(k, _)| lines[k]) {
             Some(line) => Err(crate::Error::OpenFence {
                 text: kind.as_str().to_string(),
                 line: line.trim_end().to_string(),
@@ -595,11 +485,11 @@ impl Markers {
 
     /// `text` without the whole block of every tool found outside fenced
     /// code, so that a copy of the text written inside a tool's block
-    /// contains no other tool's block (`KIT-17_AC-7`). [`cut`] removes each
-    /// block, with at most one blank line beside it.
-    // sokf-implements: KIT-17_AC-7
+    /// contains no other tool's block. [`cut`] removes each
+    /// block, with at most one blank line beside it. The result has no byte
+    /// order mark, because the copy isn't the start of a file.
     pub(crate) fn without_blocks(text: &str) -> String {
-        let out = cut_blocks(normalise(text), false);
+        let out = cut_blocks(plain(text), false);
         if text.contains("\r\n") {
             out.replace('\n', "\r\n")
         } else {
@@ -618,9 +508,8 @@ impl Markers {
     /// - Without the markers in fenced code, after the removal of this tool's
     ///   region, for a region that leaves a fence open beside another tool's
     ///   block that shows a marker.
-    // sokf-implements: KIT-30_AC-23
     pub(crate) fn only_blocks(&self, text: &str) -> bool {
-        let text = normalise(text);
+        let text = plain(text);
         let is_blank = |text: String, fenced| cut_blocks(text, fenced).trim().is_empty();
         let rest = self.remove(&text);
         rest.is_some_and(|t| is_blank(t, false))
@@ -628,26 +517,49 @@ impl Markers {
             || is_blank(text, true)
     }
 
+    /// `text` without the blocks of tools, and those blocks, each line with its
+    /// ending. The markers of an example in fenced code stay with the text.
+    /// Neither has the byte order mark at the start of `text`, because a caller
+    /// can put either of them after other text.
+    pub fn split(text: &str) -> (String, String) {
+        let raw: Vec<&str> = without_mark(text).split_inclusive('\n').collect();
+        let lines: Vec<&str> = raw.iter().map(|l| l.trim_end()).collect();
+        let mut is_block = vec![false; lines.len()];
+        for name in tools(&lines) {
+            for (open, close) in Markers::new(name).regions(&lines) {
+                is_block[open..=close].fill(true);
+            }
+        }
+        let pick = |wanted: bool| {
+            let lines = raw.iter().zip(&is_block);
+            lines
+                .filter(|(_, b)| **b == wanted)
+                .map(|(l, _)| *l)
+                .collect()
+        };
+        (pick(false), pick(true))
+    }
+
     /// The name of each tool that has a whole block in `text`, outside fenced
     /// code.
     pub(crate) fn tools_with_blocks(text: &str) -> Vec<String> {
-        let text = normalise(text);
+        let text = plain(text);
         let lines: Vec<&str> = text.split('\n').collect();
         let plain = unfenced(&lines);
         plain
             .iter()
             .filter_map(|l| opening(l.trim_end()))
             .map(|(name, _)| name)
-            .filter(|name| Markers::new(name).locate(&plain).is_some())
+            .filter(|name| Markers::new(name).pair(&plain).is_some())
             .map(str::to_string)
             .collect()
     }
 
     /// The first line of `text` that is a marker of any tool's block, opening
-    /// or closing, inside fenced code or not. A text handed over by a tool
-    /// contains no such line (`KIT-17_AC-12`, `KIT-27_AC-7`).
+    /// or closing, inside fenced code or not. The library refuses a text
+    /// handed over by a tool that contains such a line.
     pub(crate) fn marker_line(text: &str) -> Option<String> {
-        normalise(text)
+        plain(text)
             .split('\n')
             .map(str::trim_end)
             .find(|l| opening(l).is_some() || closing(l).is_some())
@@ -656,14 +568,42 @@ impl Markers {
 
     /// `existing` without the region, as [`cut`] removes it, with its line
     /// endings kept. `None` when the file has no region.
-    // sokf-implements: KIT-22_AC-1
     pub(crate) fn remove(&self, existing: &str) -> Option<String> {
+        let (mark, existing) = split_mark(existing);
         let crlf = existing.contains("\r\n");
         let text = normalise(existing);
         let lines: Vec<&str> = text.split('\n').collect();
         let out = cut(&lines, self.locate(&lines)?);
-        Some(if crlf { out.replace('\n', "\r\n") } else { out })
+        let out = if crlf { out.replace('\n', "\r\n") } else { out };
+        Some(format!("{mark}{out}"))
     }
+}
+
+/// The name of each tool with an opening marker in `lines`, in fenced code or
+/// not.
+fn tools<'a>(lines: &[&'a str]) -> BTreeSet<&'a str> {
+    let names = lines.iter().filter_map(|l| opening(l.trim_end()));
+    names.map(|(name, _)| name).collect()
+}
+
+/// `lines` with each line of every tool's [`pairs`](Markers::pairs) made empty.
+/// What is between two markers never decides which fence is open around them,
+/// because a fence in a block would seem to close the fence before it, and an
+/// install that changes the block's text would then change the answer.
+fn around_pairs<'a>(lines: &[&'a str]) -> Vec<&'a str> {
+    let mut around = lines.to_vec();
+    for name in tools(lines) {
+        for (open, close) in Markers::new(name).pairs(lines) {
+            around[open..=close].fill("");
+        }
+    }
+    around
+}
+
+/// Whether the pair of markers at `open` and `close` is in fenced code, whose
+/// fences are in `around`, the lines of [`around_pairs`].
+fn is_example(around: &[&str], open: usize, close: usize) -> bool {
+    open_at_end(&around[..open]).is_some_and(|(_, f)| f.closes_in(&around[close + 1..]))
 }
 
 /// The LF `text` without the whole block of every tool, as [`cut`] removes
@@ -684,72 +624,12 @@ fn cut_blocks(mut text: String, fenced: bool) -> String {
         let found = seen
             .iter()
             .filter_map(|l| opening(l.trim_end()))
-            .find_map(|(name, _)| Markers::new(name).locate(&seen));
+            .find_map(|(name, _)| Markers::new(name).pair(&seen));
         match found {
             Some(at) => text = cut(&lines, at),
             None => return text,
         }
     }
-}
-
-/// The lines of the LF `text` to keep, without the blank lines before and
-/// after it. Empty for a text of only whitespace.
-fn kept_lines(text: &str) -> Vec<&str> {
-    let text = text.trim_end();
-    text.split('\n')
-        .skip_while(|l| l.trim().is_empty())
-        .collect()
-}
-
-/// Whether `lines` of the file `name` contain the `kept` lines outside
-/// fenced code and the lines marked in `inside`: in a row, or as Markdown
-/// blocks that mean the same.
-// sokf-implements: KIT-27_AC-4
-fn held(name: &str, lines: &[&str], inside: &[bool], kept: &[&str]) -> bool {
-    let fenced = fenced(lines);
-    let outside = |k: usize| !inside[k] && (!fenced[k] || lines[k].is_empty());
-    let in_a_row = |(i, row): (usize, &[&str])| {
-        (i..i + row.len()).all(outside)
-            && row
-                .iter()
-                .zip(kept)
-                .all(|(a, b)| a.trim_end() == b.trim_end())
-    };
-    lines.windows(kept.len()).enumerate().any(in_a_row)
-        || Markers::held_by_meaning(name, lines, inside, kept)
-}
-
-/// For each of `lines`, whether a tool could remove it: whether it is from
-/// the first opening marker of a tool to its last closing marker, in fenced
-/// code or not. A removal cuts the lines from an opening marker to a closing
-/// marker of one tool, so no series of removals takes out a line that this
-/// function doesn't mark, whatever stray markers the file has. When fenced
-/// code contains a marked line, the function marks all of the code, because
-/// the marked lines would otherwise cut the code in two, and the rest of the
-/// code would look like text.
-fn removable(lines: &[&str]) -> Vec<bool> {
-    let mut inside = vec![false; lines.len()];
-    let mut first: BTreeMap<&str, usize> = BTreeMap::new();
-    for (k, line) in lines.iter().map(|l| l.trim_end()).enumerate() {
-        if let Some((name, _)) = opening(line) {
-            first.entry(name).or_insert(k);
-        } else if let Some(o) = closing(line).and_then(|n| first.get(n)) {
-            inside[*o..=k].fill(true);
-        }
-    }
-    let (mut fence, mut start) = (None, 0);
-    for (k, line) in lines.iter().enumerate() {
-        let was = fence;
-        fence = fence_step(fence, line).0;
-        if was.is_none() {
-            start = k;
-        }
-        let ends = fence.is_none() || k + 1 == lines.len();
-        if (was.is_some() || fence.is_some()) && ends && inside[start..=k].contains(&true) {
-            inside[start..=k].fill(true);
-        }
-    }
-    inside
 }
 
 /// LF `lines` without the region at `open`..=`close`: its marker lines, the

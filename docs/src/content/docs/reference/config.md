@@ -33,8 +33,12 @@ above the home directory. The config's paths are relative to the directory
 that contains its `.agents`. The commands refuse a config that
 [another user](#files-of-another-user) might have put there.
 
-To keep a file elsewhere, change its source. To declare more, add any key
-from the table below, for example `commands` or `allow_commands`.
+To keep a file elsewhere, change its source. A
+[migration from Claude Code](/agent-harness-adapter/claude-code/) moves each item
+into the source given for it in the config.
+
+To declare more, add any key from the table below, for example `commands` or
+`allow_commands`.
 
 The `agents` key means subagents, and `name = "agents"` is only the name of
 your setup's markers and record.
@@ -95,11 +99,15 @@ adapter follows a link that stays in the repository, so a package can link its
 
 If [another user](#files-of-another-user) might have put that `.git` there, it
 doesn't count, and the limit is the config's root. The adapter then looks for no
-other `.git` further up. In this check, the folder in which the search starts is
-the config's root, wherever you run the command. If you own only a package of a
-colleague's repository, the limit for a config in the package is therefore the
-package. If a run would change another file of that repository, the error says
-why the repository doesn't count.
+other `.git` further up. If a run would change a file that is in the repository of
+that `.git` but outside the config's root, the error says why the repository
+doesn't count. In this check, the folder in which the search starts is the
+config's root, wherever you run the command.
+
+For example, if you own only a package of a colleague's repository, the limit for
+a config in the package is the package. The limit is also the config's root if the
+project belongs to someone else, who put the `.git` into a folder of yours or of
+`root` above the project.
 
 If your setup is already installed through a link out of the repository,
 `install` and `status` give a warning, and the adapter refuses the next change to
@@ -145,6 +153,7 @@ into a shared folder above yours, such as `/tmp`. When the commands and the hook
 find a file by searching upwards, they therefore use it only if it belongs to one
 of these users:
 
+- On Linux, the user who runs the command or the agent
 - The owner of the folder in which the search starts, which is the folder where
   you run the command or where the agent works
 - The owner of your home directory
@@ -154,6 +163,12 @@ The same rule applies to `.agents`, to the folder that contains `.agents`, and,
 for a symbolic link, to its target, to the folder that contains the target, and
 to each further link on the way. It also applies to a `.git`: the search passes
 over a `.git` that breaks the rule, and doesn't end there.
+
+The rule is stricter where a config or a `.git` decides which files a command
+changes. The owner of the folder in which the search starts then counts only if
+they also own the folder that contains the `.agents` or the `.git`. If someone's
+project is in a folder of yours, or in `/tmp`, they therefore can't put a config
+or a `.git` there that makes a command change your files above the project.
 
 If the file found by the search breaks the rule, a command stops with an error. A
 hook command runs no hooks, allows the agent's action, and prints the reason,
@@ -183,6 +198,12 @@ If the refused file is above your own project, and the project isn't in a git
 repository, create an empty `.agents` folder in the project. The search then
 ends there.
 
+On macOS, the commands and the hooks can't see which user runs them. If your home
+directory doesn't belong to you, they can therefore refuse your own files. The
+same can happen on Linux if `/proc` isn't available, or if you run them as
+`nobody`. Linux also shows `nobody` as the owner of each file whose real owner it
+doesn't know, so the commands and the hooks can't tell those files from yours.
+
 On Windows, the commands and the hooks can't see a file's owner. They refuse only
 a file in the root folder of a drive or a network share, such as one in
 `C:\.agents`, unless you work in that root folder itself.
@@ -197,7 +218,7 @@ The config and a manifest take these keys:
 | `name` | The tool's name. The region markers are `<!-- <name>:harness -->`. |
 | `harnesses` | `"all"` (default), or ids in order of preference. The earliest writes a file shared by several harnesses. In the config, the ids are [the list of agents](#the-list-of-agents) used by the project. In a tool's manifest, they are the harnesses supported by the tool. |
 | `adapter` | The command run by bridged and dispatched hooks (default `agent-harness-adapter`), for example an absolute path. |
-| `record`, `declined` | Paths under the scope's root (defaults `.<name>/harness.toml`, `.<name>/harness.local.toml` at local scope, and `.<name>/config.toml`). In a project's config, `record` [can't be outside the repository](#what-a-projects-config-can-change). |
+| `record`, `declined` | Paths under the scope's root (defaults `.<name>/harness.toml`, `.<name>/harness.local.toml` at local scope, and `.<name>/config.toml`). In a project's config, `record` [can't be outside the repository](#what-a-projects-config-can-change), and `disable` and `enable` refuse to change a `declined` file outside it. |
 | `instructions` | Text placed between the tool's markers in each harness's instructions file, or `{ from = "<file>" }`, a source. |
 | `skills` | Each `dir` (a skill directory: its `SKILL.md` as it is, and every other file in it but the hidden ones), or `name`, `description`, `body`, and `files` (path → text). Or `{ from = "<dir>" }`, every skill directory in it. With `dir`, `from`, or `{ file = "…" }` in `files`, the copy of a file that you can execute is [executable too](/agent-harness-adapter/write-once/skills/#what-each-agent-gets). |
 | `hooks` | Each `event`, then `run` (bridged) or `command` (a template), `tools` or `tool_name`, `timeout` (seconds), `async` or `async_rewake`, `commands` (harness → template), and `owned`. Or `{ from = "<hooks file>" }`. |
@@ -216,18 +237,22 @@ refuses to copy a text into the file that the text comes from. If your
 instructions are in a file that an agent loads, such as `AGENTS.md` or
 `CLAUDE.md`, write `from` instead of `file`, as in `{ from = "AGENTS.md" }`.
 
+Give each skill, MCP server, subagent, and command a name that no other item of
+its kind has. If you declare several items of one kind with the same name, an
+`install` uses only the last of them, and warns if they differ.
+
 The adapter reads an item given as `{ from = "<path>" }` from that source.
 It writes nothing for an agent that loads the source where it is
 (`shared … (…, in place)`).
 
 The adapter points Claude Code, OpenCode, and Kilo Code at an instructions
-source under the root, at the project and user scopes. OpenCode and Kilo Code
-get a copy instead when the source's path contains one of the characters
-`*?[]{}!()\`. At the project scope, the adapter also points Gemini CLI and Qwen
-Code at an instructions source that is a file at the root and isn't one of
-their default context files. An agent that already loads another agent's copy of
-the instructions uses that copy instead, and gets your edits at the next
-`install`.
+source under the root, at the project and user scopes. Claude Code gets a copy
+instead when the source's path contains a space or a `#`. OpenCode and Kilo Code
+get a copy when the path contains one of the characters `*?[]{}!()\`. At the
+project scope, the adapter also points Gemini CLI and Qwen Code at an instructions
+source that is a file at the root and isn't one of their default context files. An
+agent that already loads another agent's copy of the instructions uses that copy
+instead, and gets your edits at the next `install`.
 
 Every other agent and item gets a copy, except the hooks of a hooks file, which
 every agent runs through the adapter's dispatcher. The adapter leaves every

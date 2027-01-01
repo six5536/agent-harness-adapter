@@ -1,8 +1,13 @@
-//! The leftovers of a run (`KIT-30`): content written by the tool, as the
-//! record says, at a place where no installed harness of the tool writes it
-//! now. The module finds the leftovers, compares each with the record, plans
-//! their removal, and keeps in the record those that stay.
+//! The leftovers of a run: content written by the tool, as the record says, at
+//! a place where no installed harness of the tool writes it now. The module
+//! finds the leftovers, compares each with the record, plans their removal, and
+//! keeps in the record those that stay.
+//!
+//! What the harnesses write now decides what is a leftover, not what the record
+//! lists for another harness, because the tool dropped the content for that
+//! harness too.
 
+mod declined;
 mod fate;
 mod now;
 mod old;
@@ -14,6 +19,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use declined::{Holder, external_piece, holder, old_declined};
 pub(super) use fate::every_copy;
 use fate::{goes_with, is_removed_by, pieces};
 pub(super) use now::Now;
@@ -57,8 +63,11 @@ pub(super) enum Fate {
     /// or an entry that the library reads there, or it was there before the
     /// tool.
     Used,
-    /// The piece stays, both in the file and in the record, until the harness
-    /// whose part covers this one has written its own copy.
+    /// The piece stays, both in the file and in the record, until another
+    /// harness has written its own copy: the one whose part covers this one, or,
+    /// for a declined part, one that still needs the piece
+    /// ([`Leftover::holder`]). Also a declined external part that the tool can't
+    /// remove.
     Held,
     /// The piece is a member that matches the record, but a changed entry of
     /// the same copy needs the member, so the member stays as long as that
@@ -70,6 +79,10 @@ pub(super) enum Fate {
     Clean,
     /// Someone changed the piece.
     Changed,
+    /// The piece is of a declined part, and the library can't read or parse its
+    /// file. The piece stays, even in a forced run, so that the file doesn't
+    /// block the other parts. A piece of any other part is then [`Fate::Changed`].
+    Unread,
     /// The piece is at a place where the library removes no leftover, because
     /// the place can be the user's own.
     Outside(Limit),
@@ -109,6 +122,8 @@ enum What {
     Block,
     /// An entry of a merge part.
     Entry(Entry),
+    /// The whole external part.
+    External,
 }
 
 /// One recorded piece of a part.
@@ -130,6 +145,11 @@ pub(super) struct Leftover {
     pub(super) part: String,
     /// Whether the harness's profile has the part.
     pub(super) declared: bool,
+    /// Whether the user declined the part for the harness.
+    pub(super) declined: bool,
+    /// The harness that needs the pieces of a declined part that are
+    /// [`Fate::Held`].
+    holder: Option<Holder>,
     /// Whether the harness's own part is at the copy's place now.
     pub(super) here: bool,
     /// Whether the run forces the part, and so also removes the pieces that
@@ -154,7 +174,6 @@ impl Leftover {
     /// alone doesn't say which entry it is. The value of any other entry, and of
     /// each entry of a raw part, can contain a secret, so the result leaves it
     /// out.
-    // sokf-implements: KIT-30_AC-12
     fn whole_place(&self, run: &Run, piece: &Piece) -> String {
         let place = self.place(piece);
         let (What::Entry(entry), Some(value)) = (&piece.what, &piece.value) else {
@@ -209,7 +228,6 @@ impl Leftover {
     }
 
     /// The warnings about the pieces behind a link that leads to a new place.
-    // sokf-implements: KIT-30_AC-21
     fn behind_warnings(&self, run: &Run) -> Vec<String> {
         let id = run.members[self.member].harness.id();
         let (part, at) = (&self.part, &self.copy.location);
@@ -297,8 +315,8 @@ pub(super) fn leftovers(
     for (i, m) in run.members.iter().enumerate() {
         let recorded = run.record.harnesses.get(&m.table).into_iter().flatten();
         for (name, value) in recorded {
-            // sokf-implements: KIT-30_AC-15
-            if m.refused.contains(name) {
+            let declined = m.declines(name);
+            if declined && !m.named {
                 continue;
             }
             let part = m.profile.part(name);
@@ -312,7 +330,7 @@ pub(super) fn leftovers(
             let held = whose == For::Install && e.is_some_and(|e| !is_covered(run, examined, e));
             for copy in copies {
                 let here = e.is_some_and(|e| {
-                    e.state != State::Shared
+                    !matches!(e.state, State::Shared | State::Skipped)
                         && e.part.kind.copy_kind() == copy.kind
                         && run.same_place(&copy.location, &e.path)
                 });
@@ -321,13 +339,24 @@ pub(super) fn leftovers(
                     part: name.clone(),
                     declared: part.is_some(),
                     here,
-                    forced: forced(i, name, here),
+                    declined,
+                    holder: None,
+                    // An install forces only parts that aren't declined.
+                    forced: forced(i, name, here) && !(declined && whose == For::Install),
                     pieces: Vec::new(),
                     copy,
                 };
                 if left.copy.kind == CopyKind::External {
-                    let stays = part.is_some_and(|p| p.kind.copy_kind() == CopyKind::External);
-                    // sokf-implements: KIT-30_AC-13
+                    let part = part.filter(|p| p.kind.copy_kind() == CopyKind::External);
+                    if let Some(part) = part.filter(|_| declined) {
+                        let (piece, warning) =
+                            external_piece(run, m, part, &left.copy.value, whose);
+                        left.pieces.push(piece);
+                        out.list.push(left);
+                        out.warnings.extend(warning);
+                        continue;
+                    }
+                    let stays = part.is_some();
                     if m.named && !stays {
                         out.warnings.push(external_warning(
                             m.harness.id(),
@@ -338,6 +367,9 @@ pub(super) fn leftovers(
                     continue;
                 }
                 left.pieces = pieces(run, m, &now, name, &left.copy, held);
+                if declined && let Some(h) = holder(run, examined, m, name, &left.copy.location) {
+                    left.hold(&h);
+                }
                 if let Some(e) = e.filter(|_| left.here) {
                     let changes = match (e.state, whose) {
                         (State::Edited, _) => left.forced,
@@ -375,9 +407,17 @@ pub(super) fn leftovers(
 /// The recorded copies of the part `name` of `m`, as [`copies`] gives them.
 /// When the profile of `m` doesn't have the part and [`copies`] gives none, the
 /// result is what [`old_block`] and [`old_hooks`] assume for a record of a
-/// version up to 0.7.1. `value` is the part's recorded value.
+/// version up to 0.7.1. For a declined part, the result is instead what
+/// [`old_declined`] assumes. `value` is the part's recorded value.
 fn copies_of(run: &Run, m: &Member, name: &str, value: &Recorded) -> Vec<PartCopy> {
     let part = m.profile.part(name);
+    if let Some(part) = part.filter(|_| m.declines(name)) {
+        let mut copies = copies(run, &m.table, name, value, None);
+        if copies.is_empty() {
+            copies.extend(old_declined(run, part, value));
+        }
+        return copies;
+    }
     let mut copies = copies(run, &m.table, name, value, part);
     if part.is_none() && copies.is_empty() {
         copies.extend(old_block(run, m, name, value));
@@ -441,7 +481,6 @@ pub(super) fn copies(
 /// `false` only for a shared part when the harness that writes it isn't
 /// named and its part is absent, because this run then doesn't write the
 /// part.
-// sokf-implements: KIT-19_AC-6
 fn is_covered(run: &Run, examined: &[Examined<'_>], e: &Examined<'_>) -> bool {
     let (State::Shared, Some(by)) = (e.state, &e.by) else {
         return true;
@@ -498,9 +537,9 @@ pub(super) fn edited_warning(harness: &str, place: &str, part: &str, here: bool)
 /// The warning that something of the part `name` of `m` might be left, for a
 /// record of a version up to 0.7.1, which doesn't say what. `e` is the part
 /// as examined, or `None` when the tool no longer declares it, and `copies`
-/// are its recorded copies. [`lost_warnings`] gives the warnings about the
+/// are its recorded copies. A declined part counts as one that the tool no
+/// longer declares. [`lost_warnings`] gives the warnings about the
 /// declared merge parts.
-// sokf-implements: KIT-30_AC-10
 fn old_warning(
     run: &Run,
     m: &Member,
@@ -509,7 +548,7 @@ fn old_warning(
     copies: &[PartCopy],
 ) -> Option<String> {
     let id = m.harness.id();
-    if let Some(e) = e {
+    if let Some(e) = e.filter(|e| e.state != State::Skipped) {
         // When a copy replaces a reference written by a version up to 0.7.1,
         // the library removes only the entry with the source, so other
         // entries of the tool might be left.
@@ -532,15 +571,19 @@ fn old_warning(
         Some(usual_part(run, m, item)?.location())
     });
     let place = place.map(|p| format!(" in {p}")).unwrap_or_default();
+    let why = if m.declines(name) {
+        "although the part is declined, as"
+    } else {
+        "as the tool no longer declares it and"
+    };
     Some(format!(
-        "{id}: {name} may be left{place}, as the tool no longer declares it and its record is from an older version"
+        "{id}: {name} may be left{place}, {why} its record is from an older version"
     ))
 }
 
 /// The warning that an earlier copy, `left`, of the shared part `e` is still
 /// there. `m`, the harness of `e`, isn't named, so this run leaves the copy.
 /// `None` when nothing of the copy matches the record.
-// sokf-implements: KIT-19_AC-10
 fn covered_warning(m: &Member, e: &Examined<'_>, left: &Leftover) -> Option<String> {
     let by =
         e.by.as_ref()
@@ -594,20 +637,20 @@ impl Leftovers {
             .any(|l| l.pieces.iter().any(|p| is_it(l, p)))
     }
 
-    /// Whether the run leaves any piece because someone changed it.
+    /// Whether the run leaves any piece because someone changed it, or because
+    /// the library can't read its file.
     pub(super) fn leaves_changed(&self) -> bool {
-        self.list.iter().any(|l| !l.forced && l.has(Fate::Changed))
+        let stays = |l: &Leftover| (!l.forced && l.has(Fate::Changed)) || l.has(Fate::Unread);
+        self.list.iter().any(stays)
     }
 
     /// Every warning: those that don't depend on whether a part is forced,
     /// and those about each leftover that stays because someone changed it,
     /// because it has the only text of the source of the instructions, because
     /// it is at a place where the library removes none, because it is behind a
-    /// link that leads to a new place, or because the record doesn't show that
-    /// the library created it.
-    // sokf-implements: KIT-30_AC-4
-    // sokf-implements: KIT-30_AC-12
-    // sokf-implements: KIT-30_AC-23
+    /// link that leads to a new place, because the record doesn't show that the
+    /// library created it, because the library can't read its file, or because
+    /// another harness needs it.
     pub(super) fn warnings(&self, run: &Run, whose: For) -> Vec<String> {
         let mut out = self.warnings.clone();
         for l in &self.list {
@@ -615,6 +658,7 @@ impl Leftovers {
             let part = &l.part;
             out.extend(l.behind_warnings(run));
             out.extend(l.old_file_warnings(id));
+            out.extend(l.declined_warnings(id, whose == For::Uninstall));
             for piece in &l.pieces {
                 let place = fs::one_line(&l.place(piece));
                 if piece.fate == Fate::Changed && !l.forced {
@@ -626,8 +670,8 @@ impl Leftovers {
                             );
                             changed_warning(id, &place, part, &remedy)
                         }
-                        For::Install => edited_warning(id, &place, part, false),
-                        For::Uninstall => changed_warning(
+                        For::Install if !l.declined => edited_warning(id, &place, part, false),
+                        _ => changed_warning(
                             id,
                             &place,
                             part,
@@ -662,11 +706,6 @@ impl Leftovers {
     /// each such member. Leaves a block with the only text of the source of the
     /// instructions, even in a part that the run forces. Returns each file that
     /// stays after the removal of a link to it.
-    // sokf-implements: KIT-30_AC-1
-    // sokf-implements: KIT-30_AC-2
-    // sokf-implements: KIT-30_AC-5
-    // sokf-implements: KIT-30_AC-7
-    // sokf-implements: KIT-30_AC-14
     pub(super) fn plan(&self, run: &Run, plan: &mut Plan) -> Result<Vec<Unlinked>> {
         let mut unlinked = Vec::new();
         for l in &self.list {
@@ -687,6 +726,12 @@ impl Leftovers {
                         }));
                     }
                     What::Block => remove_block(plan, &run.markers, path)?,
+                    What::External => {
+                        let part = run.members[l.member].profile.part(&l.part);
+                        if let Some(Kind::External(ext)) = part.map(|p| &p.kind) {
+                            plan.removals.push(ext.clone());
+                        }
+                    }
                     What::Entry(entry) => {
                         ops.push(entry.removal(piece.value.as_ref().unwrap_or(&Value::Null)));
                     }

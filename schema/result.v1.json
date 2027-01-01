@@ -148,7 +148,7 @@
           "type": "string"
         },
         "in_place": {
-          "description": "Whether the shared part is in place: its harness loads the item's\nsource, `path`, where it is. The JSON leaves it out when it is false.",
+          "description": "Whether the shared part is in place: its harness always loads the item's\nsource, `path`, where it is, so the library writes nothing for it. The\nJSON leaves it out when it is false.",
           "type": "boolean"
         }
       },
@@ -162,7 +162,7 @@
       "description": "The state of a part.",
       "oneOf": [
         {
-          "description": "Declined by the user.",
+          "description": "Declined by the user. When an install would remove something that the\ntool wrote for the part, the part is stale instead.",
           "type": "string",
           "const": "skipped"
         },

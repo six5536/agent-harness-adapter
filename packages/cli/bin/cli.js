@@ -6,7 +6,7 @@
 // to end, waits until the binary has ended, and then ends as `endAs` describes.
 
 const { spawn } = require("node:child_process");
-const { resolveBinary, exitCode, commandName } = require("../lib/binary");
+const { resolveBinary, exitCode, commandName, t } = require("../lib/binary");
 
 // On Windows, a process can't send a signal to another process, and the console
 // sends Ctrl+C to the binary itself.
@@ -28,9 +28,8 @@ function passOn(signal) {
   child.kill(signal);
 }
 
-// sokf-implements: six5536/rust-cli-npm:#clinpm-1_ac-7
 function failToRun(err) {
-  process.stderr.write(`failed to run ${commandName()}: ${err.message}\n`);
+  process.stderr.write(`${t("noStart", { command: commandName(), reason: err.message })}\n`);
   process.exit(1);
 }
 
@@ -58,7 +57,6 @@ for (const signal of SIGNALS) {
   process.on(signal, passOn);
 }
 
-// sokf-implements: six5536/rust-cli-npm:#clinpm-1_ac-1
 try {
   child = spawn(binary, process.argv.slice(2), { stdio: "inherit" });
 } catch (err) {

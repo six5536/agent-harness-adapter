@@ -28,11 +28,13 @@ import {
   walkTree,
   writeArchive,
 } from "./archive.mts";
+import { failureCause } from "../../../.config/mise/scripts/lib/failure-cause.mts";
 import { testEnv } from "../../../.config/mise/scripts/lib/test-env.mts";
-import { type Context, runCommand } from "./cache-s3.mts";
-// The import of the shared environment of a test's child processes takes the file past the limit of 10 imports.
+// The imports of project-core's modules take the file past the limit of 10 imports.
 // oxlint-disable-next-line import/max-dependencies
+import { type Context, runCommand } from "./cache-s3.mts";
 import { snapshot, toolsTree } from "./test-tree.mts";
+import { t as text } from "./texts.mts";
 
 const roots: string[] = [];
 const lines: string[] = [];
@@ -96,7 +98,6 @@ test("the walk of a tree finds its links without following any, and lists every 
   assert.equal(entries[0], ".tools");
 });
 
-// sokf-tests: six5536/ci-cache-s3:#cache-3_ac-2
 test("a save whose tar fails midway leaves the tree as it was, and names the failure", async () => {
   const context = scratch();
   toolsTree(context.home);
@@ -118,7 +119,8 @@ test("a save whose tar fails midway leaves the tree as it was, and names the fai
     [".tools"],
     join(context.temp, "t.tar.zst"),
   );
-  assert.match(failed ?? "", /exit 2/u);
+  const reason = failureCause({ signal: null, status: 2 });
+  assert.equal(failed, text("commandFailed", { command: "/usr/bin/tar", reason }));
   assert.deepEqual(snapshot(tools, context), before);
 });
 
@@ -127,7 +129,7 @@ const hasZstd = spawnSync("zstd", ["--version"], { env: scratch().env }).status 
 // This round trip decides whether the archives of a platform are exact. archivesExact turns
 // on the save for Windows only after this test passes in a full run of CI, because no
 // developer's machine runs the test on Windows.
-// sokf-tests: six5536/ci-cache-s3:#cache-3_ac-1
+// sokf-tests: six5536/ci-cache-s3:#st-2
 test(
   "an archive restores a tree with junctions, links, links that lead nowhere, nested node_modules, a long path, and modes exactly",
   { skip: hasZstd ? false : "no zstd on the PATH" },
@@ -254,6 +256,30 @@ test("a program that doesn't start fails its side of the pipe with its error", a
   assert.equal(second.status, 0);
 });
 
+test(
+  "a save whose tar and zstd end on a signal gives the signal of each",
+  { skip: process.platform === "win32" ? "Windows has no signals" : false },
+  async () => {
+    const context = scratch();
+    mkdirSync(join(context.home, ".tools"));
+    const killed = ["-e", "process.kill(process.pid, 'SIGKILL')"];
+    context.pipe = (from, to) =>
+      runPipe(
+        { ...from, command: process.execPath, args: killed },
+        { ...to, command: process.execPath, args: killed },
+      );
+    const archive = join(context.temp, "t.tar.zst");
+    const reason = failureCause({ signal: "SIGKILL", status: null });
+    const failures = ["/usr/bin/tar", "zstd"].map((command) =>
+      text("commandFailed", { command, reason }),
+    );
+    assert.equal(
+      await writeArchive(context, context.home, [".tools"], archive),
+      failures.join("; "),
+    );
+  },
+);
+
 // A manifest of the entries, as treeManifest writes one.
 const manifest = (...entries: object[]): string =>
   entries.map((entry) => `${JSON.stringify(entry)}\n`).join("");
@@ -329,7 +355,8 @@ test("a record of the links that isn't JSON fails the restore of the archive wit
     ]);
   writeFileSync(join(context.home, ".ci-cache-s3-links.json"), "{ broken");
   const failed = await readArchive(context, context.home, join(context.temp, "a.tar.zst"));
-  assert.match(failed ?? "", /\.ci-cache-s3-links\.json isn't JSON/u);
+  const message = text("linksNotJson", { file: ".ci-cache-s3-links.json", reason: "" });
+  assert.ok(failed?.startsWith(message) === true, String(failed));
   assert.equal(existsSync(join(context.home, ".ci-cache-s3-links.json")), false);
 });
 
@@ -342,6 +369,6 @@ test("an extraction that fails late leaves no record of the links behind", async
     ]);
   writeFileSync(join(context.home, ".ci-cache-s3-links.json"), "[]");
   const failed = await readArchive(context, context.home, join(context.temp, "a.tar.zst"));
-  assert.match(failed ?? "", /corrupt frame/u);
+  assert.equal(failed, text("commandFailed", { command: "zstd", reason: "corrupt frame" }));
   assert.equal(existsSync(join(context.home, ".ci-cache-s3-links.json")), false);
 });

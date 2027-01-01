@@ -483,7 +483,6 @@ macro_rules! with_items {
     };
 }
 
-// sokf:begin items
 with_items! {
     /// The instructions block, placed by the library between the tool's
     /// markers in the file read by each harness.
@@ -514,7 +513,6 @@ with_items! {
     /// Raw parts for one harness.
     parts: Vec<PartFile>,
 }
-// sokf:end items
 
 /// The scope tables.
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]

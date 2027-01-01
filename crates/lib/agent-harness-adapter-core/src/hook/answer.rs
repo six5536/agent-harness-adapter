@@ -12,14 +12,12 @@ use crate::{
     hook::Event,
 };
 
-// sokf:begin answer
 /// What a hook decides. Each harness renders it in the harness's own form
 /// (`Harness::answer`).
 ///
 /// As JSON, an answer is `{"answer": "allow", "stderr"?}`,
 /// `{"answer": "deny", "reason"}`, `{"answer": "continue", "reason"}`, or
 /// `{"answer": "context", "text"}`.
-// sokf-implements: KIT-11_AC-4
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "answer", rename_all = "lowercase")]
@@ -85,7 +83,6 @@ pub struct Output {
     /// The exit code.
     pub exit: u8,
 }
-// sokf:end answer
 
 impl Output {
     /// An output with `value` as compact JSON on stdout, and the exit code 0.
@@ -122,7 +119,6 @@ impl Output {
 /// For a failure, or for an answer that the harness can't express for
 /// `event`, it writes `error: <message>` on stderr and nothing on stdout,
 /// and returns 1.
-// sokf-implements: KIT-11_AC-5
 pub fn emit<E: Display>(
     harness: &dyn Harness,
     event: Event,

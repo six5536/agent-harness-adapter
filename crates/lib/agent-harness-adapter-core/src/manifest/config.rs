@@ -1,4 +1,4 @@
-//! The config (`AHA-7`): a setup's manifest at its default place,
+//! The config: a setup's manifest at its default place,
 //! `.agents/agent-harness-adapter.toml` or
 //! `.agents/agent-harness-adapter.json`, under the project's root, or under
 //! the home directory at the user scope. The CLI and the bindings find the
@@ -20,7 +20,6 @@ pub const CONFIG_DIR: &str = ".agents";
 /// The config's file name without its extension.
 pub const CONFIG_NAME: &str = "agent-harness-adapter";
 
-// sokf:begin find-config
 /// A config found: its path, and the root against which its paths resolve.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -57,11 +56,8 @@ impl Found {
 ///
 /// [`Error::File`] when one `.agents` contains both a `.toml` and a `.json`
 /// config, or when the search upwards finds a config that the library doesn't
-/// trust ([`why_untrusted`](super::why_untrusted)).
-// sokf-implements: AHA-7_AC-1
-// sokf-implements: AHA-7_AC-2
-// sokf-implements: AHA-7_AC-3
-// sokf-implements: AHA-7_AC-11
+/// trust ([`why_untrusted`](super::why_untrusted)), or one that the owner of
+/// `cwd` put into another user's folder.
 pub fn find_config(
     scope: Scope,
     root: Option<&Path>,
@@ -75,20 +71,27 @@ pub fn find_config(
     if let Some(root) = root {
         return at(&resolve_parents(root));
     }
-    search(cwd, &home, &|dir, path| {
-        trust::why_untrusted(cwd, Some(&home), dir, path)
-    })
+    search(
+        cwd,
+        &home,
+        &|dir, path| trust::why_untrusted(cwd, Some(&home), dir, path),
+        &|dir, path| trust::why_not_project(cwd, Some(&home), dir, path),
+    )
 }
-// sokf:end find-config
 
 /// The search of [`find_config`] from `cwd` upwards, with `distrust` as the
-/// check of a config and of a `.git`.
-// sokf-implements: AHA-7_AC-9
-fn search(cwd: &Path, home: &Path, distrust: &Distrust) -> Result<Option<Found>> {
+/// check of a `.git`, which only ends the search, and `refuse` as the check of a
+/// config, which makes its folder the project.
+fn search(
+    cwd: &Path,
+    home: &Path,
+    distrust: &Distrust,
+    refuse: &Distrust,
+) -> Result<Option<Found>> {
     for dir in dirs(cwd, Some(home), CONFIG_DIR, distrust) {
         let Some(found) = at(&dir)? else { continue };
         let path = found.path.strip_prefix(&dir).unwrap_or(&found.path);
-        return match distrust(&dir, path) {
+        return match refuse(&dir, path) {
             None => Ok(Some(found)),
             Some(why) => Err(Error::file(
                 found.path.display().to_string(),
@@ -103,7 +106,6 @@ fn search(cwd: &Path, home: &Path, distrust: &Distrust) -> Result<Option<Found>>
 
 /// Whether `file`, with every link resolved, is the config of the project at
 /// `root` at its default place.
-// sokf-implements: KIT-32_AC-9
 pub(super) fn is_config(file: &Path, root: &Path) -> bool {
     let base = root.join(CONFIG_DIR);
     place(file).is_some_and(|file| {
@@ -167,7 +169,7 @@ fn at(dir: &Path) -> Result<Option<Found>> {
     }
 }
 
-/// The standard sources at `scope`, read by a new config (`AHA-1_AC-11`):
+/// The standard sources at `scope`, read by a new config:
 /// each item's path, relative to the config's root, which is the project,
 /// or the home directory at the user scope.
 pub fn standard_sources(scope: Scope) -> [(Item, &'static str); 5] {
@@ -175,8 +177,7 @@ pub fn standard_sources(scope: Scope) -> [(Item, &'static str); 5] {
 }
 
 /// The text of a new config with the name `name` for `scope`, which reads
-/// every item from its standard source (`AHA-8_AC-1`).
-// sokf-implements: AHA-8_AC-1
+/// every item from its standard source.
 pub fn config_text(scope: Scope, name: &str) -> String {
     let [instructions, skills, hooks, mcp, agents] = standard_sources(scope).map(|(_, path)| path);
     format!(
@@ -214,7 +215,6 @@ mod tests {
         p
     }
 
-    // sokf-tests: AHA-7_AC-1
     #[test]
     fn found_upwards_until_the_repository() {
         let home = tmp("find");
@@ -273,8 +273,6 @@ mod tests {
         );
     }
 
-    // sokf-tests: AHA-7_AC-2
-    // sokf-tests: AHA-7_AC-3
     #[test]
     fn user_scope_and_two_configs() {
         let home = tmp("user");
@@ -294,7 +292,6 @@ mod tests {
         assert!(e.contains("two configs"), "{e}");
     }
 
-    // sokf-tests: AHA-8_AC-1
     #[test]
     fn the_new_config_names_the_standard_sources() {
         let t = config_text(Scope::Project, "agents");
@@ -323,8 +320,6 @@ mod tests {
         );
     }
 
-    // sokf-tests: AHA-7_AC-9
-    // sokf-tests: AHA-7_AC-10
     #[test]
     fn a_planted_config_is_refused() {
         let home = tmp("planted-home");
@@ -338,19 +333,23 @@ mod tests {
             if git {
                 fs::create_dir_all(shared.join(".git")).unwrap();
             }
-            let e = search(&work, &home, &planted).unwrap_err().to_string();
+            let e = search(&work, &home, &planted, &planted)
+                .unwrap_err()
+                .to_string();
             assert!(
                 e.starts_with(&config.display().to_string())
                     && e.contains("because planted")
                     && e.contains("--root"),
                 "{e}"
             );
-            let found = search(&work, &home, &|_, _| None).unwrap().unwrap();
+            let found = search(&work, &home, &|_, _| None, &|_, _| None)
+                .unwrap()
+                .unwrap();
             assert_eq!(found.root, shared);
         }
         // The user's own `.agents` ends the search before the planted one.
         fs::create_dir_all(work.join(CONFIG_DIR)).unwrap();
-        assert_eq!(search(&work, &home, &planted).unwrap(), None);
+        assert_eq!(search(&work, &home, &planted, &planted).unwrap(), None);
         fs::remove_dir_all(&shared).unwrap();
         fs::remove_dir_all(&home).unwrap();
     }

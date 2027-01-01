@@ -5,6 +5,7 @@ mod read;
 
 use std::{
     borrow::Cow,
+    collections::BTreeMap,
     fmt,
     path::{Path, PathBuf},
     str::FromStr,
@@ -21,7 +22,7 @@ use crate::{
         file::{DEFAULT_TIMEOUT, Entry},
     },
     integration::{
-        Agent, Background, Command, Hook, McpServer, Skill, Source, TextFile, TextOf,
+        Agent, Background, Command, Given, Hook, McpServer, Skill, Source, TextFile, TextOf,
         source::SourceFile,
     },
 };
@@ -29,9 +30,11 @@ use crate::{
 /// The command run by dispatch hooks when the integration gives none.
 pub const ADAPTER: &str = "agent-harness-adapter";
 
+/// What follows the adapter in the command of each dispatch hook.
+pub(crate) const DISPATCH: &str = " hook --hooks ";
+
 /// One kind of content in an integration. Each harness renders an item as
 /// one part at most, whose name is the item's name, such as `hooks`.
-// sokf-implements: KIT-17_AC-2
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -95,7 +98,6 @@ impl FromStr for Item {
 
 /// The place of a tool's block in a file that contains the blocks of several
 /// tools.
-// sokf-implements: KIT-26_AC-1
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -123,30 +125,35 @@ impl BlockOrder {
 
 /// What a tool installs into every harness, built with the methods below.
 /// Each harness reads it through the accessors and renders it into the
-/// harness's own files.
-// sokf-implements: KIT-17_AC-1
+/// harness's own files. Of several skills, MCP servers, agents, or commands
+/// with one name, an install uses only the last, and warns if they differ.
 #[derive(Debug, Clone, Default)]
 pub struct Integration {
     instructions: Option<String>,
-    skills: Vec<Skill>,
+    pub(super) skills: Vec<Skill>,
     hooks: Vec<Hook>,
     hook_match: Option<EntryMatch>,
-    mcp_servers: Vec<McpServer>,
+    pub(super) mcp_servers: Vec<McpServer>,
     allowed: Vec<String>,
     mcp_tools: Vec<(String, String)>,
     denied: Vec<String>,
-    agents: Vec<Agent>,
-    commands: Vec<Command>,
+    pub(super) agents: Vec<Agent>,
+    pub(super) commands: Vec<Command>,
     parts: Vec<(String, Part)>,
     sources: Vec<Source>,
-    /// The files from which the skills and the agents were read.
+    /// The names of the MCP servers, the skills, and the agents in the source of
+    /// each.
+    source_names: BTreeMap<Item, Vec<String>>,
+    /// The command of each hook in the source of the hooks, with its event.
+    source_hooks: Vec<(Event, String)>,
+    /// What [`Integration::source_files`] gives.
     source_files: Vec<SourceFile>,
     /// The documents in the source of the agents.
     documents: Vec<SourceFile>,
     /// The files from which the items and the raw parts took their texts.
     text_files: Vec<TextFile>,
     missing: Vec<Source>,
-    warnings: Vec<String>,
+    pub(super) warnings: Vec<String>,
     adapter: Option<String>,
     order: BlockOrder,
     /// The hooks file, and the hooks that dispatch its entries.
@@ -169,10 +176,8 @@ struct Dispatched {
 
 /// The hooks that dispatch the entries of `file`: for each event, one hook for
 /// all the ordinary entries, if the event has any, and one for each background
-/// entry.
-// sokf-implements: KIT-24_AC-2
-// sokf-implements: KIT-24_AC-8
-// sokf-implements: KIT-24_AC-9
+/// entry. Its command finds the entry by its place in the file, not by the
+/// entry's command, so that a change of that command needs no new install.
 fn dispatched(file: &HooksFile) -> Vec<Dispatched> {
     let seconds = |e: &Entry| e.timeout.unwrap_or(DEFAULT_TIMEOUT);
     let mut out = Vec::new();
@@ -293,10 +298,9 @@ impl Integration {
     }
 
     /// The integration with its blocks in the order `order` among the
-    /// blocks of other tools in a file (`KIT-26`). [`BlockOrder::Last`] puts
+    /// blocks of other tools in a file. [`BlockOrder::Last`] puts
     /// them after the blocks of every other tool. The order changes where a
     /// block is, never what it contains.
-    // sokf-implements: KIT-26_AC-1
     #[must_use]
     pub fn block_order(mut self, order: BlockOrder) -> Self {
         self.order = order;
@@ -320,11 +324,37 @@ impl Integration {
 
     /// The source from which the integration read `item`, if it read the
     /// item from a source.
+    ///
+    /// A harness that loads the source where it is gets no item that the tool
+    /// declares beside the source, such as with [`Integration::hook`] after
+    /// [`Integration::hooks_from`]. An install and a status then give a warning.
     pub fn source(&self, item: Item) -> Option<&Source> {
         self.sources.iter().find(|s| s.item == item)
     }
 
-    /// The files from which the skills and the agents were read.
+    /// Whether the source of `item`, which is the MCP servers, the skills, or
+    /// the agents, has an item with the name `name`. `false` for an item that
+    /// the tool declares itself, or that comes from an earlier source.
+    pub(crate) fn is_in_source(&self, item: Item, name: &str) -> bool {
+        self.count_in_source(item, name) > 0
+    }
+
+    /// How many items with the name `name` the source of `item` has, as
+    /// [`Integration::is_in_source`] counts them.
+    pub(super) fn count_in_source(&self, item: Item, name: &str) -> usize {
+        let names = self.source_names.get(&item).into_iter().flatten();
+        names.filter(|n| *n == name).count()
+    }
+
+    /// Whether the source of the hooks has a hook with the command `command` at
+    /// `event`, such as the tool's own hook from before the file was the source.
+    pub(crate) fn has_hook_in_source(&self, event: Event, command: &str) -> bool {
+        let mut hooks = self.source_hooks.iter();
+        hooks.any(|(e, c)| *e == event && c == command)
+    }
+
+    /// The files of the skills and the agents in the sources, also of those
+    /// that an install doesn't use ([`SourceFile::is_used`]).
     pub(crate) fn source_files(&self) -> &[SourceFile] {
         &self.source_files
     }
@@ -349,7 +379,6 @@ impl Integration {
     /// file part, in its file `rel`. A raw part can have the name of an item
     /// that the harness doesn't render, and then contains only its own texts,
     /// not those of the item.
-    // sokf-implements: KIT-32_AC-12
     pub(crate) fn text_files(
         &self,
         harness: &str,
@@ -378,6 +407,14 @@ impl Integration {
         self.text_files.iter().filter_map(TextFile::as_source_file)
     }
 
+    /// The path of each file whose text the setup gives, other than the manifest
+    /// and the files of a source, as the setup gives it, with its links.
+    pub(crate) fn given_paths(&self) -> impl Iterator<Item = &Path> {
+        let is_given = |f: &&TextFile| matches!(f.given, Given::File(_) | Given::Skill(_));
+        let files = self.text_files.iter().filter(is_given);
+        files.map(|file| file.path.as_path())
+    }
+
     /// The files from which the hooks come: the hooks file, and the manifest
     /// for the hooks that it gives inline.
     pub(crate) fn hook_files(&self) -> impl Iterator<Item = &Path> {
@@ -387,19 +424,19 @@ impl Integration {
         inline.map(|file| file.path.as_path()).chain(file)
     }
 
-    /// The sources that didn't exist (`KIT-17_AC-8`).
+    /// The sources that didn't exist.
     pub fn missing(&self) -> &[Source] {
         &self.missing
     }
 
     /// The warnings about what the sources contain, such as hooks that the
-    /// library doesn't run (`KIT-24_AC-7`).
+    /// library doesn't run.
     pub fn warnings(&self) -> &[String] {
         &self.warnings
     }
 
-    // sokf:begin resolve
-    /// The integration for `cx`, with the dispatch hooks of its hooks file.
+    /// The integration for `cx`, with the last item of each name, and with
+    /// the dispatch hooks of its hooks file.
     /// Each event with ordinary entries gets one,
     /// `<adapter> hook --hooks <path> {harness} {event}`. Each entry that runs
     /// in the background gets a separate one, whose command also ends in
@@ -407,10 +444,9 @@ impl Integration {
     /// as `~/…` at the user scope, or absolute when the file isn't under the
     /// root. A path with whitespace or a character with a special meaning in a
     /// shell is in double quotes.
-    // sokf-implements: KIT-24_AC-2
-    // sokf-implements: HAR-14_AC-6
     pub(crate) fn resolve(&self, cx: &Context) -> Integration {
         let mut out = self.clone();
+        out.keep_one_of_each_name(cx);
         let Some((file, dispatched)) = &self.dispatch else {
             return out;
         };
@@ -425,9 +461,9 @@ impl Integration {
         } else {
             path
         };
-        let owner = EntryMatch::Prefix(format!("{adapter} hook --hooks "));
+        let owner = EntryMatch::Prefix(format!("{adapter}{DISPATCH}"));
         for d in dispatched {
-            let command = format!("{adapter} hook --hooks {path} {{harness}} {{event}}");
+            let command = format!("{adapter}{DISPATCH}{path} {{harness}} {{event}}");
             let hook = match &d.entry {
                 None => Hook::new(d.event, command),
                 Some((kind, n, entry)) => {
@@ -443,7 +479,6 @@ impl Integration {
         }
         out
     }
-    // sokf:end resolve
 
     /// The integration without the hooks for which `leave_out` is true, which
     /// the result's [`Integration::left_out`] gives.
@@ -489,7 +524,7 @@ impl Integration {
     }
 
     /// An integration with the instructions alone, rendered by
-    /// `keep_instructions` (`KIT-27`). It contains the instructions block, or
+    /// `keep_instructions`. It contains the instructions block, or
     /// an empty block when `empty` is true and the integration has none, the
     /// instructions' source, and, when `raw` is true, the raw parts named
     /// `instructions`. It contains no other item, so that rendering it reads
@@ -550,8 +585,6 @@ impl Integration {
     /// When neither the hook nor the integration has a match and a command
     /// starts with a placeholder, because an empty prefix would match every
     /// entry.
-    // sokf-implements: KIT-11_AC-7
-    // sokf-implements: KIT-11_AC-8
     pub fn hook_owner(&self, hook: &Hook) -> Result<EntryMatch> {
         if let Some(m) = hook.owned_by().or(self.hook_match.as_ref()) {
             return Ok(m.clone());
@@ -641,7 +674,6 @@ mod tests {
         assert!("nope".parse::<Item>().is_err());
     }
 
-    // sokf-tests: KIT-26_AC-1
     #[test]
     fn a_block_order_is_installed_unless_set() {
         assert_eq!(
@@ -658,7 +690,6 @@ mod tests {
         );
     }
 
-    // sokf-tests: KIT-17_AC-1
     #[test]
     fn an_integration_holds_its_items_in_profile_order() {
         let items = Integration::new().items();
@@ -695,8 +726,6 @@ mod tests {
         assert_eq!(denied.allowed_commands(), [] as [String; 0]);
     }
 
-    // sokf-tests: KIT-11_AC-7
-    // sokf-tests: KIT-11_AC-8
     #[test]
     fn a_hook_is_owned_by_its_match_the_integrations_or_its_prefix() {
         let plain = Hook::new(Event::Stop, "t hook {harness} {event}");

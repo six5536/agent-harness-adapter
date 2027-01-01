@@ -32,16 +32,15 @@ pub type Result<T> = std::result::Result<T, Error>;
 
 /// Writes `text` to `out` as one line, escaped as [`one_line`] says, so that no
 /// path or name in it can add a line or change the terminal. Use it for every
-/// message of a command except an error, a hook's message, and the list of a
-/// migration's moves, whose lines `Plan::describe` escapes.
-// sokf-implements: AHA-3_AC-12
+/// message of a command except an error, the list of a migration's moves, whose
+/// lines `Plan::describe` escapes, and a hook's message, which can contain a
+/// command or an output of several lines.
 pub fn say(out: &mut impl Write, text: &str) -> Result<()> {
     writeln!(out, "{}", one_line(text))?;
     Ok(())
 }
 
 /// The message with each line escaped as [`one_line`] says.
-// sokf-implements: AHA-3_AC-12
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -99,7 +98,6 @@ mod tests {
         assert!(usage.source().is_none());
     }
 
-    // sokf-tests: AHA-3_AC-12
     #[test]
     fn a_refusal_with_a_list_keeps_only_its_own_line_breaks() {
         let e = Error::Listed {

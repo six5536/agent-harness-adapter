@@ -181,8 +181,6 @@ pub(crate) fn extract_toml(doc: &DocumentMut, op: &MergeOp) -> Result<Option<Val
 
 /// The file to write with `ops` merged into `existing`, or `None` when
 /// nothing changes. A new file contains only the tool's tables.
-// sokf-implements: KIT-2_AC-5
-// sokf-implements: KIT-10_AC-5
 pub(crate) fn render_toml_merge(
     existing: Option<&str>,
     ops: &[MergeOp],
@@ -236,8 +234,6 @@ mod tests {
         )
     }
 
-    // sokf-tests: KIT-2_AC-5
-    // sokf-tests: KIT-10_AC-5
     #[test]
     fn a_table_is_added_and_the_rest_kept() {
         let out = render_toml_merge(None, &[server("tool", "tool")], P)
@@ -274,7 +270,6 @@ mod tests {
         );
     }
 
-    // sokf-tests: KIT-10_AC-5
     #[test]
     fn a_changed_table_keeps_its_place_and_its_comments() {
         let existing = "# a\n[mcp_servers.tool]\n# b\ncommand = \"old\" # c\nold = 1\n\n[mcp_servers.tool.env]\n# d\nA = \"1\" # e\n\n[mcp_servers.other]\ncommand = \"x\"\n";
@@ -365,7 +360,6 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(128))]
 
-        // sokf-tests: KIT_P-11
         #[test]
         fn toml_merge_keeps_the_rest(text in arb_doc(), name in "[a-z]{1,6}") {
             let op = server(&format!("t{name}"), "tool");

@@ -8,16 +8,19 @@ zig = { version = "0.17.1", os = ["linux", "macos"] }
 
 [tasks."test:fast:launcher"]
 hide = true
-run = "node .config/mise/scripts/pack-tests.mts @six5536/rust-cli-npm packages/cli/test/*.test.js"
+run = "node .config/mise/scripts/test-tiers/pack-tests.mts @six5536/rust-cli-npm packages/cli/test/*.test.js"
 
 [tasks."test:fast:launcher-scripts"]
 hide = true
-run = "node .config/mise/scripts/pack-tests.mts @six5536/rust-cli-npm .config/mise/scripts/launcher-build.test.mts .config/mise/scripts/launcher-publish.test.mts .config/mise/scripts/launcher-smoke.test.mts .config/mise/scripts/lib/launcher-packages.test.mts"
+run = "node .config/mise/scripts/test-tiers/pack-tests.mts @six5536/rust-cli-npm .config/mise/scripts/launcher-build.test.mts .config/mise/scripts/launcher-clean.test.mts .config/mise/scripts/launcher-publish.test.mts .config/mise/scripts/launcher-smoke.test.mts .config/mise/scripts/launcher-version.test.mts .config/mise/scripts/lib/launcher-packages.test.mts"
+
+[tasks."clean:launcher"]
+hide = true
+run = "node .config/mise/scripts/launcher-clean.mts"
 
 [tasks."version:set:launcher"]
 hide = true
 # The version tasks of typescript and rust-cli-npm both rewrite the root lock file.
-# sokf-implements: six5536/rust-cli-npm:#clinpm-4_ac-3
 lock = "package-lock.json"
 usage = 'arg "<version>"'
 run = 'node .config/mise/scripts/launcher-version.mts set "${usage_version?}"'
@@ -34,7 +37,6 @@ run = "node .config/mise/scripts/launcher-smoke.mts"
 hide = true
 run = "node .config/mise/scripts/launcher-publish.mts"
 
-# sokf-implements: six5536/rust-cli-npm:#clinpm-2_ac-1
 [tasks."build:release:ubuntu:linux-x64"]
 hide = true
 run = "node .config/mise/scripts/launcher-build.mts x86_64-unknown-linux-musl linux-x64"

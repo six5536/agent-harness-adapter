@@ -230,6 +230,11 @@ A hook command that cannot start, fails, or runs past its timeout allows,
 with a note on stderr. A broken or missing `.agents/hooks.json` allows too.
 Your hook failing never blocks the agent.
 
+The one exception is an input from the agent that the adapter can't parse. Your
+hook can't check such a tool call or prompt, so the adapter
+[blocks it](/agent-harness-adapter/reference/hook-contract/#an-input-that-doesnt-parse)
+where a hook can block.
+
 ## As a tool
 
 A tool declares its hooks, and each hook runs one of the tool's commands.

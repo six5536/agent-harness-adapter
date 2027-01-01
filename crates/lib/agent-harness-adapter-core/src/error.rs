@@ -4,11 +4,9 @@ use std::{fmt, io, path::PathBuf};
 
 use crate::{fs::one_line, harness::Scope};
 
-// sokf:begin error
 /// The errors of the library. Every variant but [`Error::Io`],
 /// [`Error::Internal`], and [`Error::Unfinished`] is a refusal: `install`
 /// returns it before any write.
-// sokf-implements: KIT-16_AC-1
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Error {
@@ -72,14 +70,14 @@ pub enum Error {
     },
     /// Instructions handed over by a tool, not read from a source, that
     /// contain a marker line of a block, which would end the tool's block
-    /// early or start another block (`KIT-17_AC-12`).
+    /// early or start another block. The library refuses the text instead of
+    /// escaping the line, because it never changes a tool's words.
     MarkedInstructions {
         /// The marker line.
         line: String,
     },
     /// A text handed over by a tool, its instructions or a text to keep,
-    /// that leaves a code fence open, which would hide the blocks after it
-    /// (`KIT-17_AC-12`, `KIT-27_AC-7`).
+    /// that leaves a code fence open, which would hide the blocks after it.
     OpenFence {
         /// Which text: `the instructions` or `the text to keep`.
         text: String,
@@ -90,7 +88,6 @@ pub enum Error {
     /// `CLAUDE_CONFIG_DIR`, whose value is not an absolute path. The folder
     /// given by such a value depends on the directory in which the harness
     /// starts, which an install cannot know.
-    // sokf-implements: KIT-29_AC-5
     RelativeFolder {
         /// The variable.
         variable: String,
@@ -115,7 +112,7 @@ pub enum Error {
     },
     /// A file that a setup from a project's config would change, although a
     /// commit to the project's repository couldn't: a file outside the
-    /// repository, or one of git's own files (`KIT-32`).
+    /// repository, or one of git's own files.
     OutsideRepository {
         /// The file, relative to the config's root, or its whole path when it
         /// isn't below the root.
@@ -130,8 +127,7 @@ pub enum Error {
     },
     /// A file whose text a setup from a project's config would copy into the
     /// project, although a commit to the project's repository couldn't change
-    /// the file. The file can therefore be a private one of the user's
-    /// (`KIT-32`).
+    /// the file. The file can therefore be a private one of the user's.
     OutsideSource {
         /// The file, relative to the config's root, or its whole path when it
         /// isn't below the root.
@@ -146,7 +142,7 @@ pub enum Error {
     },
     /// A file into which a run would write the text that the setup takes from
     /// the same file, so that the write would add a second copy of the
-    /// text, or another frontmatter, to the file (`KIT-17_AC-18`).
+    /// text, or another frontmatter, to the file.
     OwnFile {
         /// The file, relative to the root, or its whole path when it isn't
         /// below the root.
@@ -159,10 +155,16 @@ pub enum Error {
         advice: String,
     },
     /// The refusal of a later step of an install that has already changed
-    /// files. Another install continues from there.
+    /// files, or any error of the install that follows the write of the declined
+    /// parts in [`Setup::disable`](crate::manifest::Setup::disable) and
+    /// [`Setup::enable`](crate::manifest::Setup::enable). Another install
+    /// continues from there.
     Unfinished(Box<Error>),
     /// A refusal from the tool's own [`ExternalPart`] or [`DeclinedStore`],
-    /// a refusal by [`follow`] of a request that it cannot serve, or a refusal
+    /// a refusal by [`follow`] of a request that it cannot serve, a refusal by
+    /// [`Setup::disable`](crate::manifest::Setup::disable) or
+    /// [`Setup::enable`](crate::manifest::Setup::enable) of a name that it
+    /// doesn't know or of a call without an installed harness, or a refusal
     /// of a variable that moves a harness's folder and whose value is not
     /// valid UTF-8.
     ///
@@ -180,7 +182,6 @@ pub enum Error {
     /// A bug, or an inconsistent integration or harness.
     Internal(String),
 }
-// sokf:end error
 
 impl Error {
     /// An [`Error::Io`] for `path` from an [`io::Error`].
@@ -203,7 +204,6 @@ impl Error {
     /// The error of an install that has already changed files when it meets
     /// `self`: a refusal in [`Error::Unfinished`], and any other error as it
     /// is.
-    // sokf-implements: KIT-6_AC-3
     #[must_use]
     pub fn unfinished(self) -> Self {
         match self {
@@ -309,7 +309,6 @@ pub type Result<T> = std::result::Result<T, Error>;
 mod tests {
     use super::*;
 
-    // sokf-tests: KIT-16_AC-1
     #[test]
     fn each_kind_displays_one_line() {
         let e = Error::io(
@@ -410,7 +409,6 @@ mod tests {
         }
     }
 
-    // sokf-tests: KIT-16_AC-1
     #[test]
     fn a_path_or_a_name_adds_no_line_to_an_error() {
         let odd = "a\nerror: b\u{1b}[2J";
@@ -427,7 +425,6 @@ mod tests {
         }
     }
 
-    // sokf-tests: KIT-17_AC-18
     #[test]
     fn a_text_from_its_own_file_gives_the_file_the_part_and_the_harness() {
         let e = Error::OwnFile {
@@ -442,7 +439,6 @@ mod tests {
         );
     }
 
-    // sokf-tests: KIT-32_AC-10
     #[test]
     fn a_refused_copy_gives_the_file_the_place_and_the_advice() {
         let e = Error::OutsideSource {

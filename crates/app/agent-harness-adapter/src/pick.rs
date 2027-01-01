@@ -1,6 +1,8 @@
 //! The question of an install when neither `--harness`, nor the config's
-//! list, nor the record says which harnesses the project uses (`AHA-8`). The
-//! user is asked only when there is a terminal.
+//! list, nor the record says which harnesses the project uses. The user is asked
+//! only when there is a terminal, and on stderr, so that stdout contains only the
+//! result. Every question of the command has an option that answers it, for a run
+//! without a terminal.
 
 use std::{
     io::IsTerminal,
@@ -22,8 +24,6 @@ pub fn interactive() -> bool {
 /// What an install of `setup` does when nothing says which harnesses the
 /// project uses: it installs into the harnesses that the user picks. Refuses
 /// when the command isn't `interactive`, and when the user picks nothing.
-// sokf-implements: AHA-8_AC-3
-// sokf-implements: AHA-8_AC-5
 pub fn pick(
     setup: &Setup,
     interactive: bool,
@@ -162,9 +162,7 @@ mod tests {
         }
     }
 
-    // sokf-tests: AHA-8_AC-3
-    // sokf-tests: AHA-8_AC-5
-    // sokf-tests: AHA-8_AC-7
+    // sokf-tests: stories-setup-owners#st-52
     #[test]
     fn the_answer_to_the_question_is_the_list() {
         let dir = std::env::temp_dir().join(format!("aha-pick-choose-{}", std::process::id()));

@@ -39,7 +39,6 @@ impl Effect {
     }
 }
 
-// sokf:begin rule-lists
 /// Where a harness's file has the ordered rules for a command. The harness
 /// reads the rules of the object first, and then those of the array.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,7 +78,6 @@ pub(crate) struct ArrayRules {
     /// The key of the member with the effect.
     pub(crate) effect: &'static str,
 }
-// sokf:end rule-lists
 
 fn strings(path: &[&str]) -> Vec<String> {
     path.iter().map(ToString::to_string).collect()
@@ -172,7 +170,6 @@ impl Rule {
 
     /// An op that removes the rule from the container `within`, but only while
     /// the file has the rule there with its effect.
-    // sokf-implements: KIT-22_AC-16
     pub(crate) fn removal(&self, within: In) -> Option<MergeOp> {
         let (path, value) = self.entry_in(within)?;
         Some(match within {
@@ -426,11 +423,6 @@ pub(crate) fn allowed_patterns<'a>(rules: &[&'a Rule]) -> BTreeSet<&'a str> {
 
 /// What a merge has to do for `rule` in `doc`. `allowed` has the patterns of
 /// all the allowed commands of the tool.
-// sokf-implements: KIT-10_AC-13
-// sokf-implements: KIT-10_AC-14
-// sokf-implements: KIT-10_AC-15
-// sokf-implements: KIT-10_AC-16
-// sokf-implements: KIT-10_AC-20
 pub(crate) fn change(doc: &Value, rule: &Rule, allowed: &BTreeSet<&str>) -> Change {
     let seen = sequence(doc, &rule.lists);
     if rule.effect == Effect::Allow {
@@ -487,7 +479,10 @@ fn last_base(seen: &[Seen], pattern: &str, allowed: &BTreeSet<&str>) -> Option<u
 
 /// The guards of `seen`, each with its index. The allowed command `pattern`
 /// must not undo them. They are the rules after the last base rule that ask
-/// about or deny some of the commands that `pattern` matches.
+/// about or deny some of the commands that `pattern` matches. A broader rule,
+/// such as `"mytool *": "ask"`, can be a guard, because its writer chose it for
+/// those commands. A rule for `*` can't, because `"*": "ask"` before the
+/// exceptions is the usual way to allow only some commands.
 fn guards<'a>(
     seen: &'a [Seen],
     pattern: &'a str,
@@ -552,7 +547,6 @@ fn allow_change(doc: &Value, rule: &Rule, seen: &[Seen], allowed: &BTreeSet<&str
 
 /// The rule of `doc` that keeps the allowed command `rule` from taking effect,
 /// or `None` when the command takes effect.
-// sokf-implements: HAR-10_AC-16
 pub(crate) fn obstacle(doc: &Value, rule: &Rule, allowed: &BTreeSet<&str>) -> Option<Seen> {
     let mut seen = sequence(doc, &rule.lists);
     if change(doc, rule, allowed) == Change::GivesWay
@@ -569,7 +563,6 @@ pub(crate) fn obstacle(doc: &Value, rule: &Rule, allowed: &BTreeSet<&str>) -> Op
 
 /// The rules of `doc` that undo the denied command `pattern`, because they are
 /// in a member after the one with the tool's rules.
-// sokf-implements: HAR-12_AC-8
 pub(crate) fn undoing(doc: &Value, lists: &Lists, pattern: &str) -> Vec<Seen> {
     let seen = sequence(doc, lists);
     let is_kept = |from: usize, by: &str| {
@@ -596,7 +589,6 @@ pub(crate) fn undoing(doc: &Value, lists: &Lists, pattern: &str) -> Vec<Seen> {
 /// patterns of all the tool's allowed commands. A guard doesn't count when
 /// another rule of the project already undoes it, or when a later rule protects
 /// its commands again.
-// sokf-implements: HAR-10_AC-15
 pub(crate) fn undone<'a>(
     user: &'a [Seen],
     all: &[Seen],
@@ -655,7 +647,6 @@ pub(crate) fn denial(doc: &Value, lists: &Lists, pattern: &str) -> Option<Seen> 
 
 /// The object of rules that means the same as the effect `value` in its place,
 /// or `None` when `value` isn't an effect.
-// sokf-implements: KIT-10_AC-17
 pub(super) fn as_object(value: &Value) -> Option<Value> {
     Effect::of(value)?;
     Some(Value::Object(Map::from_iter([("*".into(), value.clone())])))

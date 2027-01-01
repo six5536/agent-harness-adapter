@@ -1,28 +1,27 @@
-// Runs an npm script, such as typecheck, lint, test, or build, in each package of the
-// project's npm workspace that has the script, with `npm run <script> --workspaces
-// --if-present`, so that each package checks, tests, and builds itself with its own
-// settings.
-//
-// The packages are the folders that the `workspaces` field of the root package.json
-// matches and that contain a package.json. The script reads the field as npm's
-// @npmcli/map-workspaces does: as a list of patterns, or as the list `packages` of an
-// object. It ignores a leading ./ or / of a pattern. A pattern with an odd number of
-// leading ! leaves out the folders that it matches, unless a later positive pattern falls
-// within it.
-//
-// Where the project has no root package.json, or the field matches no package, the
-// script runs nothing and exits with 0, because npm fails with "No workspaces found!" in
-// such a project. Otherwise it exits with npm's exit code. npm inherits the environment,
-// such as the TEST_TIER of a test task.
+// Runs an npm script, such as lint or test, in each package of the project's npm workspace
+// that has the script, so that each package checks, tests, builds, and cleans itself with its
+// own settings.
 //
 // Usage: workspaces-run.mts <script>
+//
+// - The script finds the packages as npm's @npmcli/map-workspaces does. Rejected: `npm query
+//   .workspace`, because it finds no packages before `npm install`.
+// - Where the workspace has no package, the script exits with 0, because npm fails there with
+//   "No workspaces found!". Otherwise it exits with npm's exit code.
 
 import { existsSync, globSync, readFileSync, statSync } from "node:fs";
 import { basename, join, matchesGlob } from "node:path";
 import process from "node:process";
-import { runNpmTool } from "./lib/npm-tool.mts";
+import { catalogue } from "../lib/catalogue.mts";
+import { runNpmTool } from "../lib/npm-tool.mts";
 
-const usage = "usage: workspaces-run.mts <script>";
+export const t = catalogue({
+  usage: "usage: workspaces-run.mts <script>",
+  failed: "workspaces-run: {{reason}}",
+  notList:
+    "the workspaces field of {{file}} must be a list of paths and patterns, or an object with such a list in packages",
+  noNpm: "workspaces-run: npm didn't run: {{reason}}",
+});
 
 // The patterns of the `workspaces` field of the root package.json in the folder `root`,
 // or none where the file or the field is missing. npm reads the field as a list of paths
@@ -45,9 +44,7 @@ export function workspacePatterns(root: string): string[] {
       ? field.packages
       : field;
   if (!Array.isArray(workspaces) || !workspaces.every((item) => typeof item === "string")) {
-    throw new TypeError(
-      `the workspaces field of ${file} must be a list of paths and patterns, or an object with such a list in packages`,
-    );
+    throw new TypeError(t("notList", { file }));
   }
   return workspaces;
 }
@@ -82,7 +79,6 @@ export function workspaceGlobs(patterns: string[]): { include: string[]; exclude
 // The folders, relative to `root` and with / as the separator, that the patterns of the
 // workspace match, and that contain a package.json, sorted. The search skips each folder
 // named node_modules, as npm does.
-// sokf-implements: six5536/project-core:#tasks-12_ac-4
 export function workspacePackages(root: string): string[] {
   const { include, exclude } = workspaceGlobs(workspacePatterns(root));
   const folders = new Set(
@@ -102,10 +98,6 @@ export function workspacePackages(root: string): string[] {
     .toSorted();
 }
 
-// sokf-implements: six5536/project-core:#tasks-12_ac-1
-// sokf-implements: six5536/project-core:#tasks-12_ac-2
-// sokf-implements: six5536/project-core:#tasks-12_ac-3
-// sokf-implements: six5536/project-core:#tasks-12_ac-5
 // Runs the script, which runs npm in the folder `root` with the environment `env`.
 export function main(
   args: string[],
@@ -113,19 +105,20 @@ export function main(
   env: NodeJS.ProcessEnv = process.env,
 ): number {
   if (args.some((arg) => arg === "-h" || arg === "--help")) {
-    console.log(usage);
+    console.log(t("usage"));
     return 0;
   }
   const [script] = args;
   if (args.length !== 1 || script === "" || script.startsWith("-")) {
-    console.error(usage);
+    console.error(t("usage"));
     return 2;
   }
   let packages: string[];
   try {
     packages = workspacePackages(root);
   } catch (error) {
-    console.error(`workspaces-run: ${error instanceof Error ? error.message : String(error)}`);
+    const reason = error instanceof Error ? error.message : String(error);
+    console.error(t("failed", { reason }));
     return 1;
   }
   if (packages.length === 0) {
@@ -137,7 +130,7 @@ export function main(
     stdio: "inherit",
   });
   if (result.error !== undefined) {
-    console.error(`workspaces-run: npm didn't run: ${result.error.message}`);
+    console.error(t("noNpm", { reason: result.error.message }));
     return 1;
   }
   return result.status ?? 1;

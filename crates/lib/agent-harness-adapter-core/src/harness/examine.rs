@@ -174,7 +174,6 @@ impl Run {
     /// table by a version up to 0.7.1, when the install of the table's harness
     /// could have written that block over the other harness's. `None` also
     /// when the file has no block of the tool.
-    // sokf-implements: KIT-30_AC-17
     fn old_block_in(&self, table: &str, part: &Part, location: &str) -> Option<Vouching> {
         let name = part.name();
         if name != Item::Instructions.as_str() || !matches!(part.kind, Kind::Region { .. }) {
@@ -196,7 +195,6 @@ impl Run {
     /// file, when the table has no value for the instructions, or has the
     /// value of a block: that none of the entries there are the tool's. `None`
     /// when the record doesn't have the table.
-    // sokf-implements: KIT-30_AC-8
     fn no_entries_in(&self, table: &str, part: &Part, location: &str) -> Option<Vouching> {
         let is_merge = matches!(part.kind, Kind::Merge { .. });
         if !is_merge || part.name() != Item::Instructions.as_str() {
@@ -232,8 +230,6 @@ impl Run {
     /// files is there either. Also gives `None` for a merge part that isn't
     /// current and that the record doesn't list there, because nothing says
     /// which of the tool's entries the file contains.
-    // sokf-implements: KIT-7_AC-9
-    // sokf-implements: KIT-22_AC-14
     pub(super) fn recorded_copy(&self, e: &Examined<'_>) -> Option<PartCopy> {
         let is_there = |rel: &String| self.cx.path(&e.path).join(rel).exists();
         let has_none =
@@ -355,7 +351,6 @@ impl Run {
         };
         let at = self.cx.path(path);
         let place = |rel: &String| self.recorded_form(&resolved(&at.join(rel)));
-        // sokf-implements: KIT-30_AC-39
         let counts = |rel: &&String| !self.is_unproven_file(part.name(), path, rel);
         let rels = files.iter().map(|(rel, _)| rel).filter(counts);
         let ours: BTreeMap<_, _> = rels.map(|rel| (place(rel), rel)).collect();
@@ -397,7 +392,6 @@ impl Run {
     /// `path` leads now. In the object from which the library reads the
     /// servers, leaves out every entry, because the servers there are the
     /// user's even where a table lists them as the tool's.
-    // sokf-implements: KIT-4_AC-14
     fn listed(&self, part: &Part, path: &str) -> Vec<Entry> {
         if self.is_in_servers_source(part) {
             return Vec::new();
@@ -449,7 +443,6 @@ impl Run {
     /// the tool's, so after a new value of this kind, a later run could remove
     /// the user's entries. Compares the parts by name, and ignores the value of
     /// a block, which has no entries.
-    // sokf-implements: KIT-7_AC-15
     pub(super) fn has_no_new_bare_value(&self, record: &Record) -> bool {
         let earlier = self.bare_values(&self.stored);
         self.bare_values(record).is_subset(&earlier)
@@ -496,7 +489,6 @@ impl Run {
     /// Examines every part of every member and gives it a state: skipped
     /// for a declined part, shared for a part covered by another harness's
     /// part or by a source, and otherwise the state that its content has.
-    // sokf-implements: KIT-8_AC-2
     pub(super) fn examine(
         &self,
         shared: &BTreeMap<(usize, String), Covered>,
@@ -506,9 +498,10 @@ impl Run {
         for (i, m) in self.members.iter().enumerate() {
             for part in m.profile.parts() {
                 let path = part.location();
-                // The library never reads a declined part, so that a broken
-                // file into which the part would merge doesn't block the
-                // other parts.
+                // The library doesn't read a declined part here, so that a
+                // broken file into which the part would merge doesn't block
+                // the other parts. What the tool wrote for the part is among
+                // the leftovers.
                 if m.declined.iter().any(|d| d == part.name()) {
                     out.push(Examined::unread(i, part, State::Skipped, path));
                     continue;
@@ -523,12 +516,10 @@ impl Run {
                 }
                 // A copy of a source differs from its recorded hash after the
                 // source changes, and so is stale.
-                // sokf-implements: KIT-23_AC-4
                 let look = self.looker(m.harness.id(), part, &path, writers.ops(i, part.name()))?;
                 let mut seen = look(&self.vouchings(i, part))?;
                 // An install in another folder might have written the part
                 // after the last install in the folder in use.
-                // sokf-implements: KIT-29_AC-9
                 if seen.0 == State::Edited {
                     for there in &self.elsewhere {
                         if there.uses(&self.record, part, &path) != Some(true) {
@@ -578,7 +569,6 @@ impl Run {
                 // The servers in their source aren't content behind a link. An
                 // install and a status give another warning about them
                 // ([`Run::source_warning`]), and an uninstall gives none.
-                // sokf-implements: KIT-22_AC-25
                 let mut behind = Vec::new();
                 if st == State::Edited && !in_source {
                     let all = self.all_vouchings(i, part, &path);
@@ -634,8 +624,6 @@ impl Run {
     /// Whether the file `rel` of `part` at `path` came from an executable file
     /// and isn't executable itself. False for a file outside the limit of the
     /// setup, whose permissions the run may not change.
-    // sokf-implements: KIT-3_AC-19
-    // sokf-implements: KIT-32_AC-14
     pub(super) fn lacks_permission(&self, part: &Part, path: &str, rel: &str) -> bool {
         let file = self.cx.path(path).join(rel);
         part.is_executable(rel)
@@ -654,7 +642,6 @@ impl Run {
         clippy::type_complexity,
         reason = "the state, why the record can't vouch, and the entries come from one look"
     )]
-    // sokf-implements: KIT-3_AC-12
     pub(super) fn looker<'a>(
         &'a self,
         harness: &str,
@@ -724,7 +711,6 @@ impl Run {
 /// because the library doesn't record such a file. `None` for a part of another
 /// kind, when no file is found, and when no table has a value for the files and
 /// `own` is empty.
-// sokf-implements: KIT-3_AC-18
 fn joined_files(vouchings: &[Vouching], observed: &Observed, own: &[String]) -> Option<Recorded> {
     let Observed::Present(Found::Files(found)) = observed else {
         return None;
@@ -752,8 +738,8 @@ fn joined_files(vouchings: &[Vouching], observed: &Observed, own: &[String]) -> 
     Some(Recorded::Files(joined))
 }
 
-/// The warning for an edited part for which the record couldn't vouch
-/// (`KIT-3_AC-10`), with the remedy `remedy`.
+/// The warning for an edited part for which the record couldn't vouch, with the
+/// remedy `remedy`.
 pub(super) fn unusable_warning(run: &Run, e: &Examined<'_>, remedy: Remedy) -> Option<String> {
     let why = e.unusable.as_ref()?;
     let harness = run.members[e.member].harness.id();
@@ -762,7 +748,6 @@ pub(super) fn unusable_warning(run: &Run, e: &Examined<'_>, remedy: Remedy) -> O
 
 /// The warning of a status about the files of `e` that lack the permission to
 /// execute.
-// sokf-implements: KIT-3_AC-19
 pub(super) fn permission_warning(run: &Run, e: &Examined<'_>) -> Option<String> {
     let files: Vec<String> = e.not_executable.iter().map(|f| one_line(f)).collect();
     (!files.is_empty()).then(|| {
@@ -777,10 +762,10 @@ pub(super) fn permission_warning(run: &Run, e: &Examined<'_>) -> Option<String> 
 }
 
 /// The warnings that an install or a status gives about an edited part left by
-/// the run. MCP servers in their source get only the warning of
-/// [`Run::source_warning`]. Every other part gets the warning that the record
-/// couldn't vouch for it, if that is so, and the warnings about its files
-/// behind a link ([`Run::behind_warnings`]).
+/// the run, or about hooks in place. MCP servers and hooks in their source get
+/// only the warning of [`Run::source_warning`]. Every other edited part gets the
+/// warning that the record couldn't vouch for it, if that is so, and the
+/// warnings about its files behind a link ([`Run::behind_warnings`]).
 pub(super) fn edited_warnings(run: &Run, e: &Examined<'_>) -> Vec<String> {
     if let Some(warning) = run.source_warning(e) {
         return vec![warning];

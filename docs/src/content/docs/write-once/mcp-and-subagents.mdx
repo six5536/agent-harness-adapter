@@ -42,6 +42,14 @@ description: Reviews a change.
 Review the diff for bugs.
 ```
 
+Put each file directly in `.agents/agents`, because `install` ignores subfolders.
+
+Give each subagent a different `name`, because the copy's file gets that name. If
+two subagents have the same one, `install` copies only the one whose file has that
+name, or else the first by path. A file such as `reviewer.old.md` comes after
+every other file for the subagent `reviewer`. `install` and `status` then warn
+about the other subagent.
+
 You can keep a document beside your subagents, such as a `README.md`. A Markdown
 file whose first line isn't `---` has no frontmatter, so no agent gets it.
 

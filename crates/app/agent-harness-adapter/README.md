@@ -46,10 +46,11 @@ agent-harness-adapter install          # asks which agents you use; writes .agen
 
 If the repository is already set up for Claude Code, the first `install`
 offers to move `CLAUDE.md`'s text, `.claude/skills`, Claude Code's hooks, and
-`.claude/agents` into the standard sources. With `--migrate`, it moves them
-without asking. Then it gives Claude Code a reference to them or a copy of
-them. A file with uncommitted changes stops the move, unless you pass
-`--allow-dirty`. At user scope, the move backs up the files first.
+`.claude/agents` into the standard sources, or, if your config gives other
+sources, into those. With `--migrate`, `install` moves them without asking. After
+the move, `install` gives Claude Code a reference to each source or a copy of it.
+A file with uncommitted changes stops the move, unless you pass `--allow-dirty`.
+At user scope, the move backs up the files first.
 
 Then keep everything in the standard sources:
 
@@ -121,6 +122,8 @@ agent-harness-adapter status  --manifest mytool.harness.toml
 ```text
 agent-harness-adapter install    # the config, or --manifest <file>; --harness <ids|all>, --scope, --force <part|all>, --migrate
 agent-harness-adapter status     # exit 1 when a copy is out of date
+agent-harness-adapter disable    # turns parts off, such as the hooks: disable <part>...; --harness <ids|all>
+agent-harness-adapter enable     # turns them on again
 agent-harness-adapter diff       # how each part you edited differs from what install writes
 agent-harness-adapter uninstall  # removes what it wrote, and leaves your sources
 agent-harness-adapter hook ...   # the command that installed hooks run

@@ -21,7 +21,6 @@ pub(crate) fn render_files(part: &Part) -> Vec<(String, String)> {
 mod tests {
     use super::*;
 
-    // sokf-tests: KIT-2_AC-1
     #[test]
     fn renders_each_file_with_lf() {
         let part = Part::files("x", "d", vec![("a.md".into(), "a\r\nb\r\n".into())]);

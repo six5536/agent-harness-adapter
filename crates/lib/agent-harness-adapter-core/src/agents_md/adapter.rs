@@ -29,18 +29,14 @@ impl Harness for AgentsMd {
         ID
     }
 
-    // sokf-implements: HAR-8_AC-1
     fn scopes(&self) -> &[Scope] {
         &[Scope::Project, Scope::User]
     }
 
-    // sokf-implements: HAR-16_AC-2
     fn used(&self, cx: &Context) -> bool {
         crate::common::used::used(cx, &["AGENTS.md"], &[])
     }
 
-    // sokf-implements: HAR-8_AC-2
-    // sokf-implements: HAR-8_AC-3
     fn render(&self, integration: &Integration, cx: &Context) -> Result<Vec<Part>> {
         let mut out = Vec::new();
         if let (Some(at), Some(block)) = (
@@ -83,9 +79,7 @@ mod tests {
     use super::*;
     use crate::integration::{Hook, Skill};
 
-    // sokf-tests: HAR-8_AC-1
-    // sokf-tests: HAR-8_AC-2
-    // sokf-tests: HAR-8_AC-3
+    // sokf-tests: stories-tool-authors#st-22
     #[test]
     fn instructions_and_skills_only() {
         let i = Integration::new()

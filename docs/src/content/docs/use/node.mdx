@@ -52,5 +52,8 @@ harness's input as Claude Code's and writes your answer in the harness's form.
 
 <Snippet code={hook} region="hook" lang="js" title="hook.mjs" />
 
-`parseHook` and `answerHook` do the two halves separately. Errors throw with
+`runHook` denies an input that doesn't parse without a call of `decide` (see
+[the hook contract](/agent-harness-adapter/reference/hook-contract/#an-input-that-doesnt-parse)).
+`parseHook` and `answerHook` do the two halves separately. A hook that uses them
+must itself deny an input with the key `parse_error`. Errors throw with
 the library's message.

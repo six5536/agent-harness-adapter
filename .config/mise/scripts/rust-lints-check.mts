@@ -8,6 +8,12 @@ import process from "node:process";
 // which Node looks for this script's packages.
 import { parse } from "../../typescript/node_modules/smol-toml/dist/index.js";
 import { workspacePackages } from "./lib/cargo-metadata.mts";
+import { catalogue } from "./lib/catalogue.mts";
+
+const t = catalogue({
+  notInherited:
+    "{{name}} ({{path}}) doesn't inherit the workspace lints. Add `[lints]` with `workspace = true`, and move the crate's own lint tables into `[workspace.lints]`.",
+});
 
 // Returns whether the manifest `text` opts in to the workspace lints with
 // `workspace = true` in its `lints` table.
@@ -16,13 +22,11 @@ export function inherits(text: string): boolean {
   return typeof lints === "object" && "workspace" in lints && lints.workspace === true;
 }
 
-// sokf-implements: six5536/rust:#rust-6_ac-1
 if (import.meta.main) {
   const missing = workspacePackages().filter((c) => !inherits(readFileSync(c.manifest, "utf8")));
   for (const c of missing) {
-    console.error(
-      `${c.name} (${relative(process.cwd(), c.manifest)}) doesn't inherit the workspace lints: add \`[lints]\` with \`workspace = true\`, and move the crate's own lint tables into \`[workspace.lints]\``,
-    );
+    const path = relative(process.cwd(), c.manifest);
+    console.error(t("notInherited", { name: c.name, path }));
   }
   process.exitCode = missing.length > 0 ? 1 : 0;
 }

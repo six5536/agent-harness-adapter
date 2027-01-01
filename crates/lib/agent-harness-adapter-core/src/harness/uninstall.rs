@@ -1,10 +1,11 @@
-//! `uninstall`: the removal of a tool's integration from a set of harnesses
-//! (`KIT-22`), with the run, the states, and the plan of install.
+//! `uninstall`: the removal of a tool's integration from a set of harnesses,
+//! with the run, the states, and the plan of install.
 
 use std::collections::BTreeMap;
 
 use crate::{
     Result,
+    fs::shown,
     harness::{
         Action, Bounds, FilePermissions, InstallOptions, InstallResult, Scope, State, Tool,
         companion::{Earlier, keep_companions, note_lost_blocks},
@@ -21,13 +22,14 @@ use crate::{
         planning::{leaves_files, plan_removal, remove_needed},
         record::{PartCopy, Record, Recorded, Written, render_record},
         remaining::{Heirs, Remaining, Sharer, is_same_part},
+        skipped_note,
         state::{Observed, hash, observe},
+        unknown_tables,
         write::{Plan, apply_plan},
     },
     integration::Item,
 };
 
-// sokf:begin uninstall-options
 /// The options of [`uninstall`], built with [`UninstallOptions::new`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -53,7 +55,6 @@ pub struct UninstallOptions {
     /// The limit of a setup from a project's config.
     pub(crate) bounds: Option<Bounds>,
 }
-// sokf:end uninstall-options
 
 impl UninstallOptions {
     /// The options to uninstall `harnesses` at `scope`, without `--force`.
@@ -109,8 +110,6 @@ struct User {
 /// counts when it might load `e`'s part, renders its own part in another
 /// location, and the record either has no value for its own part or lists the
 /// part at `e`'s location for it.
-// sokf-implements: KIT-22_AC-4
-// sokf-implements: KIT-29_AC-9
 fn users(run: &Run, remaining: Option<&Remaining>, e: &Examined<'_>) -> Vec<User> {
     let name = e.part.name();
     let item = name.parse::<Item>().ok();
@@ -166,7 +165,6 @@ fn users(run: &Run, remaining: Option<&Remaining>, e: &Examined<'_>) -> Vec<User
 /// them after this one takes the harness out of the record. A part that another
 /// installed harness uses doesn't count, because the user still needs it, and
 /// neither does one for which another warning gives the same advice.
-// sokf-implements: KIT-22_AC-23
 fn is_forgotten(run: &Run, heirs: &Heirs<'_>, e: &Examined<'_>) -> Result<bool> {
     let is_left = e.state == State::Edited && e.unusable.is_none();
     Ok(is_left && e.merged.needs_record && heirs.sharers(run, e)?.is_empty())
@@ -175,7 +173,6 @@ fn is_forgotten(run: &Run, heirs: &Heirs<'_>, e: &Examined<'_>) -> Result<bool> 
 /// Whether an installed harness that isn't named uses what the uninstall leaves
 /// of `e`: one that [`users`] gives, or one whose own part of the same name is at
 /// the same place, even with other content.
-// sokf-implements: KIT-30_AC-40
 fn is_used_elsewhere(run: &Run, remaining: &Remaining, e: &Examined<'_>) -> bool {
     let name = e.part.name();
     let uses = |m: &Member| {
@@ -203,7 +200,6 @@ fn common_with(sharers: &[Sharer]) -> Common {
 /// installed harness uses, because the user still needs it. `listed` says
 /// whether the record still lists `e` after the uninstall, so that a later one
 /// can remove the others. `remaining` has the same meaning as for [`users`].
-// sokf-implements: KIT-22_AC-31
 fn files_only_there(
     run: &Run,
     plan: &Plan,
@@ -228,9 +224,15 @@ fn files_only_there(
 
 /// The parts that count as staying at an uninstall: the parts of the remaining
 /// harnesses, the parts of the installs in other folders that [`Now::without`]
-/// includes, the declined parts that the record lists for the named harnesses,
-/// and, without `force`, the edited parts of the named harnesses.
-fn staying(run: &Run, remaining: &Remaining, examined: &[Examined<'_>], force: bool) -> Now {
+/// includes, the leftovers in `left` that another harness needs, and, without
+/// `force`, the edited parts of the named harnesses.
+fn staying(
+    run: &Run,
+    remaining: &Remaining,
+    examined: &[Examined<'_>],
+    left: &Leftovers,
+    force: bool,
+) -> Now {
     let named = run.members.iter().filter(|m| m.named);
     let named: Vec<&str> = named.map(|m| m.harness.id()).collect();
     let mut now = Now::without(&named, &remaining.run, &remaining.shared);
@@ -239,11 +241,7 @@ fn staying(run: &Run, remaining: &Remaining, examined: &[Examined<'_>], force: b
     for e in examined.iter().filter(is_left) {
         now.add_part(run, e.part);
     }
-    for m in run.members.iter().filter(|m| m.named) {
-        let parts = m.profile.parts().iter();
-        let declined = parts.filter(|p| m.refused.iter().any(|r| r == p.name()));
-        now.add(run, &m.table, &m.refused, Some(declined));
-    }
+    now.add_held(run, left);
     now
 }
 
@@ -271,7 +269,6 @@ struct Kept {
 /// lists everything else that it listed before, such as a leftover. For an
 /// edited part, the value is the one that `from` has for the named harness,
 /// and a table that already has a value for the part keeps it.
-// sokf-implements: KIT-22_AC-4
 fn copy_kept(from: &Record, kept: Vec<Kept>, record: &mut Record) {
     for k in kept {
         let value = k.found.as_ref().or_else(|| from.value(&k.from, &k.part));
@@ -330,10 +327,12 @@ fn found_value(run: &Run, e: &Examined<'_>) -> Result<Option<Recorded>> {
 /// Removes the tool's integration from each named harness. A current or
 /// stale part is removed, and an edited part only with `force`, unless an
 /// installed harness that isn't named, or a harness installed in a folder
-/// not in use, needs the part. A declined, shared, or absent part stays. When
-/// a remaining harness shared a removed part, and so needs another part, the
-/// uninstall writes the other part. Content that the tool wrote earlier and no
-/// longer writes is removed too, but only with `force` when someone changed
+/// not in use, needs the part. A shared or absent part stays. What the tool
+/// wrote for a declined part is removed too, unless someone changed it, or
+/// another installed harness needs it. When a remaining harness shared a
+/// removed part, and so needs another part, the uninstall writes the other
+/// part. Content that the tool wrote earlier and no longer writes is
+/// removed too, but only with `force` when someone changed
 /// it. An earlier block that has the only text of the source of the
 /// instructions stays even with `force`, because it might be the user's only
 /// copy. Where the record has no value for a part, an MCP server, a permission,
@@ -343,13 +342,9 @@ fn found_value(run: &Run, e: &Examined<'_>) -> Result<Option<Recorded>> {
 /// file can be the user's and the sources don't have its text. The named
 /// harnesses' tables for the folders in use are removed from the record, and
 /// the declined store stays as found. A companion file stays when a harness
-/// still needs it to load what the uninstall leaves for other tools. Every
-/// refusal comes before any write.
-// sokf-implements: KIT-22_AC-3
-// sokf-implements: KIT-22_AC-6
-// sokf-implements: KIT-22_AC-7
-// sokf-implements: KIT-22_AC-8
-// sokf-implements: KIT-22_AC-9
+/// still needs it to load what the uninstall leaves for other tools. An
+/// uninstall from `all` warns about each harness of the record that the tool
+/// doesn't have, and leaves its table. Every refusal comes before any write.
 pub fn uninstall<T: Tool + ?Sized>(tool: &T, opts: &UninstallOptions) -> Result<InstallResult> {
     let (plan, result) = plan_uninstall(tool, opts)?;
     apply_plan(&plan, &FilePermissions::new())?;
@@ -376,7 +371,8 @@ fn plan_uninstall<T: Tool + ?Sized>(
     tool: &T,
     opts: &UninstallOptions,
 ) -> Result<(Plan, InstallResult)> {
-    let named = if opts.harnesses.iter().any(|n| n == "all") {
+    let all = opts.harnesses.iter().any(|n| n == "all");
+    let named = if all {
         installed(tool, opts.scope)?
     } else {
         opts.harnesses.clone()
@@ -393,7 +389,7 @@ fn plan_uninstall<T: Tool + ?Sized>(
     let mut left = leftovers(&run, &shared, &examined, For::Uninstall, |_, _, _| {
         opts.force
     });
-    let now = staying(&run, &remaining, &examined, opts.force);
+    let now = staying(&run, &remaining, &examined, &left, opts.force);
     let mut plan = run.plan();
     let mut unlinked = Vec::new();
     let mut parts = Vec::new();
@@ -409,7 +405,6 @@ fn plan_uninstall<T: Tool + ?Sized>(
             State::Current => true,
             // When every existing file of the part is its own source, the library
             // wrote none of them, so only a forced uninstall removes them.
-            // sokf-implements: KIT-22_AC-24
             State::Stale => opts.force || !run.has_only_own_sources(e),
             State::Edited => opts.force,
             _ => false,
@@ -425,7 +420,6 @@ fn plan_uninstall<T: Tool + ?Sized>(
         };
         if !wanted {
             let stays = e.merged.needs_the_record() || !own.is_empty() || !forgotten.is_empty();
-            // sokf-implements: KIT-3_AC-10
             let remedy = if stays {
                 Remedy::ByHand
             } else {
@@ -435,7 +429,6 @@ fn plan_uninstall<T: Tool + ?Sized>(
         }
         // An uninstall removes the harness's table from the record. So a
         // further uninstall without `force` doesn't repeat these warnings.
-        // sokf-implements: KIT-22_AC-22
         let has_value = run.record.value(&m.table, e.part.name()).is_some();
         let behind = if wanted || has_value {
             run.behind_warnings(e, true)
@@ -444,7 +437,6 @@ fn plan_uninstall<T: Tool + ?Sized>(
         };
         // One warning for the part is enough, and the one about a link also
         // gives the place.
-        // sokf-implements: KIT-30_AC-25
         let is_unproven = e.merged.unproven && behind.is_empty() && (wanted || has_value);
         if e.merged.unlisted && behind.is_empty() {
             warnings.push(unlisted_warning(id, &e.path, e.part.name()));
@@ -473,7 +465,6 @@ fn plan_uninstall<T: Tool + ?Sized>(
             }
         }
         let stays = !users.is_empty() || common.is_all_of(&run, e, &now)?;
-        // sokf-implements: KIT-30_AC-40
         if is_unproven && !is_used_elsewhere(&run, &remaining, e) {
             warnings.push(unproven_warning(&run, e));
         }
@@ -497,7 +488,6 @@ fn plan_uninstall<T: Tool + ?Sized>(
             // Where the record says nothing of a merge part, its entries can be
             // the user's own. If this run recorded a value for the part, a
             // later uninstall would take them for the tool's.
-            // sokf-implements: KIT-22_AC-4
             let is_merge = matches!(e.part.kind, Kind::Merge { .. });
             if !users.is_empty() && (!is_merge || run.is_recorded(e)) {
                 kept.push(Kept {
@@ -523,7 +513,6 @@ fn plan_uninstall<T: Tool + ?Sized>(
                 // The uninstall removes nothing when every entry of a merge
                 // part is the user's own, or when every file of a file part
                 // stays ([`leaves_files`]).
-                // sokf-implements: KIT-22_AC-9
                 let removes = e.has_own_content() && !leaves_files(&run, &plan, e);
                 action = removes.then_some(Action::Removed);
             } else {
@@ -582,6 +571,11 @@ fn plan_uninstall<T: Tool + ?Sized>(
     let others = remaining.finish(&written, &mut plan);
     keep_companions(&mut run, &mut plan, For::Uninstall, &opts.leaving);
     run.check(&plan)?;
+    if all {
+        let record = shown(&run.cx.root, &run.record_path);
+        let unknown = unknown_tables(&tool.harnesses(), run.stored.harnesses.keys());
+        warnings.extend(unknown.iter().map(|t| skipped_note(t, &record)));
+    }
     // The warnings of install's run, such as about content loaded twice,
     // don't apply to an uninstall, so the result keeps only the uninstall's
     // warnings.

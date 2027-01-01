@@ -1,4 +1,6 @@
-// Lists or sets the version in each npm package of the project.
+// Lists or sets the version in each npm package under packages/, and in the root lock
+// file, where the project has one. The list fails if the lock file records an old version
+// of a package.
 //
 // Usage: launcher-version.mts list | set <version>
 
@@ -6,6 +8,13 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
+import { catalogue } from "./lib/catalogue.mts";
+import { lockFileOf, staleEntries } from "./lib/npm-files.mts";
+
+const t = catalogue({
+  error: "launcher-version: {{message}}",
+  noFields: "{{path}} must have a name and a version",
+});
 
 interface Manifest {
   name: string;
@@ -28,13 +37,16 @@ function manifestPaths(): string[] {
 function read(path: string): Manifest {
   const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
   if (!isManifest(parsed)) {
-    throw new Error(`${path} has no name or version`);
+    throw new Error(t("noFields", { path }));
   }
   return parsed;
 }
 
-// sokf-implements: six5536/rust-cli-npm:#clinpm-4_ac-4
 function list(): void {
+  const stale = staleEntries();
+  if (stale !== undefined) {
+    throw new Error(stale);
+  }
   for (const path of manifestPaths()) {
     const manifest = read(path);
     console.log(`${path} ${manifest.version}`);
@@ -44,7 +56,9 @@ function list(): void {
   }
 }
 
-// sokf-implements: six5536/rust-cli-npm:#clinpm-4_ac-1
+// Writes the version into each package.json without `npm version`, because that command
+// doesn't change optionalDependencies, where the launcher must require its platform
+// packages at the same version.
 function set(version: string): void {
   for (const path of manifestPaths()) {
     const manifest = read(path);
@@ -56,10 +70,19 @@ function set(version: string): void {
     }
     writeFileSync(path, `${JSON.stringify(manifest, null, 2)}\n`);
   }
-  // sokf-implements: six5536/rust-cli-npm:#clinpm-4_ac-2
-  if (existsSync("package-lock.json")) {
+  if (lockFileOf() !== undefined) {
     const npm = process.platform === "win32" ? "npm.cmd" : "npm";
-    const args = ["install", "--package-lock-only", "--ignore-scripts", "--no-audit", "--no-fund"];
+    // Without --force, npm refuses to install a workspace that contains a platform package
+    // for another platform. With --package-lock-only, --force otherwise only lets npm
+    // accept a conflict of peer dependencies or an unsupported engine.
+    const args = [
+      "install",
+      "--package-lock-only",
+      "--force",
+      "--ignore-scripts",
+      "--no-audit",
+      "--no-fund",
+    ];
     const result = spawnSync(npm, args, { stdio: "inherit", shell: process.platform === "win32" });
     if (result.status !== 0) {
       process.exitCode = 1;
@@ -68,8 +91,13 @@ function set(version: string): void {
 }
 
 const [mode, version] = process.argv.slice(2);
-if (mode === "set") {
-  set(version);
-} else {
-  list();
+try {
+  if (mode === "set") {
+    set(version);
+  } else {
+    list();
+  }
+} catch (error) {
+  console.error(t("error", { message: error instanceof Error ? error.message : String(error) }));
+  process.exitCode = 1;
 }

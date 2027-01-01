@@ -1,4 +1,4 @@
-// Tells a project's documents from its code, for pack-tests.mts and commit-check.mts.
+// Tells a project's documents from its code, for pack-tests.mts and check.mts.
 // A document is a Markdown file, or any file under /knowledge/ or under a pack's
 // knowledge store, /.packs/<SCOPE>/<PACK>/knowledge/. pakf gives each path with a
 // leading `/`, and git without one, so the rule accepts both.

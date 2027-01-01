@@ -42,7 +42,6 @@ fn wanted(m: &Member, cx: &Context) -> Vec<Companion> {
 /// Plans the companion files of each named harness of `run`, and adds the
 /// note of each to the harness's notes. Skips a companion file whose path
 /// exists after the run's other writes.
-// sokf-implements: HAR-1_AC-9
 pub(super) fn plan_companions(run: &mut Run, plan: &mut Plan) {
     for m in run.members.iter_mut().filter(|m| m.named) {
         for c in wanted(m, &run.cx) {
@@ -65,7 +64,6 @@ pub(super) fn plan_companions(run: &mut Run, plan: &mut Plan) {
 /// Marks as pending each absent companion file of each named harness of
 /// `run`, and adds a note about it to the harness's notes. `status` then
 /// reports the harnesses as not in sync until an install creates the file.
-// sokf-implements: KIT-5_AC-4
 pub(super) fn pending_companions(run: &mut Run) {
     // The loop skips a companion file at a part's location, as
     // `plan_companions` skips one with a planned write.
@@ -109,9 +107,6 @@ fn left_in(cx: &Context, plan: &Plan, rel: &str) -> Option<String> {
 /// whether the run still gives the harness the tool's instructions, which only
 /// an install does. `whose` says whether the run is an install or an uninstall.
 /// A harness of `leaving` needs none, because the project no longer uses it.
-// sokf-implements: HAR-1_AC-10
-// sokf-implements: HAR-14_AC-10
-// sokf-implements: AHA-8_AC-20
 pub(super) fn keep_companions(run: &mut Run, plan: &mut Plan, whose: For, leaving: &[String]) {
     let mut kept = Vec::new();
     for (i, m) in run.members.iter().enumerate().filter(|(_, m)| m.named) {
@@ -179,9 +174,6 @@ impl Earlier {
 /// also checks each harness that is on the project's list but not in `result`,
 /// and adds the notes for such a harness to the warnings of `result`, each with
 /// the harness's id before it.
-// sokf-implements: HAR-14_AC-11
-// sokf-implements: HAR-14_AC-18
-// sokf-implements: HAR-14_AC-19
 pub(super) fn note_lost_blocks(
     result: &mut InstallResult,
     run: &Run,

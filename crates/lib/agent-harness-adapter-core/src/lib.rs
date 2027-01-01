@@ -26,8 +26,8 @@
 //! - [`cli`]: the exit codes, the writes to standard output, the detection
 //!   of a broken pipe, and the exit code of a command's result, with an
 //!   `error:` line for a failure.
-//! - [`fs`]: whole-file reads and atomic writes that keep symlinks and
-//!   permissions, the home directory, and the paths shown to a user.
+//! - [`fs`]: whole-file reads and atomic writes that keep symlinks,
+//!   permissions, and groups, the home directory, and the paths shown to a user.
 //! - [`jsonc`]: JSON with comments and trailing commas, as several harnesses
 //!   read their settings files.
 //! - [`follow()`]: a tool's instructions in every harness used by the
@@ -45,6 +45,7 @@ mod follow;
 mod parse;
 #[cfg(test)]
 mod test_support;
+mod toml_array;
 
 pub mod agents_md;
 pub mod claude;

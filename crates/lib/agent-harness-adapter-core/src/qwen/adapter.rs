@@ -35,7 +35,6 @@ const ID: &str = "qwen";
 const SETTINGS: &str = ".qwen/settings.json";
 
 /// Qwen Code's name for `event`, which is Claude Code's name for it.
-// sokf-implements: HAR-13_AC-3
 fn event_name(event: Event) -> Option<&'static str> {
     Some(match event {
         Event::SessionStart => "SessionStart",
@@ -74,7 +73,6 @@ fn tool_kind(name: &str) -> ToolKind {
 /// A timeout in seconds, rounded up, or, from 1000 seconds on, in
 /// milliseconds, because Qwen Code reads a value of 1000 or more as
 /// milliseconds.
-// sokf-implements: HAR-13_AC-3
 fn timeout(t: Duration) -> Value {
     let seconds = t.as_secs() + u64::from(t.subsec_nanos() > 0);
     if seconds < 1000 {
@@ -117,7 +115,6 @@ fn command_md(c: &Command) -> String {
 
 fn location(item: Item, cx: &Context) -> Result<String> {
     Ok(match item {
-        // sokf-implements: HAR-13_AC-2
         Item::Instructions => settings::context_files(cx, &CONTEXT)?.0,
         Item::Skills => ".agents/skills".into(),
         Item::Hooks | Item::Mcp | Item::Permissions => SETTINGS.into(),
@@ -126,9 +123,8 @@ fn location(item: Item, cx: &Context) -> Result<String> {
     })
 }
 
-/// Claude Code's name for a Qwen Code tool (`HAR-15_AC-2`), or `None` for a
-/// tool with no Claude Code name.
-// sokf-implements: HAR-15_AC-2
+/// Claude Code's name for a Qwen Code tool, or `None` for a tool with no
+/// Claude Code name.
 fn claude_name(name: &str) -> Option<&'static str> {
     match name {
         "run_shell_command" => Some("Bash"),
@@ -150,7 +146,6 @@ impl Harness for Qwen {
 
     /// Hooks that only run in the background, at every event at which Qwen Code
     /// runs hooks.
-    // sokf-implements: HAR-13_AC-9
     fn background_hooks(&self, event: Event) -> &[Background] {
         if self.hook_events().contains(&event) {
             &[Background::Run]
@@ -159,7 +154,6 @@ impl Harness for Qwen {
         }
     }
 
-    // sokf-implements: HAR-15_AC-1
     fn program(&self) -> Option<&str> {
         Some("qwen")
     }
@@ -168,7 +162,6 @@ impl Harness for Qwen {
         claude_names::named(call, claude_name(&call.name))
     }
 
-    // sokf-implements: HAR-13_AC-1
     fn scopes(&self) -> &[Scope] {
         &[Scope::Project, Scope::User]
     }
@@ -177,17 +170,14 @@ impl Harness for Qwen {
         true
     }
 
-    // sokf-implements: HAR-18_AC-5
     fn default_user_folder(&self) -> Option<&str> {
         Some(".qwen")
     }
 
-    // sokf-implements: HAR-18_AC-1
     fn folder_variables(&self) -> &[FolderVariable] {
         const { &[FolderVariable::new("QWEN_HOME", ".qwen").expands_tilde()] }
     }
 
-    // sokf-implements: HAR-14_AC-10
     fn kept_companions(
         &self,
         cx: &Context,
@@ -197,7 +187,6 @@ impl Harness for Qwen {
         settings::kept_names(cx, &CONTEXT, before, after)
     }
 
-    // sokf-implements: HAR-14_AC-11
     fn lost_blocks(
         &self,
         cx: &Context,
@@ -207,7 +196,6 @@ impl Harness for Qwen {
         settings::lost_blocks(cx, &CONTEXT, before, after)
     }
 
-    // sokf-implements: HAR-14_AC-12
     fn remarks(
         &self,
         cx: &Context,
@@ -218,14 +206,10 @@ impl Harness for Qwen {
         settings::hidden_names(cx, &CONTEXT, integration, parts, after)
     }
 
-    // sokf-implements: HAR-16_AC-2
     fn used(&self, cx: &Context) -> bool {
         crate::common::used::used(cx, &["QWEN.md", ".qwen"], &[".qwen"])
     }
 
-    // sokf-implements: HAR-13_AC-5
-    // sokf-implements: HAR-13_AC-6
-    // sokf-implements: HAR-13_AC-7
     fn render(&self, integration: &Integration, cx: &Context) -> Result<Vec<Part>> {
         let mut out = Vec::new();
         for item in integration.items() {
@@ -275,17 +259,14 @@ impl Harness for Qwen {
         })
     }
 
-    // sokf-implements: HAR-13_AC-4
     fn parse_hook(&self, event: Event, text: &str) -> serde_json::Result<HookInput> {
         protocol::parse(ID, event, text, tool_kind, "last_assistant_message")
     }
 
-    // sokf-implements: HAR-13_AC-4
     fn answer(&self, event: Event, answer: &Answer) -> Result<Output> {
         protocol::answer(ID, event, event_name(event), answer)
     }
 
-    // sokf-implements: HAR-13_AC-8
     fn notes(&self, cx: &Context, parts: &[PartResult]) -> Vec<String> {
         let mut out = Vec::new();
         if !parts.iter().any(PartResult::changed) {

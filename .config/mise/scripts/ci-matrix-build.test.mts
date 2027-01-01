@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildJob } from "./ci-matrix-build.mts";
 
-// sokf-tests: six5536/publish:#rel-5_ac-1
 test("the third part of the task's name is the runner", () => {
   assert.deepEqual(buildJob("build:release:macos:cli"), {
     task: "build:release:macos:cli",

@@ -13,7 +13,6 @@ export interface BuildJob {
 }
 
 // The job of the task `task`, whose name begins with build:release:.
-// sokf-implements: six5536/publish:#rel-5_ac-1
 export function buildJob(task: string): BuildJob {
   const runner = task.split(":")[2] ?? "";
   return { task, runner: `${runner}-latest`, artifact: task.replaceAll(":", "-") };

@@ -15,6 +15,7 @@ use crate::{
         Bounds, Context, Folders, Force, Harness, InstallOptions, Markers, Part, Profile, Reads,
         Scope, State, Tool,
         companion::{Earlier, keep_companions, note_lost_blocks, plan_companions},
+        declined::unknown_warnings,
         elsewhere::{Elsewhere, elsewhere},
         examine::edited_warnings,
         folder::{installed_in, reads},
@@ -30,7 +31,7 @@ use crate::{
         record::{Record, read_record, render_record},
         record_of,
         result::{Action, HarnessResult, InstallResult, MissingSource, PartResult},
-        root_of,
+        root_of, still_loaded,
         write::{Plan, apply_plan},
     },
     integration::{Integration, Item, Skill},
@@ -128,9 +129,6 @@ pub(super) struct Run {
 /// that the harness leaves out.
 /// Returns an internal error for a rendered part not named after an item,
 /// for an item rendered twice, and for a raw part with another part's name.
-// sokf-implements: KIT-17_AC-3
-// sokf-implements: KIT-17_AC-4
-// sokf-implements: KIT-29_AC-1
 pub(super) fn profile(
     harness: &dyn Harness,
     integration: &Integration,
@@ -212,11 +210,6 @@ pub(super) fn profile(
     clippy::too_many_lines,
     reason = "one pass over the set, whose steps share the run's state"
 )]
-// sokf-implements: KIT-1_AC-1
-// sokf-implements: KIT-1_AC-2
-// sokf-implements: KIT-19_AC-1
-// sokf-implements: KIT-8_AC-1
-// sokf-implements: KIT-6_AC-1
 pub(super) fn run<T: Tool + ?Sized>(tool: &T, opts: &InstallOptions) -> Result<Run> {
     let (named, scope) = (&opts.harnesses, opts.scope);
     let supported = tool.harnesses();
@@ -298,7 +291,6 @@ pub(super) fn run<T: Tool + ?Sized>(tool: &T, opts: &InstallOptions) -> Result<R
     // that the same run writes. A harness sees only the locations of the
     // first render, and so never sees a location that another harness chose
     // from them.
-    // sokf-implements: KIT-19_AC-9
     let mut first: Vec<Vec<String>> = Vec::with_capacity(set.len());
     for (h, _, folders, _) in &set {
         let cx = cx.with_folders(folders.clone());
@@ -314,7 +306,6 @@ pub(super) fn run<T: Tool + ?Sized>(tool: &T, opts: &InstallOptions) -> Result<R
                 .collect(),
         );
     }
-    // sokf-implements: KIT-20_AC-5
     let private = opts.bounds.as_ref().is_some_and(|b| {
         integration
             .hook_files()
@@ -413,7 +404,16 @@ pub(super) fn run<T: Tool + ?Sized>(tool: &T, opts: &InstallOptions) -> Result<R
         integration,
     };
     run.drop_old_places();
+    let unknown = unknown_warnings(tool, &run, &store.location());
+    run.warnings.extend(unknown);
     Ok(run)
+}
+
+impl Member {
+    /// Whether the user declined the part `name` for the harness.
+    pub(super) fn declines(&self, name: &str) -> bool {
+        self.refused.iter().any(|r| r == name)
+    }
 }
 
 impl Run {
@@ -490,9 +490,11 @@ impl Run {
 }
 
 /// Makes the files under the root match the profile of each named harness.
-/// It skips a declined part, leaves a shared part to its writer, creates an
-/// absent part, and rewrites a stale part. It leaves an edited part unless
-/// the options force it, and leaves the MCP servers in their source even then.
+/// It writes no declined part, and removes what the tool wrote for it,
+/// unless someone changed it, or another installed harness needs it. It
+/// leaves a shared part to its writer, creates an absent part, and rewrites
+/// a stale part. It leaves an edited part unless the options force it, and
+/// leaves the MCP servers in their source even then.
 /// It leaves a current part, except that it moves a current region that is out
 /// of place or under the other form of its opening marker. It also removes
 /// content that the tool wrote earlier and no longer writes, but leaves such
@@ -500,9 +502,6 @@ impl Run {
 /// earlier block that has the only text of the source of the instructions stays
 /// even then, because it might be the user's only copy. Every refusal comes
 /// before any write, except one in [`Error::Unfinished`].
-// sokf-implements: KIT-4_AC-1
-// sokf-implements: KIT-4_AC-2
-// sokf-implements: KIT-4_AC-5
 pub fn install<T: Tool + ?Sized>(tool: &T, opts: &InstallOptions) -> Result<InstallResult> {
     let first = plan_install(tool, opts)?;
     let mut earlier = Earlier::default();
@@ -514,10 +513,8 @@ pub fn install<T: Tool + ?Sized>(tool: &T, opts: &InstallOptions) -> Result<Inst
     // a shared part through an import in one of them, so a removal can change
     // where a part belongs, which harness writes it, or which companion file
     // is needed. Each further plan does what a second install would do, so
-    // that a second install changes nothing.
-    // sokf-implements: KIT-6_AC-3
-    // sokf-implements: KIT-7_AC-1
-    // sokf-implements: KIT-30_AC-16
+    // that a second install changes nothing. It forces no part, because the first
+    // plan has already applied the user's force.
     let settling = InstallOptions {
         force: Force::None,
         ..opts.clone()
@@ -539,6 +536,12 @@ pub fn install<T: Tool + ?Sized>(tool: &T, opts: &InstallOptions) -> Result<Inst
     // Every plan is applied, so the files on the disk have the texts after the
     // run, which an empty plan leaves as they are.
     let done = Plan::default();
+    // A quiet run gives the warnings only when it changes something, because its
+    // caller repeats it often.
+    if !opts.quiet || !first.plan.is_empty() {
+        let still = still_loaded::after_install(tool, opts, &first.run);
+        result.warnings.extend(still);
+    }
     note_lost_blocks(&mut result, &first.run, &earlier, &done, &[]);
     Ok(result)
 }
@@ -604,7 +607,6 @@ pub(super) fn plan_install<T: Tool + ?Sized>(tool: &T, opts: &InstallOptions) ->
     // The parts forced for a harness, by member and name: its own, and, of
     // those that it writes for other harnesses, each part of a harness that
     // the options force.
-    // sokf-implements: AHA-8_AC-11
     let own = |i: usize, part: &str| opts.forces(run.members[i].harness.id(), part);
     let forced = |i: usize, part: &str| {
         let writer = run.members[i].harness.id();
@@ -618,7 +620,6 @@ pub(super) fn plan_install<T: Tool + ?Sized>(tool: &T, opts: &InstallOptions) ->
     });
     // Every MCP server in the object from which the library reads the servers
     // is the user's, so the install doesn't force a part there.
-    // sokf-implements: KIT-4_AC-14
     let forced: Vec<bool> = examined
         .iter()
         .map(|e| forced(e.member, e.part.name()) && !run.is_in_servers_source(e.part))
@@ -644,7 +645,6 @@ pub(super) fn plan_install<T: Tool + ?Sized>(tool: &T, opts: &InstallOptions) ->
     // one replaces the forced content when the paths of two parts lead to one
     // file. The parts of one harness keep their order, which decides the order
     // of the entries in a file.
-    // sokf-implements: KIT-4_AC-5
     let forces =
         |member: usize| (0..examined.len()).any(|k| forced[k] && examined[k].member == member);
     let mut order: Vec<usize> = (0..examined.len()).collect();
@@ -662,7 +662,6 @@ pub(super) fn plan_install<T: Tool + ?Sized>(tool: &T, opts: &InstallOptions) ->
             State::Edited => forced,
             // The place can have another harness's version, even one that this
             // run planned for an earlier harness.
-            // sokf-implements: KIT-4_AC-5
             State::Current if forced => {
                 let read = |path: &Path| existing_text(&plan, path).ok().flatten();
                 !writers.versions(&run, e.member, name, &read).is_empty()
@@ -674,7 +673,6 @@ pub(super) fn plan_install<T: Tool + ?Sized>(tool: &T, opts: &InstallOptions) ->
         }
         // A current region in the wrong place, or under the other form of
         // its opening marker, moves with its lines as found.
-        // sokf-implements: KIT-26_AC-4
         let mut placed = false;
         if !written && is_current_region(e) {
             let fs_path = run.cx.path(&e.path);
@@ -705,12 +703,9 @@ pub(super) fn plan_install<T: Tool + ?Sized>(tool: &T, opts: &InstallOptions) ->
             plan_part(&run, &mut plan, e, forced)?;
         }
         match e.state {
-            // A declined part keeps its value, so that it is stale, not
-            // edited, when the user stops declining it.
-            State::Skipped => {}
-            // The loop with `record_shared` below then records the value of
-            // the harness that writes the part.
-            State::Shared => left.record(&run, &mut record, e.member, name, None),
+            // For a shared part, the loop with `record_shared` below then records
+            // the value of the harness that writes the part.
+            State::Skipped | State::Shared => left.record(&run, &mut record, e.member, name, None),
             State::Edited if !written => left.record_edited(&run, &mut record, e),
             _ => {
                 let after = existing_text(&plan, &run.cx.path(&e.path));
@@ -747,9 +742,7 @@ pub(super) fn plan_install<T: Tool + ?Sized>(tool: &T, opts: &InstallOptions) ->
                         .collect()
                 });
         for name in undeclared {
-            if !m.refused.contains(name) {
-                left.record(&run, &mut record, i, name, None);
-            }
+            left.record(&run, &mut record, i, name, None);
         }
     }
     left.forget(&run, &mut record);

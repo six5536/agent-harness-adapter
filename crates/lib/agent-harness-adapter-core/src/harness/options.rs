@@ -1,15 +1,18 @@
 //! The options of an install: the harnesses, the scope, and the parts that
 //! the install writes whatever their state.
 
-use std::{collections::HashMap, fs::Permissions, path::PathBuf};
+use std::{collections::HashMap, path::PathBuf};
 
-use crate::harness::{Bounds, Scope};
+use crate::{
+    fs::FileAccess,
+    harness::{Bounds, Scope},
+};
 
-/// The permissions that a file gets if a run creates it, by the file's place
-/// after every link is resolved. Any other new file gets the default ones.
-pub(crate) type FilePermissions = HashMap<PathBuf, Permissions>;
+/// The permissions, the group, and on Linux the access control list that a file
+/// gets if a run creates it, by the file's place after every link is resolved.
+/// Any other new file gets the default ones.
+pub(crate) type FilePermissions = HashMap<PathBuf, FileAccess>;
 
-// sokf:begin install-options
 /// The parts written by `install` whatever their state (`--force`), except the
 /// MCP servers in the object from which the library reads them.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -62,7 +65,8 @@ pub struct InstallOptions {
     /// harness of `harnesses`.
     pub forced_for: Option<Vec<String>>,
     /// The harnesses that the run leaves out although the record has them,
-    /// because an uninstall takes the tool out of them.
+    /// because an uninstall takes the tool out of them, or because the run only
+    /// finds the names of the parts of others.
     pub(crate) without: Vec<String>,
     /// Whether a harness gives its remarks ([`Remarks`](super::Remarks)) only
     /// when the install writes the permissions that the harness reads.
@@ -125,7 +129,6 @@ impl InstallOptions {
         self
     }
 }
-// sokf:end install-options
 
 #[cfg(test)]
 mod tests {

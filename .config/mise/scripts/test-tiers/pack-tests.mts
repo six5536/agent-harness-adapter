@@ -8,12 +8,36 @@
 // file, which a pack declares for a project to fill in, runs no tests, but a conflict
 // in an editable file or a deletion of one does.
 //
+// Give a pack's test task no `sources`, because mise compares them with its last run on
+// the machine, not with the files tested by the pack repository.
+//
 // Usage: pack-tests.mts <pack id> <argument of node --test>...
 
 import { spawnSync } from "node:child_process";
 import process from "node:process";
-import { isDocument } from "./lib/doc-files.mts";
-import { runNpmTool } from "./lib/npm-tool.mts";
+import { catalogue } from "../lib/catalogue.mts";
+import { isDocument } from "../lib/doc-files.mts";
+import { runNpmTool } from "../lib/npm-tool.mts";
+
+export const t = catalogue({
+  usage: "usage: pack-tests.mts <pack id> <argument of node --test>...",
+  failed: "pack-tests: {{reason}}",
+  notList: "the report isn't a list of packs",
+  badEntry: "an entry of the report has no name or no list of files",
+  badFile: "a file of {{pack}} has no path or no state",
+  badKind: "the file {{path}} of {{pack}} has a kind that isn't a string",
+  unknownPacks:
+    "PACK_TESTS contains {{ids}}, which pakf status doesn't report: set PACK_TESTS to all, or to a comma-separated list of pack ids",
+  noBase: "{{task}}: runs the tests of {{pack}}, because pakf records no base for the pack.",
+  skipped:
+    "{{task}}: skipped the tests of {{pack}}, because no file of its code differs from the pack. Set PACK_TESTS={{pack}} to run them.",
+  skippedEditable:
+    "{{task}}: skipped the tests of {{pack}}, because no file of its code differs from the pack other than the editable {{files}}. Set PACK_TESTS={{pack}} to run them.",
+  noReport: "pakf failed to report the state of the files of {{pack}}: {{reason}}",
+  ended: "it ended with {{status}}",
+  noStart: "pack-tests: node --test didn't start: {{reason}}",
+  stopped: "pack-tests: node --test stopped on {{signal}}",
+});
 
 type Env = Record<string, string | undefined>;
 
@@ -55,22 +79,22 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 export function parseReport(text: string): PackReport[] {
   const report: unknown = JSON.parse(text);
   if (!Array.isArray(report)) {
-    throw new TypeError("the report isn't a list of packs");
+    throw new TypeError(t("notList"));
   }
   return report.map((entry: unknown) => {
     if (!isRecord(entry) || typeof entry.name !== "string" || !Array.isArray(entry.files)) {
-      throw new TypeError("an entry of the report has no name or no list of files");
+      throw new TypeError(t("badEntry"));
     }
     const { name } = entry;
     const files = entry.files.map((file: unknown) => {
       if (!isRecord(file) || typeof file.path !== "string" || typeof file.state !== "string") {
-        throw new TypeError(`a file of ${name} has no path or no state`);
+        throw new TypeError(t("badFile", { pack: name }));
       }
       if (file.kind === undefined) {
         return { path: file.path, state: file.state };
       }
       if (typeof file.kind !== "string") {
-        throw new TypeError(`the file ${file.path} of ${name} has a kind that isn't a string`);
+        throw new TypeError(t("badKind", { path: file.path, pack: name }));
       }
       return { path: file.path, state: file.state, kind: file.kind };
     });
@@ -98,37 +122,26 @@ export function packTests(pack: string, report: PackReport[], env: Env): PackTes
   const ids = asked(env);
   const known = new Set(report.map((entry) => entry.name));
   const unknown = ids.filter((id) => id !== "all" && !known.has(id));
-  // sokf-implements: six5536/project-core:#tasks-4_ac-7
   if (unknown.length > 0) {
-    throw new RangeError(
-      `PACK_TESTS names ${unknown.join(", ")}, which pakf status doesn't report; it holds all, or pack ids that commas separate`,
-    );
+    throw new RangeError(t("unknownPacks", { ids: unknown.join(", ") }));
   }
-  // sokf-implements: six5536/project-core:#tasks-4_ac-4
   if (ids.includes("all") || ids.includes(pack)) {
     return { run: true };
   }
   const entry = report.find((candidate) => candidate.name === pack);
-  // sokf-implements: six5536/project-core:#tasks-4_ac-6
   if (entry === undefined) {
-    return {
-      run: true,
-      note: `${task}: runs the tests of ${pack}, because pakf records no base for the pack.`,
-    };
+    return { run: true, note: t("noBase", { task, pack }) };
   }
   // A document doesn't count, because the tests read no document.
-  // sokf-implements: six5536/project-core:#tasks-4_ac-2
   const code = entry.files.filter((file) => DIFFERS.has(file.state) && !isDocument(file.path));
   if (code.some((file) => !isEditableEdit(file))) {
     return { run: true };
   }
-  // sokf-implements: six5536/project-core:#tasks-4_ac-1
-  // sokf-implements: six5536/project-core:#tasks-4_ac-8
-  const editable =
-    code.length === 0 ? "" : ` other than the editable ${code.map((file) => file.path).join(", ")}`;
+  const files = code.map((file) => file.path).join(", ");
   return {
     run: false,
-    skipped: `${task}: skipped the tests of ${pack}, because no file of its code differs from the pack${editable}; PACK_TESTS=${pack} runs them.`,
+    skipped:
+      files === "" ? t("skipped", { task, pack }) : t("skippedEditable", { task, pack, files }),
   };
 }
 
@@ -137,30 +150,28 @@ function messageOf(error: unknown): string {
 }
 
 // Reads the report of pakf, which lib/npm-tool.mts runs through a shell on Windows.
-// sokf-implements: six5536/project-core:#tasks-4_ac-5
 function readReport(pack: string): PackReport[] {
   const status = runNpmTool("pakf", ["status", "--json"], { maxBuffer: 2 ** 26 });
-  const failure = `pakf failed to report the state of the files of ${pack}`;
   if (status.error !== undefined) {
-    throw new Error(`${failure}: ${status.error.message}`);
+    throw new Error(t("noReport", { pack, reason: status.error.message }));
   }
   if (status.status !== 0) {
     const output = `${status.stderr}${status.stdout}`.trim();
-    const cause =
-      output === "" ? `it exited with ${String(status.status ?? status.signal)}` : output;
-    throw new Error(`${failure}: ${cause}`);
+    const reason =
+      output === "" ? t("ended", { status: String(status.status ?? status.signal) }) : output;
+    throw new Error(t("noReport", { pack, reason }));
   }
   try {
     return parseReport(status.stdout);
   } catch (error) {
-    throw new Error(`${failure}: ${messageOf(error)}`, { cause: error });
+    throw new Error(t("noReport", { pack, reason: messageOf(error) }), { cause: error });
   }
 }
 
 function main(): number {
   const [pack = "", ...args] = process.argv.slice(2);
   if (pack === "" || args.length === 0) {
-    console.error("pack-tests: usage: pack-tests.mts <pack id> <argument of node --test>...");
+    console.error(t("usage"));
     return 2;
   }
   // A PACK_TESTS of only `all`, as a coverage session sets it, needs no report of pakf.
@@ -170,11 +181,10 @@ function main(): number {
   try {
     tests = all ? { run: true } : packTests(pack, readReport(pack), process.env);
   } catch (error) {
-    console.error(`pack-tests: ${messageOf(error)}`);
+    console.error(t("failed", { reason: messageOf(error) }));
     return 1;
   }
   if (!tests.run) {
-    // sokf-implements: six5536/project-core:#tasks-4_ac-3
     console.log(tests.skipped);
     return 0;
   }
@@ -183,11 +193,11 @@ function main(): number {
   }
   const result = spawnSync(process.execPath, ["--test", ...args], { stdio: "inherit" });
   if (result.error !== undefined) {
-    console.error(`pack-tests: node --test didn't start: ${result.error.message}`);
+    console.error(t("noStart", { reason: result.error.message }));
     return 1;
   }
   if (result.signal !== null) {
-    console.error(`pack-tests: node --test stopped on ${result.signal}`);
+    console.error(t("stopped", { signal: result.signal }));
   }
   return result.status ?? 1;
 }

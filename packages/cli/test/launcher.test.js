@@ -141,7 +141,6 @@ for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) {
     }),
   );
 
-  // sokf-tests: six5536/rust-cli-npm:#clinpm-1_ac-2
   test(`the launcher waits for a binary that handles ${signal}`, unix, () => {
     const slowly = `setTimeout(() => { console.log("done"); process.exit(3); }, 300)`;
     return withBinary(`process.on("${signal}", () => ${slowly})`, async ({ launcher, end }) => {
@@ -153,7 +152,6 @@ for (const signal of ["SIGTERM", "SIGINT", "SIGHUP"]) {
   });
 }
 
-// sokf-tests: six5536/rust-cli-npm:#clinpm-1_ac-3
 test("a signal that only the binary got gives the exit code 128 plus its number", unix, () => {
   const script = `process.kill(process.pid, "SIGTERM"); setInterval(() => {}, 1000)`;
   const result = run(cli, ["-e", script]);
@@ -161,7 +159,6 @@ test("a signal that only the binary got gives the exit code 128 plus its number"
   assert.strictEqual(result.status, 143);
 });
 
-// sokf-tests: six5536/rust-cli-npm:#clinpm-1_ac-3
 test("a signal other than the one passed on gives the exit code 128 plus its number", unix, () => {
   const script = `process.on("SIGTERM", () => process.kill(process.pid, "SIGKILL"))`;
   return withBinary(script, async ({ launcher, end }) => {
@@ -246,8 +243,8 @@ test("a signal that arrives after the end of the binary still ends the launcher"
   );
 });
 
-// sokf-tests: six5536/rust-cli-npm:#clinpm-1_ac-1
-// sokf-tests: six5536/rust-cli-npm:#clinpm-1_ac-2
+// sokf-tests: six5536/rust-cli-npm:#st-1
+// sokf-tests: stories-agent-users#st-48
 test("the binary gets the arguments and the streams, and the launcher its exit code", () => {
   const script = `
     process.stdin.on("data", (text) => process.stdout.write(text));
@@ -261,7 +258,6 @@ test("the binary gets the arguments and the streams, and the launcher its exit c
   assert.strictEqual(result.status, 7);
 });
 
-// sokf-tests: six5536/rust-cli-npm:#clinpm-1_ac-7
 test("a binary that isn't executable gives a message and the exit code 1", unix, () => {
   const launcher = install("not-executable", (binary) => {
     fs.writeFileSync(binary, "", { mode: 0o644 });
@@ -274,7 +270,6 @@ test("a binary that isn't executable gives a message and the exit code 1", unix,
 // Node.js throws `ETXTBSY` instead of emitting it as an event. Systems other than
 // Linux don't give the error reliably.
 const notLinux = { skip: process.platform !== "linux" };
-// sokf-tests: six5536/rust-cli-npm:#clinpm-1_ac-7
 test("a binary that is open for writing gives a message and the exit code 1", notLinux, () => {
   let file;
   const launcher = install("busy", (binary) => {

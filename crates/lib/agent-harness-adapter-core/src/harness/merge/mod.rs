@@ -17,7 +17,7 @@ pub(crate) use op::Op;
 pub use op::{EntryMatch, MergeOp};
 pub(crate) use remove::{holds_nothing, render_unmerge};
 use serde_json::Value;
-pub(crate) use toml::parse_toml;
+use toml::parse_toml;
 use toml_edit::DocumentMut;
 
 use crate::Result;

@@ -1,4 +1,4 @@
-//! Tool calls in Claude Code's terms (`KIT-11_AC-9`): the name that a hook
+//! Tool calls in Claude Code's terms: the name that a hook
 //! matcher written for Claude Code expects, and the input keys read by
 //! Claude Code's hooks.
 
@@ -10,7 +10,6 @@ use crate::hook::{ToolCall, ToolKind};
 /// normalises it: a shell call as `Bash`, a read call as `Read`, and a write
 /// call as `Edit`. An MCP call or any other call stays as it is. A harness
 /// without its own table of names uses this function.
-// sokf-implements: KIT-11_AC-9
 pub fn by_kind(call: &ToolCall) -> ToolCall {
     match call.kind {
         ToolKind::Shell => rename(call, "Bash"),
@@ -46,7 +45,7 @@ pub fn rename(call: &ToolCall, name: &str) -> ToolCall {
 
 /// `call` renamed to `name`, the call's name in the harness's table, or
 /// `call` as it is when `name` is `None` because the table doesn't list the
-/// call (`HAR-15_AC-2`).
+/// call.
 pub fn named(call: &ToolCall, name: Option<&str>) -> ToolCall {
     name.map_or_else(|| call.clone(), |n| rename(call, n))
 }
@@ -55,7 +54,6 @@ pub fn named(call: &ToolCall, name: Option<&str>) -> ToolCall {
 /// is the command itself. For an array, the command is its last element when
 /// `-c` or `-lc` comes before that element, else its elements joined by
 /// spaces.
-// sokf-implements: HAR-15_AC-3
 pub fn shell_command(input: &Value) -> Option<String> {
     let value = input.get("command").or_else(|| input.get("cmd"))?;
     match value {
@@ -86,7 +84,6 @@ mod tests {
 
     use super::*;
 
-    // sokf-tests: HAR-15_AC-3
     #[test]
     fn shell_commands_become_text() {
         for (input, want) in [
@@ -113,7 +110,6 @@ mod tests {
         assert_eq!(file_path(&json!({"x": 1})), None);
     }
 
-    // sokf-tests: KIT-11_AC-9
     #[test]
     fn by_kind_names_and_normalises() {
         let shell = ToolCall::new("exec", ToolKind::Shell, json!({"cmd": "ls", "cwd": "/p"}));
@@ -170,7 +166,6 @@ mod tests {
 
     proptest::proptest! {
         #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
-        // sokf-tests: HAR_P-4
         #[test]
         fn claude_names_are_total(call in calls()) {
             for h in crate::harness::builtin() {
@@ -186,8 +181,7 @@ mod tests {
         }
     }
 
-    // sokf-tests: HAR-15_AC-2
-    // sokf-tests: HAR-15_AC-1
+    // sokf-tests: stories-setup-owners#st-50
     #[test]
     fn each_harness_names_its_tools() {
         let cases = [

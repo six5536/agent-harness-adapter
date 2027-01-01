@@ -3,6 +3,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import process from "node:process";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -22,6 +23,7 @@ import {
   skippedArgs,
   skippedCrates,
   type ServiceFilter,
+  t,
   type Tier,
   toolchainArgs,
 } from "./rust-tests.mts";
@@ -43,7 +45,7 @@ test("the tier is fast, slow, ci, or local, and any other argument is refused wi
     assert.equal(parseTier([tier]), tier);
   }
   for (const args of [[], ["platform"], ["fast", "slow"]]) {
-    assert.throws(() => parseTier(args), /usage: rust-tests\.mts fast\|slow\|ci\|local/u);
+    assert.throws(() => parseTier(args), new RangeError(t("usage")));
   }
 });
 
@@ -55,7 +57,7 @@ test("the script stops at another argument with the code of a usage error", () =
       env: testEnv(dir),
     });
     assert.equal(result.status, 2);
-    assert.match(result.stderr, /^usage: rust-tests\.mts fast\|slow\|ci\|local/u);
+    assert.equal(result.stderr, `${t("usage")}\n`);
   });
 });
 
@@ -76,11 +78,9 @@ test("without a nightly toolchain, cargo runs its own", () => {
   assert.deepEqual(toolchainArgs("nightly-2026-11-05"), ["+nightly-2026-11-05"]);
 });
 
-// sokf-tests: six5536/rust:#rust-1_ac-1
-// sokf-tests: six5536/rust:#rust-1_ac-2
-// sokf-tests: six5536/rust:#rust-1_ac-3
+// sokf-tests: six5536/rust:#st-1
 test("the fast tier selects the tests that aren't ignored, and each other tier the ignored tests of its own", () => {
-  assert.deepEqual(selectArgs("fast"), []);
+  assert.deepEqual(selectArgs("fast"), ["--no-tests=pass"]);
   assert.deepEqual(selectArgs("slow"), ["--run-ignored", "only", "--no-tests=pass"]);
   assert.deepEqual(selectArgs("ci").slice(3), [
     "--ignore-default-filter",
@@ -94,9 +94,43 @@ test("the fast tier selects the tests that aren't ignored, and each other tier t
   ]);
 });
 
-// sokf-tests: six5536/rust:#rust-2_ac-1
+// sokf-tests: six5536/rust:#st-1
+test("the default filter of nextest leaves out the tests in the modules ci_only and local_only", () => {
+  const settings = readFileSync(new URL("../../nextest.toml", import.meta.url), "utf8");
+  const pattern = /^default-filter = "not test\(\/(.+)\/\)"$/mu.exec(settings)?.[1];
+  assert.ok(pattern !== undefined, settings);
+  const leftOutNames = new RegExp(pattern, "u");
+  for (const name of ["ci_only::pushes", "git::ci_only::pushes", "speed::local_only::parses"]) {
+    assert.ok(leftOutNames.test(name), name);
+  }
+  for (const name of ["pushes", "git::ci_only_too::pushes", "git::not_local_only::parses"]) {
+    assert.ok(!leftOutNames.test(name), name);
+  }
+});
+
+test("each tier passes without a test, with and without the coverage, in the measured and the skipped crates", () => {
+  for (const tier of ["fast", "slow", "ci", "local"] as const) {
+    const runs = {
+      plain: plainArgs(tier, []),
+      coverage: coverageArgs(tier, undefined, []),
+      skipped: skippedArgs(tier, ["py"]),
+    };
+    for (const [name, args] of Object.entries(runs)) {
+      const passes = args.filter((arg) => arg === "--no-tests=pass");
+      assert.equal(passes.length, 1, `${tier}, ${name}: ${args.join(" ")}`);
+    }
+  }
+});
+
+// sokf-tests: six5536/rust:#st-2
 test("a tier builds the measured crates with every feature", () => {
-  assert.deepEqual(plainArgs("fast", []), ["nextest", "run", "--workspace", "--all-features"]);
+  assert.deepEqual(plainArgs("fast", []), [
+    "nextest",
+    "run",
+    "--workspace",
+    "--all-features",
+    "--no-tests=pass",
+  ]);
   assert.deepEqual(plainArgs("slow", ["py"]), [
     "nextest",
     "run",
@@ -110,8 +144,7 @@ test("a tier builds the measured crates with every feature", () => {
   ]);
 });
 
-// sokf-tests: six5536/rust:#rust-2_ac-2
-test("a tier builds the skipped crates with their default features, and passes without a test", () => {
+test("a tier builds the skipped crates with their default features", () => {
   assert.deepEqual(skippedArgs("fast", ["py", "node"]), [
     "nextest",
     "run",
@@ -236,7 +269,7 @@ test("a failed clean fails the tier before the tests, with a message", () => {
   const result = run("fast", [crate("lib")], "start", "clean", 1);
   assert.equal(result.code, 1);
   assert.deepEqual(result.calls, [cleanArgs("nightly")]);
-  assert.deepEqual(result.err, ["cargo llvm-cov clean failed"]);
+  assert.deepEqual(result.err, [t("cleanFailed")]);
 });
 
 const postgresql = "test(/(^|::)needs_postgresql::/)";
@@ -259,8 +292,6 @@ test("the filters of the services are the variables RUST_TESTS_SERVICE_<NAME> th
   assert.deepEqual(serviceFilters({ PATH: "/usr/bin" }), []);
 });
 
-// sokf-tests: six5536/rust:#rust-1_ac-5
-// sokf-tests: six5536/rust:#rust-1_ac-7
 test("the tiers leave out the tests of the services only in CI on macOS and Windows", () => {
   const filters = serviceFilters(services);
   for (const platform of ["darwin", "win32"] as const) {
@@ -274,12 +305,10 @@ test("the tiers leave out the tests of the services only in CI on macOS and Wind
   }
 });
 
-// sokf-tests: six5536/rust:#rust-1_ac-5
 test("each tier adds the filters of the services that it leaves out to its own selection", () => {
   const leftOut = serviceFilters(services);
   const without =
     "not ((test(/(^|::)needs_object_store::/)) or (test(/(^|::)needs_postgresql::/)))";
-  // A workspace whose tests all need a service has no fast test left, and passes.
   assert.deepEqual(selectArgs("fast", leftOut), ["--no-tests=pass", "-E", without]);
   assert.deepEqual(selectArgs("slow", leftOut), [
     "--run-ignored",
@@ -303,7 +332,6 @@ test("each tier adds the filters of the services that it leaves out to its own s
   }
 });
 
-// sokf-tests: six5536/rust:#rust-1_ac-5
 test("every run of a tier, with and without the coverage, leaves out the tests of the services", () => {
   const leftOut = serviceFilters({ RUST_TESTS_SERVICE_POSTGRESQL: postgresql });
   const packages = [crate("lib"), crate("py", skip)];
@@ -321,12 +349,14 @@ test("every run of a tier, with and without the coverage, leaves out the tests o
   }
 });
 
-// sokf-tests: six5536/rust:#rust-1_ac-6
 test("a tier prints the variable of each service whose tests it leaves out, and why", () => {
   const leftOut = serviceFilters({ RUST_TESTS_SERVICE_POSTGRESQL: postgresql });
+  const values = { variable: "RUST_TESTS_SERVICE_POSTGRESQL", filter: postgresql };
   assert.deepEqual(leftOutLines("fast", leftOut, "darwin"), [
-    `test:fast:rust: left out the tests of RUST_TESTS_SERVICE_POSTGRESQL, ${postgresql}, because CI runs no service on macOS; CI on Linux runs them.`,
+    t("leftOut", { tier: "fast", ...values, platform: "macOS" }),
   ]);
-  assert.match(leftOutLines("slow", leftOut, "win32")[0], /^test:slow:rust: .* on Windows;/u);
+  assert.deepEqual(leftOutLines("slow", leftOut, "win32"), [
+    t("leftOut", { tier: "slow", ...values, platform: "Windows" }),
+  ]);
   assert.deepEqual(leftOutLines("fast", [], "darwin"), []);
 });

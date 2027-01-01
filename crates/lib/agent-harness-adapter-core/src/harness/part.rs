@@ -1,6 +1,9 @@
 //! Profiles and parts: what a harness renders from a tool's integration,
 //! with one profile for each harness and scope. The library embeds no
 //! content in them.
+//!
+//! A part for an item has the item's name, because the library finds the item of
+//! a part by that name, and reports each item without a part as unsupported.
 
 use std::{fmt, path::Path, sync::Arc};
 
@@ -10,11 +13,9 @@ use crate::{
     integration::Item,
 };
 
-// sokf:begin external-part
 /// A part that the library doesn't write as a file. The tool reads and
 /// writes the part itself, such as by running
 /// `claude mcp add-json --scope user`.
-// sokf-implements: KIT-2_AC-4
 pub trait ExternalPart: fmt::Debug + Send + Sync {
     /// Where the part is, as the report shows it, such as
     /// `claude mcp (user)`.
@@ -34,7 +35,6 @@ pub trait ExternalPart: fmt::Debug + Send + Sync {
     /// uninstall keeps the part and warns.
     ///
     /// [`remove`]: ExternalPart::remove
-    // sokf-implements: KIT-22_AC-5
     fn removable(&self) -> bool {
         false
     }
@@ -47,7 +47,6 @@ pub trait ExternalPart: fmt::Debug + Send + Sync {
         )))
     }
 }
-// sokf:end external-part
 
 /// A part's kind and the content the tool wants there.
 #[derive(Debug, Clone)]
@@ -103,8 +102,7 @@ impl Part {
     /// The part as a reference, which points its harness at the item's
     /// source, such as with `@AGENTS.md`. The library writes the part, unless
     /// another harness's part is a copy of the source that this harness always
-    /// loads, even without the reference (`KIT-19`).
-    // sokf-implements: KIT-23_AC-2
+    /// loads, even without the reference.
     #[must_use]
     pub fn reference(mut self) -> Self {
         self.reference = true;
@@ -129,7 +127,6 @@ impl Part {
 
     /// A `file` part: `files`, as pairs of a relative path and a text,
     /// under the directory `dir`, written with LF line endings.
-    // sokf-implements: KIT-2_AC-1
     pub fn files(
         name: impl Into<String>,
         dir: impl Into<String>,
@@ -146,7 +143,6 @@ impl Part {
 
     /// A `region` part in `file`. A harness chooses the file when it
     /// renders, from the files under the root.
-    // sokf-implements: KIT-2_AC-2
     pub fn region(
         name: impl Into<String>,
         file: impl Into<String>,
@@ -338,9 +334,6 @@ mod tests {
         }
     }
 
-    // sokf-tests: KIT-2_AC-1
-    // sokf-tests: KIT-2_AC-2
-    // sokf-tests: KIT-2_AC-4
     #[test]
     fn constructors_set_the_kind() {
         let p = Profile::new(vec![

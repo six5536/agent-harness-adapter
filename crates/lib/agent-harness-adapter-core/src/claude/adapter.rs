@@ -18,6 +18,7 @@ use crate::{
     harness::{Companion, Context, FolderVariable, Harness, Markers, Part, Reads, Scope},
     hook::{Answer, Event, HookInput, Output, ToolCall, ToolKind},
     integration::{Background, Command, Integration, Item, McpServer},
+    jsonc::without_mark,
 };
 
 /// Claude Code (`claude`).
@@ -26,29 +27,27 @@ pub struct Claude;
 
 const ID: &str = "claude";
 
-/// The instructions file under `root`. It is `AGENTS.md` if `CLAUDE.md` has
-/// a line `@AGENTS.md`, or if `CLAUDE.md` is absent and `AGENTS.md` exists.
+/// The instructions file under `root`. It is `AGENTS.md` if `CLAUDE.md` has a
+/// line `@AGENTS.md`, or if `CLAUDE.md` is absent and `AGENTS.md` exists.
 /// Otherwise it is `CLAUDE.md`. An install creates the chosen file if it is
 /// absent. If the chosen file is `AGENTS.md` and `CLAUDE.md` is absent, the
-/// install also creates `CLAUDE.md` with the line `@AGENTS.md`
-/// (`HAR-1_AC-9`), because Claude Code loads `AGENTS.md` only through that
-/// import. A caller that writes the chosen file outside an install must also
-/// make sure that `CLAUDE.md` has that import. Returns an error if
-/// `CLAUDE.md` can't be read as text.
+/// install also creates `CLAUDE.md` with the line `@AGENTS.md`, because Claude
+/// Code loads `AGENTS.md` only through that import. A caller that writes the
+/// chosen file outside an install must also make sure that `CLAUDE.md` has that
+/// import. Returns an error if `CLAUDE.md` can't be read as text.
 ///
 /// An install also keeps the tool's region in a `CLAUDE.md` that imports
 /// `AGENTS.md` and already contains the region. This function is given no
 /// tool, so it can't find the region.
-// sokf-implements: HAR-1_AC-2
 pub fn instructions_file(root: &Path) -> Result<&'static str> {
     chosen_file(root, root.join("AGENTS.md").is_file(), None)
 }
 
-/// The instructions file chosen by the rule of `HAR-1_AC-2`. `agents` says
-/// whether `AGENTS.md` is a file under `root` or a file written by another
-/// harness of the run. `tool` is the tool of a run, if any. A `CLAUDE.md`
-/// that imports `AGENTS.md` and contains that tool's region stays the
-/// instructions file.
+/// The instructions file chosen by the rule of [`instructions_file`]. `agents`
+/// says whether `AGENTS.md` is a file under `root` or a file written by another
+/// harness of the run. `tool` is the tool of a run, if any. A `CLAUDE.md` that
+/// imports `AGENTS.md` and contains that tool's region stays the instructions
+/// file.
 fn chosen_file(root: &Path, agents: bool, tool: Option<&str>) -> Result<&'static str> {
     let Some(text) = claude_md(root)? else {
         return Ok(if agents { "AGENTS.md" } else { "CLAUDE.md" });
@@ -72,12 +71,11 @@ fn claude_md(root: &Path) -> Result<Option<String>> {
 
 /// Whether `text` has a line `@AGENTS.md`.
 fn imports_agents(text: &str) -> bool {
-    text.lines().any(|l| l.trim() == "@AGENTS.md")
+    without_mark(text).lines().any(|l| l.trim() == "@AGENTS.md")
 }
 
 /// Where Claude Code loads the instructions at `cx`: the chosen file, and
 /// `AGENTS.md` too when the chosen file is a `CLAUDE.md` that imports it.
-// sokf-implements: HAR-1_AC-2
 fn instructions_reads(cx: &Context) -> Result<Reads> {
     let own = location(Item::Instructions, cx)?;
     let imported = cx.scope == Scope::Project
@@ -87,14 +85,18 @@ fn instructions_reads(cx: &Context) -> Result<Reads> {
     Ok(Reads::always(own.into_iter().chain(also)))
 }
 
-/// The reference to the instructions' source (`HAR-14_AC-1`): the file read
-/// by Claude Code, and its import line. At the project scope, they are
+/// The reference to the instructions' source: the file read by Claude Code,
+/// and its import line. At the project scope, they are
 /// `CLAUDE.md` and `@<path>`. At the user scope, they are
 /// `.claude/CLAUDE.md` and `@~/<path>`. `None` if the instructions have no
-/// source, or if the source is that file or is outside the root.
-// sokf-implements: HAR-14_AC-1
+/// source, or if the source is that file or is outside the root. Also `None` if
+/// the path contains white space or a `#`, because Claude Code ends the path of an
+/// import there.
 fn reference(integration: &Integration, cx: &Context) -> Option<(&'static str, String)> {
     let rel = cx.relative(&integration.source(Item::Instructions)?.path)?;
+    if rel.contains(|c: char| c.is_whitespace() || c == '#') {
+        return None;
+    }
     match cx.scope {
         Scope::Project if rel != "CLAUDE.md" => Some(("CLAUDE.md", format!("@{rel}"))),
         Scope::User if rel != cx.location(".claude/CLAUDE.md") => {
@@ -109,7 +111,6 @@ fn reference(integration: &Integration, cx: &Context) -> Option<(&'static str, S
     clippy::unnecessary_wraps,
     reason = "`GroupHooks::event` takes this shape, as some harnesses lack an event"
 )]
-// sokf-implements: HAR-1_AC-3
 fn event_name(event: Event) -> Option<&'static str> {
     Some(match event {
         Event::SessionStart => "SessionStart",
@@ -139,7 +140,6 @@ pub(crate) fn matcher(kind: ToolKind) -> Option<&'static str> {
 /// it isn't empty and has only ASCII letters, which Claude Code matches as
 /// the exact name of a tool, and else none, because Claude Code might read
 /// any other matcher as a regular expression.
-// sokf-implements: HAR-1_AC-3
 pub(crate) fn named_matcher(name: &str) -> Option<&str> {
     (!name.is_empty() && name.bytes().all(|b| b.is_ascii_alphabetic())).then_some(name)
 }
@@ -205,7 +205,6 @@ impl Harness for Claude {
         ID
     }
 
-    // sokf-implements: HAR-15_AC-1
     fn program(&self) -> Option<&str> {
         Some("claude")
     }
@@ -222,7 +221,6 @@ impl Harness for Claude {
     }
 
     /// Both kinds, at every event.
-    // sokf-implements: HAR-1_AC-11
     fn background_hooks(&self, _event: Event) -> &[Background] {
         &[Background::Run, Background::Wake]
     }
@@ -231,7 +229,6 @@ impl Harness for Claude {
     /// part of `parts` writes the instructions to `AGENTS.md` and `CLAUDE.md`
     /// is absent, because Claude Code loads `CLAUDE.md`, but loads
     /// `AGENTS.md` only through that import.
-    // sokf-implements: HAR-1_AC-9
     fn companions(&self, cx: &Context, parts: &[Part]) -> Vec<Companion> {
         let to_agents = parts
             .iter()
@@ -252,7 +249,6 @@ impl Harness for Claude {
     /// still contains another tool's block. Without the line, Claude Code
     /// would no longer load `AGENTS.md`. Nothing when one of the two files is a
     /// link to the other, because Claude Code then loads `AGENTS.md` itself.
-    // sokf-implements: HAR-1_AC-10
     fn kept_companions(
         &self,
         cx: &Context,
@@ -276,7 +272,7 @@ impl Harness for Claude {
             return Vec::new();
         }
         let text = match claude.as_deref() {
-            Some(t) if !t.trim().is_empty() => {
+            Some(t) if !without_mark(t).trim().is_empty() => {
                 let eol = if t.contains("\r\n") { "\r\n" } else { "\n" };
                 format!("{}{eol}{eol}@AGENTS.md{eol}", t.trim_end())
             }
@@ -289,29 +285,22 @@ impl Harness for Claude {
         )]
     }
 
-    // sokf-implements: HAR-1_AC-1
     fn scopes(&self) -> &[Scope] {
         &[Scope::Project, Scope::User, Scope::Local]
     }
 
-    // sokf-implements: HAR-18_AC-5
     fn default_user_folder(&self) -> Option<&str> {
         Some(".claude")
     }
 
-    // sokf-implements: HAR-18_AC-1
     fn folder_variables(&self) -> &[FolderVariable] {
         const { &[FolderVariable::new("CLAUDE_CONFIG_DIR", ".claude")] }
     }
 
-    // sokf-implements: HAR-16_AC-2
     fn used(&self, cx: &Context) -> bool {
         crate::common::used::used(cx, &["CLAUDE.md", ".claude"], &[".claude"])
     }
 
-    // sokf-implements: HAR-1_AC-6
-    // sokf-implements: HAR-1_AC-7
-    // sokf-implements: HAR-1_AC-8
     fn render(&self, integration: &Integration, cx: &Context) -> Result<Vec<Part>> {
         let mut out = Vec::new();
         for item in integration.items() {
@@ -325,7 +314,6 @@ impl Harness for Claude {
                     }
                     // Without a reference, the part contains a copy of the
                     // instructions.
-                    // sokf-implements: HAR-14_AC-3
                     None => parts::instructions(
                         &at,
                         integration.instructions_block().unwrap_or_default(),
@@ -375,18 +363,17 @@ impl Harness for Claude {
         true
     }
 
-    // sokf-implements: HAR-1_AC-4
-    // sokf-implements: HAR-9_AC-2
     fn parse_hook(&self, event: Event, text: &str) -> serde_json::Result<HookInput> {
         // The Cursor CLI runs Claude Code's hooks, but sends them Cursor's
-        // input.
+        // input. It accepts Claude Code's answers, so only the input needs
+        // this. The check is here because the harness core knows no harness's
+        // formats.
         if protocol::raw_object(text)?.get("cursor_version").is_some() {
             return crate::cursor::Cursor.parse_hook(event, text);
         }
         protocol::parse(ID, event, text, tool_kind, "last_assistant_message")
     }
 
-    // sokf-implements: HAR-1_AC-5
     fn answer(&self, event: Event, answer: &Answer) -> Result<Output> {
         protocol::answer(ID, event, event_name(event), answer)
     }

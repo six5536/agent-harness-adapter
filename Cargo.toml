@@ -11,7 +11,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.8.0"
+version = "0.9.0"
 authors = ["six5536 <10079653+six5536@users.noreply.github.com>"]
 edition = "2024"
 # The oldest toolchain supported by the published crates, checked by the task
@@ -47,6 +47,10 @@ same-same = { version = "0.1.0", default-features = false, features = [
 ] }
 regex = { version = "1.13", default-features = false, features = ["std", "unicode-perl"] }
 schemars = "1.2"
+# The access control lists of Linux, which the standard library can't read. The
+# crate has safe functions for the system calls, so this project needs no unsafe
+# code for them.
+rustix = { version = "1.1.7", default-features = false, features = ["fs", "std"] }
 serde = { version = "1", features = ["derive", "std"] }
 serde_json = { version = "1.0", features = ["preserve_order"] }
 similar = "3.2"
@@ -58,8 +62,8 @@ insta = "1.47"
 proptest = "1.11"
 
 # Internal crates
-agent-harness-adapter-bind = { path = "crates/bind/agent-harness-adapter-bind", version = "0.8.0" }
-agent-harness-adapter-core = { path = "crates/lib/agent-harness-adapter-core", version = "0.8.0" }
+agent-harness-adapter-bind = { path = "crates/bind/agent-harness-adapter-bind", version = "0.9.0" }
+agent-harness-adapter-core = { path = "crates/lib/agent-harness-adapter-core", version = "0.9.0" }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
@@ -78,7 +82,8 @@ missing_panics_doc = "allow"
 must_use_candidate = "allow"
 similar_names = "allow"
 
-# The release profile optimises the build for speed.
+# The release profile optimises the build for speed. A project can delete `panic = "abort"`
+# where it needs a panic to unwind, such as in a Node or Python binding.
 [profile.release]
 opt-level = 2 # level 3 adds little speed for a longer build, and "z" suits only a WASM build
 strip = true # strip the debug information and symbols

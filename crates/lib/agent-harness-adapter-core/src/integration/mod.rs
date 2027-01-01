@@ -7,10 +7,12 @@
 mod declaration;
 mod hook;
 mod items;
+mod one_name;
 mod skill;
 mod source;
 mod text_file;
 
+pub(crate) use declaration::DISPATCH;
 pub use declaration::{ADAPTER, BlockOrder, Integration, Item};
 pub use hook::{Background, Hook};
 pub use items::{Agent, Command, McpServer, Transport};

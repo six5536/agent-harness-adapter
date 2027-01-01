@@ -10,6 +10,7 @@ import {
   readFileSync,
   readlinkSync,
   rmSync,
+  statSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -17,12 +18,14 @@ import {
 import { join } from "node:path";
 import process from "node:process";
 import { test } from "node:test";
+import { failureCause } from "../../../.config/mise/scripts/lib/failure-cause.mts";
 import { testEnv } from "../../../.config/mise/scripts/lib/test-env.mts";
 import { runPipe } from "./archive.mts";
 import {
   archiveKey,
   builtinCaches,
   type Env,
+  listPath,
   parseCaches,
   prefixOf,
   readSettings,
@@ -36,10 +39,14 @@ import {
   runnerContext,
   turnOnBuild,
 } from "./cache-s3.mts";
-import { type Call, scratch, scratchFolder, settingsEnv, store } from "./test-runner.mts";
-// The import of the shared environment of a test's child processes takes the file past the limit of 10 imports.
+// The imports of project-core's modules take the file past the limit of 10 imports.
 // oxlint-disable-next-line import/max-dependencies
+import { type Call, keyOf, scratch, scratchFolder, settingsEnv, store } from "./test-runner.mts";
 import { snapshot, toolsTree } from "./test-tree.mts";
+import { t } from "./texts.mts";
+
+// The values of each message about the tools cache of a job.
+const tools = { name: "tools", key: keyOf("tools") };
 
 test("the settings are read, with the region auto by default", () => {
   assert.deepEqual(readSettings(settingsEnv), {
@@ -94,7 +101,7 @@ test("a key starts with the scope, the repository, and the platform", () => {
   );
   assert.throws(
     () => prefixOf({ ...settingsEnv, GITHUB_REPOSITORY: "../x" }),
-    /GITHUB_REPOSITORY/u,
+    new Error(t("invalidRunner")),
   );
 });
 
@@ -131,36 +138,41 @@ test("the project's list gives each cache its name and paths", () => {
   assert.deepEqual(parseCaches("[]"), []);
 });
 
+// The message for a list whose only cache, `a`, has the invalid path `path`.
+function invalidPath(path: string): string {
+  return t("invalidPath", { number: 1, name: "a", path });
+}
+
 test("a malformed list fails with a message that names the file", () => {
-  const cases: [string, RegExp][] = [
-    ["{", /not JSON/u],
-    ["{}", /not a list of caches/u],
-    ["[1]", /cache 1 is not an object/u],
-    ['[{"name": "Big", "paths": ["a"] }]', /needs a name/u],
-    ['[{"name": "tools-x", "paths": ["a"] }]', /the pack's own caches/u],
-    ['[{"name": "cargo", "paths": ["a"] }]', /the pack's own caches/u],
+  // The test compares only the start of each message, because the first message ends with a
+  // reason given by the JSON parser.
+  const cases: [string, string][] = [
+    ["{", t("notJson", { reason: "" })],
+    ["{}", t("notCaches")],
+    ["[1]", t("notCache", { number: 1 })],
+    ['[{"name": "Big", "paths": ["a"] }]', t("invalidName", { number: 1 })],
+    ['[{"name": "tools-x", "paths": ["a"] }]', t("reservedName", { number: 1, name: "tools-x" })],
+    ['[{"name": "cargo", "paths": ["a"] }]', t("reservedName", { number: 1, name: "cargo" })],
     [
       '[{"name": "a", "paths": ["a"] }, {"name": "a", "paths": ["b"] }]',
-      /cache 2 takes the name a a second time/u,
+      t("repeatedName", { number: 2, name: "a" }),
     ],
-    ['[{"name": "a", "paths": [] }]', /needs paths/u],
-    ['[{"name": "a", "paths": ["/etc"] }]', /must name a folder or a file inside/u],
-    ['[{"name": "a", "paths": ["~/../x"] }]', /must name a folder or a file inside/u],
-    ['[{"name": "a", "paths": ["C:/x"] }]', /must name a folder or a file inside/u],
-    ['[{"name": "a", "paths": ["-build"] }]', /not start with -/u],
-    ['[{"name": "a", "paths": ["."] }]', /without \. or \.\./u],
-    ['[{"name": "a", "paths": ["~/."] }]', /without \. or \.\./u],
-    ['[{"name": "a", "paths": ["build/"] }]', /an empty part/u],
-    ['[{"name": "a", "paths": ["./build"] }]', /without \. or \.\./u],
-    ['[{"name": "a", "paths": ["~/--exclude=x"] }]', /not start with -/u],
-    ['[{"name": "a", "paths": ["~/a", "b"] }]', /mixes paths/u],
+    ['[{"name": "a", "paths": [] }]', t("noPaths", { number: 1, name: "a" })],
+    ['[{"name": "a", "paths": ["/etc"] }]', invalidPath("/etc")],
+    ['[{"name": "a", "paths": ["~/../x"] }]', invalidPath("~/../x")],
+    ['[{"name": "a", "paths": ["C:/x"] }]', invalidPath("C:/x")],
+    ['[{"name": "a", "paths": ["-build"] }]', invalidPath("-build")],
+    ['[{"name": "a", "paths": ["."] }]', invalidPath(".")],
+    ['[{"name": "a", "paths": ["~/."] }]', invalidPath("~/.")],
+    ['[{"name": "a", "paths": ["build/"] }]', invalidPath("build/")],
+    ['[{"name": "a", "paths": ["./build"] }]', invalidPath("./build")],
+    ['[{"name": "a", "paths": ["~/--exclude=x"] }]', invalidPath("~/--exclude=x")],
+    ['[{"name": "a", "paths": ["~/a", "b"] }]', t("mixedPaths", { number: 1, name: "a" })],
   ];
-  for (const [text, message] of cases) {
+  for (const [text, reason] of cases) {
     assert.throws(
       () => parseCaches(text),
-      (error: Error) =>
-        error.message.startsWith(".config/ci-cache-s3/caches.project.json: ") &&
-        message.test(error.message),
+      (error: Error) => error.message.startsWith(t("fileError", { file: listPath, reason })),
       text,
     );
   }
@@ -170,9 +182,7 @@ test("a list that names keyFiles fails with a message that names the file and sa
   assert.throws(
     () =>
       parseCaches(JSON.stringify([{ name: "web", paths: ["web/.cache"], keyFiles: ["a.json"] }])),
-    (error: Error) =>
-      error.message.startsWith(".config/ci-cache-s3/caches.project.json: cache 1 has keyFiles") &&
-      error.message.includes("no longer reads"),
+    new Error(t("fileError", { file: listPath, reason: t("keyFiles", { number: 1 }) })),
   );
 });
 
@@ -184,9 +194,12 @@ test("without the store's settings, the restore names them, runs nothing, and th
   });
   await restore("", run.context);
   assert.deepEqual(run.calls, []);
-  assert.deepEqual(run.lines, [
-    "::notice::ci-cache-s3 uses no store, because CI_CACHE_S3_ENDPOINT, CI_CACHE_S3_BUCKET are empty",
-  ]);
+  const names = "CI_CACHE_S3_ENDPOINT, CI_CACHE_S3_BUCKET";
+  assert.deepEqual(run.lines, [`::notice::${t("emptySettings", { names })}`]);
+  const name = "CI_CACHE_S3_ENDPOINT";
+  const one = scratch(() => ({}), { ...settingsEnv, [name]: "" });
+  await restore("", one.context);
+  assert.deepEqual(one.lines, [`::notice::${t("emptySetting", { name })}`]);
   turnOnBuild("", run.context);
   await save(run.context);
   assert.deepEqual(run.calls, []);
@@ -197,7 +210,10 @@ test("a malformed list fails the restore even without the store", async () => {
   const run = scratch(() => ({}), { ...settingsEnv, CI_CACHE_S3_BUCKET: "" });
   mkdirSync(join(run.dirs.workspace, ".config/ci-cache-s3"), { recursive: true });
   writeFileSync(join(run.dirs.workspace, ".config/ci-cache-s3/caches.project.json"), "{");
-  await assert.rejects(restore("", run.context), /caches\.project\.json: not JSON/u);
+  const message = t("fileError", { file: listPath, reason: t("notJson", { reason: "" }) });
+  await assert.rejects(restore("", run.context), (error: Error) =>
+    error.message.startsWith(message),
+  );
 });
 
 test("a hit extracts its archive, and a miss is saved after the task", async () => {
@@ -237,8 +253,8 @@ test("a hit extracts its archive, and a miss is saved after the task", async () 
       ["/usr/bin/tar", "-xpf", "-", "-C", run.dirs.home],
     ],
   );
-  assert.ok(run.lines.some((line) => line.startsWith("ci-cache-s3: tools restored")));
-  assert.ok(run.lines.some((line) => line.startsWith("ci-cache-s3: cargo missed")));
+  assert.ok(run.lines.includes(t("restored", tools)));
+  assert.ok(run.lines.includes(t("missed", { name: "cargo", key: keyOf("cargo") })));
 
   run.calls.length = 0;
   mkdirSync(join(run.dirs.home, ".cargo/registry"), { recursive: true });
@@ -259,35 +275,25 @@ test("a hit extracts its archive, and a miss is saved after the task", async () 
   );
 });
 
-// sokf-tests: six5536/ci-cache-s3:#cache-2_ac-1
 test("a cache whose paths are as the restore left them isn't saved, and one that changed is", async () => {
   const run = scratch(store(() => true));
-  const tools = join(run.dirs.home, ".tools");
-  mkdirSync(join(tools, "mise/installs/node/26.13.1"), { recursive: true });
-  writeFileSync(join(tools, "a.txt"), "a\n");
+  const folder = join(run.dirs.home, ".tools");
+  mkdirSync(join(folder, "mise/installs/node/26.13.1"), { recursive: true });
+  writeFileSync(join(folder, "a.txt"), "a\n");
   // The double extracts nothing, so the tools as they are represent what the archive
   // contained.
   await restore("", run.context);
   run.calls.length = 0;
   await save(run.context);
   assert.deepEqual(run.calls, []);
-  assert.ok(
-    run.lines.includes(
-      "ci-cache-s3: tools unchanged, so dev/owner/repo/Linux-X64/tools/v3/current.tar.zst stays",
-    ),
-    run.lines.join("\n"),
-  );
+  assert.ok(run.lines.includes(t("unchanged", tools)), run.lines.join("\n"));
   // mise installs a new version, and the save uploads the archive again.
-  mkdirSync(join(tools, "mise/installs/node/26.14.0"), { recursive: true });
+  mkdirSync(join(folder, "mise/installs/node/26.14.0"), { recursive: true });
   run.lines.length = 0;
   await save(run.context);
-  assert.ok(
-    run.lines.includes(
-      "ci-cache-s3: tools changed since the restore, first at .tools/mise/installs/node/26.14.0",
-    ),
-    run.lines.join("\n"),
-  );
-  assert.ok(run.lines.some((line) => line.startsWith("ci-cache-s3: tools saved")));
+  const changed = t("changed", { name: "tools", path: ".tools/mise/installs/node/26.14.0" });
+  assert.ok(run.lines.includes(changed), run.lines.join("\n"));
+  assert.ok(run.lines.includes(t("saved", { ...tools, size: 1000, baseline: 1000 })));
 });
 
 test("a file of the same size whose time of change differs counts as a change", async () => {
@@ -298,7 +304,7 @@ test("a file of the same size whose time of change differs counts as a change", 
   utimesSync(join(run.dirs.home, ".tools/a.txt"), new Date(0), new Date(0));
   await save(run.context);
   assert.ok(
-    run.lines.includes("ci-cache-s3: tools changed since the restore, first at .tools/a.txt"),
+    run.lines.includes(t("changed", { name: "tools", path: ".tools/a.txt" })),
     run.lines.join("\n"),
   );
 });
@@ -312,7 +318,7 @@ test("cargo's record of its uses of the downloads counts for no change, and goes
   writeFileSync(join(run.dirs.home, ".cargo/.global-cache"), "newer uses\n");
   run.calls.length = 0;
   await save(run.context);
-  assert.ok(run.lines.some((line) => line.startsWith("ci-cache-s3: cargo unchanged")));
+  assert.ok(run.lines.includes(t("unchanged", { name: "cargo", key: keyOf("cargo") })));
   writeFileSync(join(run.dirs.home, ".cargo/registry/cache/x.crate"), "crate\n");
   run.calls.length = 0;
   await save(run.context);
@@ -320,7 +326,6 @@ test("cargo's record of its uses of the downloads counts for no change, and goes
   assert.deepEqual(tar?.args.slice(4), [".cargo/registry", ".cargo/.global-cache"]);
 });
 
-// sokf-tests: six5536/ci-cache-s3:#cache-1_ac-2
 test("a job restores the one archive of a cache whatever it holds", async () => {
   // The store has the archive of the tools under its one key, whatever the mise files contain.
   const run = scratch(store((key) => key.endsWith("/tools/v3/current.tar.zst")));
@@ -330,12 +335,7 @@ test("a job restores the one archive of a cache whatever it holds", async () => 
   const other = scratch(store((key) => key.endsWith("/tools/v3/current.tar.zst")));
   await restore("", other.context);
   for (const job of [run, other]) {
-    assert.ok(
-      job.lines.includes(
-        "ci-cache-s3: tools restored dev/owner/repo/Linux-X64/tools/v3/current.tar.zst",
-      ),
-      job.lines.join("\n"),
-    );
+    assert.ok(job.lines.includes(t("restored", tools)), job.lines.join("\n"));
   }
 });
 
@@ -361,11 +361,8 @@ test("an archive that can't be extracted is replaced", async () => {
     call.command === "/usr/bin/tar" && call.args[0] === "-xpf" ? { status: 2, stderr: "bad" } : {},
   );
   await restore("", run.context);
-  assert.ok(
-    run.lines.some(
-      (line) => line.includes("tools couldn't extract") && line.endsWith(": /usr/bin/tar: bad"),
-    ),
-  );
+  const reason = t("commandFailed", { command: "/usr/bin/tar", reason: "bad" });
+  assert.ok(run.lines.includes(`::warning::${t("noExtract", { ...tools, reason })}`));
   // The job installs the tools cold.
   mkdirSync(join(run.dirs.home, ".tools"), { recursive: true });
   run.calls.length = 0;
@@ -388,9 +385,8 @@ test("a bucket that can't be read warns and leaves the store out", async () => {
   );
   await restore("", run.context);
   assert.equal(run.calls.length, 1);
-  assert.deepEqual(run.lines, [
-    "::warning::ci-cache-s3 uses no store, because the bucket ci-cache can't be read: Not Found",
-  ]);
+  const unreadable = t("bucketUnreadable", { bucket: "ci-cache", reason: "Not Found" });
+  assert.deepEqual(run.lines, [`::warning::${unreadable}`]);
   await save(run.context);
   assert.equal(run.calls.length, 1);
 });
@@ -402,20 +398,13 @@ test("an error of the store warns, and the save writes nothing over the archive 
       : {},
   );
   await restore("", run.context);
-  const key = archiveKey("dev/owner/repo/Linux-X64/", "tools");
-  assert.deepEqual(run.lines, [
-    `::warning::ci-cache-s3: tools couldn't read ${key}: Could not connect to the endpoint URL`,
-  ]);
+  const reason = "Could not connect to the endpoint URL";
+  assert.deepEqual(run.lines, [`::warning::${t("noRead", { ...tools, reason })}`]);
   mkdirSync(join(run.dirs.home, ".tools"), { recursive: true });
   run.lines.length = 0;
   run.calls.length = 0;
   await save(run.context);
-  assert.ok(
-    run.lines.includes(
-      `ci-cache-s3: tools saves nothing, because the restore couldn't read ${key}, which can hold what other branches installed`,
-    ),
-    run.lines.join("\n"),
-  );
+  assert.ok(run.lines.includes(t("notSavedUnread", tools)), run.lines.join("\n"));
   assert.ok(!run.calls.some((call) => call.args[1] === "cp"));
 });
 
@@ -508,7 +497,7 @@ test("sccache stays off for a set of tools, without a Cargo.lock, where mise has
     await restore("", run.context);
     turnOnBuild("", run.context);
     assert.equal(readFileSync(run.envFile, "utf8"), "");
-    assert.ok(run.lines.at(-1)?.includes("mise has none") === true);
+    assert.equal(run.lines.at(-1), `::notice::${t("sccacheMissing")}`);
   }
   {
     const run = scratch((call) =>
@@ -518,7 +507,40 @@ test("sccache stays off for a set of tools, without a Cargo.lock, where mise has
     await restore("", run.context);
     turnOnBuild("", run.context);
     assert.equal(readFileSync(run.envFile, "utf8"), "");
-    assert.ok(run.lines.at(-1)?.includes("its server didn't start (exit 2)") === true);
+    assert.equal(run.lines.at(-1), `::warning::${t("sccacheNotStarted", { reason: "no server" })}`);
+  }
+});
+
+test("the restore warns with the cause where sccache can't start", async () => {
+  const program = join(scratchFolder("cache-s3-sccache-"), "sccache");
+  const run = scratch((call) => (call.command === "mise" ? { stdout: `${program}\n` } : {}));
+  const answer = run.context.run;
+  run.context.run = (command, args, options) =>
+    (command === program ? runCommand : answer)(command, args, options);
+  writeFileSync(join(run.dirs.workspace, "Cargo.lock"), "lock\n");
+  await restore("", run.context);
+  turnOnBuild("", run.context);
+  const reason = `spawnSync ${program} ENOENT`;
+  assert.equal(run.lines.at(-1), `::warning::${t("sccacheNotStarted", { reason })}`);
+});
+
+test("a command that fails returns the cause, with pipes or detached", () => {
+  const env = testEnv(scratchFolder("cache-s3-command-"));
+  const missing = "no-such-program-of-ci-cache-s3";
+  for (const detached of [false, true]) {
+    const notStarted = runCommand(missing, [], { env, detached });
+    const error = { status: null, stdout: "", stderr: `spawnSync ${missing} ENOENT` };
+    assert.deepEqual(notStarted, error);
+    const failed = runCommand(process.execPath, ["-e", "process.exit(2)"], { env, detached });
+    const reason = failureCause({ signal: null, status: 2 });
+    assert.deepEqual(failed, { status: 2, stdout: "", stderr: reason });
+    // On native Windows, a process ended by `process.kill` has an exit status and no signal.
+    if (process.platform !== "win32") {
+      const code = "process.kill(process.pid, 'SIGKILL')";
+      const killed = runCommand(process.execPath, ["-e", code], { env, detached });
+      const signal = failureCause({ signal: "SIGKILL", status: null });
+      assert.deepEqual(killed, { status: null, stdout: "", stderr: signal });
+    }
   }
 });
 
@@ -570,7 +592,6 @@ test("only the AWS CLI and sccache's server get the store's keys", async () => {
   assert.equal(envs.get("aws")?.AWS_SECRET_ACCESS_KEY, "secret");
 });
 
-// sokf-tests: six5536/ci-cache-s3:#cache-3_ac-2
 test("on a platform that no run has shown exact, the save saves no archive, and says why", async () => {
   const run = scratch(store(() => false));
   run.context.platform = "freebsd";
@@ -579,18 +600,10 @@ test("on a platform that no run has shown exact, the save saves no archive, and 
   run.calls.length = 0;
   await save(run.context);
   assert.deepEqual(run.calls, []);
-  assert.ok(
-    run.lines.some(
-      (line) =>
-        line.startsWith("::warning::ci-cache-s3: tools saves no archive on freebsd, because") &&
-        line.includes("junctions and links that lead nowhere") &&
-        line.endsWith("installs it cold"),
-    ),
-    run.lines.join("\n"),
-  );
+  const notSaved = t("notSavedPlatform", { name: "tools", platform: "freebsd" });
+  assert.ok(run.lines.includes(`::warning::${notSaved}`), run.lines.join("\n"));
 });
 
-// sokf-tests: six5536/ci-cache-s3:#cache-1_ac-1
 test("a restore takes no archive of an earlier format", async () => {
   // The store has only archives of earlier formats, as v1 and v2 wrote them.
   const run = scratch(store((key) => !key.includes("/v3/")));
@@ -603,7 +616,7 @@ test("a restore takes no archive of an earlier format", async () => {
     downloads.every((key) => key.includes("/tools/v3/")),
     downloads.join("\n"),
   );
-  assert.ok(run.lines.some((line) => line.startsWith("ci-cache-s3: tools missed")));
+  assert.ok(run.lines.includes(t("missed", tools)));
   assert.ok(!run.calls.some((call) => call.command === "zstd"));
 });
 
@@ -615,13 +628,13 @@ test("on Windows, the save lists every entry but the links for bsdtar, and recor
     return store(() => false)(call);
   });
   run.context.platform = "win32";
-  const tools = join(run.dirs.home, ".tools");
+  const installed = join(run.dirs.home, ".tools");
   await restore("", run.context);
   // The job installs the tools after the restore missed.
-  mkdirSync(join(tools, "pkg/real"), { recursive: true });
-  writeFileSync(join(tools, "pkg/real/index.js"), "export {};\n");
-  symlinkSync(join(tools, "pkg/real"), join(tools, "pkg/latest"));
-  symlinkSync("../none.txt", join(tools, "pkg/nowhere"));
+  mkdirSync(join(installed, "pkg/real"), { recursive: true });
+  writeFileSync(join(installed, "pkg/real/index.js"), "export {};\n");
+  symlinkSync(join(installed, "pkg/real"), join(installed, "pkg/latest"));
+  symlinkSync("../none.txt", join(installed, "pkg/nowhere"));
   run.calls.length = 0;
   await save(run.context);
   const folder = join(run.dirs.temp, "ci-cache-s3");
@@ -645,14 +658,17 @@ test("on Windows, the save lists every entry but the links for bsdtar, and recor
     ].join("\n"),
   );
   assert.deepEqual(JSON.parse(readFileSync(join(record, ".ci-cache-s3-links.json"), "utf8")), [
-    { path: ".tools/pkg/latest", target: join(tools, "pkg/real"), kind: "junction" },
+    { path: ".tools/pkg/latest", target: join(installed, "pkg/real"), kind: "junction" },
     // Windows writes the target of a symbolic link with its own separator.
-    { path: ".tools/pkg/nowhere", target: readlinkSync(join(tools, "pkg/nowhere")), kind: "file" },
+    {
+      path: ".tools/pkg/nowhere",
+      target: readlinkSync(join(installed, "pkg/nowhere")),
+      kind: "file",
+    },
   ]);
-  assert.ok(run.lines.some((line) => line.startsWith("ci-cache-s3: tools saved")));
+  assert.ok(run.lines.includes(t("saved", { ...tools, size: 1000, baseline: 1000 })));
 });
 
-// sokf-tests: six5536/ci-cache-s3:#cache-3_ac-2
 test("a failure of tar or of zstd saves nothing, and names each program that failed", async () => {
   const run = scratch((call) => {
     if (call.command === "zstd") {
@@ -667,10 +683,11 @@ test("a failure of tar or of zstd saves nothing, and names each program that fai
   mkdirSync(join(run.dirs.home, ".tools"), { recursive: true });
   run.calls.length = 0;
   await save(run.context);
+  const tarFailed = t("commandFailed", { command: "/usr/bin/tar", reason: "tar: write error" });
+  const zstdFailed = t("commandFailed", { command: "zstd", reason: "spawn zstd ENOENT" });
+  const reason = `${tarFailed}; ${zstdFailed}`;
   assert.ok(
-    run.lines.includes(
-      "::warning::ci-cache-s3: tools saves no archive, because it couldn't archive its paths exactly: /usr/bin/tar: tar: write error; zstd: spawn zstd ENOENT",
-    ),
+    run.lines.includes(`::warning::${t("notArchived", { name: "tools", reason })}`),
     run.lines.join("\n"),
   );
   assert.ok(!run.calls.some((call) => call.args[1] === "cp"));
@@ -685,6 +702,7 @@ function stored(bucket: string, key: string): string {
   return join(bucket, key.replaceAll(/[^A-Za-z0-9._-]/gu, "_"));
 }
 
+// sokf-tests: six5536/ci-cache-s3:#st-1
 test(
   "a saved archive restores the tools exactly through the store, and an unchanged job saves none",
   { skip: hasZstd ? false : "no zstd on the PATH" },
@@ -719,31 +737,26 @@ test(
     await restore("", run.context);
     // The job installs the tools after the restore missed.
     toolsTree(run.dirs.home);
-    const tools = join(run.dirs.home, ".tools");
-    const before = snapshot(tools, run.context);
+    const folder = join(run.dirs.home, ".tools");
+    const before = snapshot(folder, run.context);
     await save(run.context);
+    const { size } = statSync(stored(bucket, `s3://ci-cache/${tools.key}`));
     assert.ok(
-      run.lines.some((line) => line.startsWith("ci-cache-s3: tools saved")),
+      run.lines.includes(t("saved", { ...tools, size, baseline: size })),
       run.lines.join("\n"),
     );
-    rmSync(tools, { recursive: true });
+    rmSync(folder, { recursive: true });
     await restore("", run.context);
-    assert.ok(
-      run.lines.some((line) => line.startsWith("ci-cache-s3: tools restored")),
-      run.lines.join("\n"),
-    );
-    assert.deepEqual(snapshot(tools, run.context), before);
+    assert.ok(run.lines.includes(t("restored", tools)), run.lines.join("\n"));
+    assert.deepEqual(snapshot(folder, run.context), before);
     // A job that changes nothing after the restore saves nothing, and neither does a job that
     // writes a file again with the same bytes, as mise does with .mise-installs.toml.
-    writeFileSync(join(tools, "a.txt"), "a\n");
+    writeFileSync(join(folder, "a.txt"), "a\n");
     const later = new Date(Date.now() + 5000);
-    utimesSync(join(tools, "a.txt"), later, later);
+    utimesSync(join(folder, "a.txt"), later, later);
     run.lines.length = 0;
     await save(run.context);
-    assert.ok(
-      run.lines.some((line) => line.startsWith("ci-cache-s3: tools unchanged")),
-      run.lines.join("\n"),
-    );
+    assert.ok(run.lines.includes(t("unchanged", tools)), run.lines.join("\n"));
   },
 );
 
@@ -767,10 +780,14 @@ test("an error of one cache's save leaves the others to save, and stops sccache"
   mkdirSync(join(run.dirs.workspace, "web/.cache"), { recursive: true });
   run.calls.length = 0;
   await save(run.context);
+  // The test compares only the start of the message, because the message ends with a reason
+  // given by the operating system.
+  const failed = t("saveFailed", { name: "tools", reason: "" });
   assert.ok(
-    run.lines.some((line) => line.startsWith("::warning::ci-cache-s3: tools saves no archive: ")),
+    run.lines.some((line) => line.startsWith(`::warning::${failed}`)),
     run.lines.join("\n"),
   );
-  assert.ok(run.lines.some((line) => line.startsWith("ci-cache-s3: web saved")));
+  const web = { name: "web", key: keyOf("web") };
+  assert.ok(run.lines.includes(t("saved", { ...web, size: 1000, baseline: 1000 })));
   assert.ok(run.calls.some((call) => call.command === sccache && call.args[0] === "--stop-server"));
 });

@@ -31,6 +31,10 @@ def hook(event):
 
 def main():
     if sys.argv[1:] == ["hook"]:
+        # A hook reads and writes UTF-8, but on Windows, Python can open these
+        # streams in a code page.
+        for stream in (sys.stdin, sys.stdout, sys.stderr):
+            stream.reconfigure(encoding="utf-8")
         code, out, err = hook(json.load(sys.stdin))
         print(out, end="")
         print(err, end="", file=sys.stderr)

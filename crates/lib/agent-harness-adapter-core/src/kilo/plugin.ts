@@ -31,6 +31,9 @@ function run(spec: Spec, payload: Record<string, unknown>, folders: Folders): Pr
 			}
 		};
 		const child = spawn(spec.command, { shell: true, cwd: folders.cwd, stdio: ["pipe", "pipe", "ignore"] });
+		child.on("error", () => finish({}));
+		// Without a free file descriptor, Node.js gives the child no streams.
+		if (!child.stdout || !child.stdin) return;
 		const ofPrompt = spec.event === "session-start" || spec.event === "prompt-submit";
 		const timeout = spec.timeout || (ofPrompt ? PROMPT_TIMEOUT : undefined);
 		const timer = timeout
@@ -39,10 +42,10 @@ function run(spec: Spec, payload: Record<string, unknown>, folders: Folders): Pr
 					finish({});
 				}, timeout)
 			: undefined;
+		child.stdout.setEncoding("utf8");
 		child.stdout.on("data", (chunk) => {
 			out += String(chunk);
 		});
-		child.on("error", () => finish({}));
 		child.on("close", (code) => {
 			if (timer) clearTimeout(timer);
 			if (code !== 0) return finish({});

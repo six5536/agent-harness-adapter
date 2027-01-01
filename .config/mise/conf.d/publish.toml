@@ -1,5 +1,4 @@
-# The tasks were tried with mise 2026.11.4, the release that setup-tools and the dev
-# container pin.
+# The tasks were tried with mise 2026.11.4.
 min_version = "2026.11.4"
 
 [tasks.publish]
@@ -19,10 +18,14 @@ run = "node .config/mise/scripts/github-publish.mts"
 description = "Print the jobs of build.yml as JSON"
 run = "node .config/mise/scripts/ci-matrix-build.mts"
 
+[tasks."test:fast:publish"]
+hide = true
+run = "node .config/mise/scripts/test-tiers/pack-tests.mts @six5536/publish .config/mise/scripts/publish.test.mts"
+
 [tasks."test:fast:github-publish"]
 hide = true
-run = "node .config/mise/scripts/pack-tests.mts @six5536/publish .config/mise/scripts/github-publish.test.mts"
+run = "node .config/mise/scripts/test-tiers/pack-tests.mts @six5536/publish .config/mise/scripts/github-publish.test.mts"
 
 [tasks."test:fast:ci-matrix-build"]
 hide = true
-run = "node .config/mise/scripts/pack-tests.mts @six5536/publish .config/mise/scripts/ci-matrix-build.test.mts"
+run = "node .config/mise/scripts/test-tiers/pack-tests.mts @six5536/publish .config/mise/scripts/ci-matrix-build.test.mts"

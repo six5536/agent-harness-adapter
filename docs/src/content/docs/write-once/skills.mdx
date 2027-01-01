@@ -30,6 +30,11 @@ Read the diff and list problems.
 Run `agent-harness-adapter install` after you add or change a skill, so
 Claude Code's copy follows; `status` exits 1 while it is out of date.
 
+Give each skill a different `name`, because the copy's folder gets that name. If
+two skills have the same one, the install copies only the skill whose folder has
+that name, or else the first by path. The install and `status` then warn about
+the other skill. An agent that loads `.agents/skills` where it is finds both.
+
 On Linux and macOS, the copy of a file that you can execute, such as a script,
 is executable too, for everyone who can read the copy. The adapter never takes
 this permission away, so if you take it from a file in `.agents/skills`, take it

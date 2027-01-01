@@ -39,7 +39,6 @@ impl OwnSetup {
     /// of another version. This isn't an error, because the install of another
     /// tool doesn't need the config. The function reads the config as plain
     /// data, and reads none of the files that the config refers to.
-    // sokf-implements: HAR-14_AC-16
     pub fn read(root: &Path) -> Option<Self> {
         let scope = Scope::Project;
         let found = find_config(scope, Some(root), root, root).ok()??;

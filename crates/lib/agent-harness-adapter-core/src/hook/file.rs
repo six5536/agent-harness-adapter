@@ -1,4 +1,4 @@
-//! The hooks file (`KIT-24`), such as `.agents/hooks.json`, which contains
+//! The hooks file, such as `.agents/hooks.json`, which contains
 //! hooks written once, in the format of Claude Code's settings. The ordinary
 //! entries of each event become one dispatch hook
 //! (`agent-harness-adapter hook --hooks <path>`), which runs them at hook
@@ -18,13 +18,11 @@ use crate::{
     harness::{MergeOp, Part},
     hook::{Event, wire},
     integration::{Background, Integration, Item},
-    parse,
+    jsonc, parse,
 };
 
-// sokf:begin hooks-file
 /// A hooks file: Claude Code's `hooks` object, which maps each event name to
 /// its groups.
-// sokf-implements: KIT-24_AC-1
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -100,9 +98,9 @@ pub struct Entry {
     )]
     pub async_rewake: bool,
 }
-// sokf:end hooks-file
 
-/// The settings of an entry that the library knows.
+/// The settings of an entry that the library knows. Any other setting gives a
+/// warning, not an error, because Claude Code often adds settings.
 const SETTINGS: [&str; 6] = ["type", "command", "timeout", "tool", "async", "asyncRewake"];
 
 /// A setting that is true or false. Any other value counts as false, because
@@ -161,10 +159,9 @@ impl PartialEq for HooksFile {
 impl HooksFile {
     /// `text`, the contents of the hooks file at `path`, parsed and checked.
     /// Each error message gives `path`.
-    // sokf-implements: KIT-24_AC-4
     pub fn parse(text: &str, path: &str) -> Result<Self> {
-        let value: Value =
-            serde_json::from_str(text).map_err(|e| Error::file(path, e.to_string()))?;
+        let value: Value = serde_json::from_str(jsonc::without_mark(text))
+            .map_err(|e| Error::file(path, e.to_string()))?;
         let ignored = ignored(&value);
         let mut file: HooksFile = parse::json_value(value, text)
             .map_err(|e| Error::file(path, format!("not a hooks file: {e}")))?;
@@ -196,7 +193,6 @@ impl HooksFile {
 
     /// The events with an entry run by dispatch, in the order of
     /// [`Event::ALL`].
-    // sokf-implements: KIT-24_AC-2
     pub fn events(&self) -> Vec<Event> {
         Event::ALL
             .into_iter()
@@ -218,8 +214,6 @@ impl HooksFile {
     /// The entries of `event` run by dispatch, each with its group, in the
     /// file's order: the background entries of the kind `kind`, or, for `None`,
     /// the ordinary entries.
-    // sokf-implements: KIT-24_AC-8
-    // sokf-implements: KIT-24_AC-9
     pub fn entries(
         &self,
         event: Event,
@@ -236,14 +230,12 @@ impl HooksFile {
     /// setting is one that the library doesn't know, or an `async` or
     /// `asyncRewake` whose value is neither true nor false. Only a file read
     /// with [`HooksFile::parse`] or [`HooksFile::read`] has any.
-    // sokf-implements: KIT-24_AC-10
     pub fn other_settings(&self) -> &[String] {
         &self.ignored
     }
 
     /// The file's event names that aren't hook events. Nothing runs their
-    /// entries (`KIT-24_AC-7`).
-    // sokf-implements: KIT-24_AC-7
+    /// entries.
     pub fn other_events(&self) -> Vec<&str> {
         self.hooks
             .keys()
@@ -266,7 +258,6 @@ impl HooksFile {
 
 /// The sentences of [`HooksFile::other_settings`] for the hooks file `value`,
 /// without duplicates, in the order of [`Event::ALL`].
-// sokf-implements: KIT-24_AC-10
 fn ignored(value: &Value) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
@@ -304,7 +295,7 @@ fn ignored(value: &Value) -> Vec<String> {
 /// `location`, for a harness that loads that file natively. `harness` is the
 /// harness's id, which replaces `{harness}` in each command. The part
 /// contains owned group entries under Claude Code's event names and
-/// matchers, and each entry has `tool` (`KIT-24_AC-5`), so that dispatch
+/// matchers, and each entry has `tool`, so that dispatch
 /// skips the entries and uninstall removes only them. A harness from outside
 /// the library calls this function in its `render`. The part contains the
 /// hooks of every event, a sub-agent's start and stop included, so the
@@ -316,7 +307,6 @@ fn ignored(value: &Value) -> Vec<String> {
 /// limited to a named tool gets Claude Code's matcher for the tool, or is left
 /// out when Claude Code has none, so the harness's `Harness::tool_matcher`
 /// must give the same matcher as `Claude.tool_matcher(name)`.
-// sokf-implements: KIT-24_AC-5
 pub fn tool_part(
     integration: &Integration,
     tool: &str,
@@ -369,7 +359,6 @@ pub fn tool_part(
 }
 
 /// The JSON Schema of a hooks file.
-// sokf-implements: KIT-24_AC-6
 #[cfg(feature = "schemars")]
 pub fn schema() -> Value {
     let mut schema =
@@ -385,8 +374,6 @@ mod tests {
 
     use super::*;
 
-    // sokf-tests: KIT-24_AC-1
-    // sokf-tests: KIT-24_AC-4
     #[test]
     fn reads_claude_codes_format() {
         let f = HooksFile::parse(
@@ -425,10 +412,6 @@ mod tests {
         assert_eq!(HooksFile::parse("{}", "h").unwrap(), HooksFile::default());
     }
 
-    // sokf-tests: KIT-24_AC-8
-    // sokf-tests: KIT-24_AC-9
-    // sokf-tests: KIT-24_AC-10
-    // sokf-tests: KIT_P-17
     #[test]
     fn background_entries_and_unknown_settings_are_told_apart() {
         let entry = |c: &str, more: Value| {
@@ -482,8 +465,6 @@ mod tests {
         assert_eq!(HooksFile::parse(&text, "h.json").unwrap(), f);
     }
 
-    // sokf-tests: KIT-24_AC-5
-    // sokf-tests: KIT-11_AC-12
     #[test]
     fn a_tools_part_has_the_background_setting() {
         use crate::integration::Hook;
@@ -506,7 +487,6 @@ mod tests {
         );
     }
 
-    // sokf-tests: KIT-24_AC-6
     #[cfg(feature = "schemars")]
     #[test]
     fn the_schema_names_the_hooks_file() {
@@ -554,7 +534,6 @@ mod tests {
 
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(256))]
-        // sokf-tests: KIT_P-17
         #[test]
         fn hooks_files_round_trip(f in files()) {
             let text = serde_json::to_string(&f).unwrap();

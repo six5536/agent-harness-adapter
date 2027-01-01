@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 
 use serde_json::{Map, Value, json};
 
-use crate::harness;
+use crate::{harness, jsonc::without_mark};
 
 /// `text` in double quotes, with JSON's escapes, and with escapes for the
 /// characters that a YAML 1.1 reader reads as a line break inside quotes:
@@ -21,7 +21,6 @@ fn quote(text: &str) -> String {
 /// `text` as a frontmatter value: as it is when a YAML 1.2 reader and a
 /// YAML 1.1 reader both read the plain value back as the same text, else in
 /// double quotes, as JSON, which YAML reads.
-// sokf-implements: KIT-17_AC-11
 pub(super) fn yaml_scalar(text: &str) -> String {
     let plain = !text.is_empty()
         && !text.starts_with(|c: char| "-?:,[]{}#&*!|>'\"%@` ".contains(c))
@@ -162,8 +161,7 @@ pub struct Agent {
     name: String,
     description: String,
     prompt: String,
-    /// The Markdown file from which the agent was read, kept as written
-    /// (`KIT-17_AC-10`).
+    /// The Markdown file from which the agent was read, kept as written.
     source_md: Option<String>,
 }
 
@@ -177,17 +175,19 @@ impl Agent {
         Agent {
             name: name.into(),
             description: description.into(),
-            prompt: prompt.into(),
+            prompt: without_mark(&prompt.into()).to_string(),
             source_md: None,
         }
     }
 
     /// Whether `text`, the text of a Markdown file among the agents, is a
     /// document, such as a `README.md`, and not an agent: its first line isn't
-    /// `---`. A text with a byte order mark before the `---`, or with spaces after
-    /// it, isn't a document, although [`from_markdown`](Agent::from_markdown)
-    /// refuses the text.
-    // sokf-implements: KIT-17_AC-21
+    /// `---`. A byte order mark before the `---` doesn't count. A text with spaces
+    /// after the `---` isn't a document, although
+    /// [`from_markdown`](Agent::from_markdown) refuses the text.
+    // The reading of a source, the check before a migration, and the migration
+    // must all use this rule. Otherwise, a migration could move a file that the
+    // install after it refuses.
     pub fn is_document(text: &str) -> bool {
         let first = text.lines().next().unwrap_or_default();
         first.trim_start_matches('\u{feff}').trim_end() != "---"
@@ -197,15 +197,15 @@ impl Agent {
     /// which error messages give. The agent's name is the frontmatter's
     /// `name`, else the file's stem. Its description is the frontmatter's
     /// `description`, and its prompt is the body. The agent keeps `text` as
-    /// written.
+    /// written, except for a byte order mark at its start, so that a copy has
+    /// none, as with a skill.
     ///
     /// # Errors
     ///
     /// [`Error::File`](crate::Error::File) when `text` has no frontmatter, or
     /// when its frontmatter has no `name` and the file's name isn't valid UTF-8.
-    // sokf-implements: KIT-17_AC-10
-    // sokf-implements: KIT-17_AC-20
     pub fn from_markdown(text: &str, path: &std::path::Path) -> crate::Result<Self> {
+        let text = without_mark(text);
         let (front, body) = super::skill::split_frontmatter(text).ok_or_else(|| {
             crate::Error::file(
                 path.display().to_string(),
@@ -236,8 +236,8 @@ impl Agent {
         })
     }
 
-    /// The Markdown file from which the agent was read, if it was read from
-    /// one.
+    /// The Markdown file from which the agent was read, without a byte order
+    /// mark, if it was read from one.
     pub fn source_markdown(&self) -> Option<&str> {
         self.source_md.as_deref()
     }
@@ -261,8 +261,7 @@ impl Agent {
     /// and `description`, then the `extra` pairs of key and value, then the
     /// prompt as the body. For an agent read from a file, the result is that
     /// file, with each `extra` key that its frontmatter lacks added at the
-    /// end of the frontmatter (`HAR-14_AC-5`).
-    // sokf-implements: HAR-14_AC-5
+    /// end of the frontmatter.
     pub fn to_markdown(&self, extra: &[(&str, &str)]) -> String {
         let source = self.source_md.as_deref();
         if let Some((text, (front, _))) =
@@ -316,7 +315,7 @@ impl Command {
         Command {
             name: name.into(),
             description: description.into(),
-            prompt: prompt.into(),
+            prompt: without_mark(&prompt.into()).to_string(),
         }
     }
 
@@ -350,7 +349,6 @@ impl Command {
 mod tests {
     use super::*;
 
-    // sokf-tests: KIT-17_AC-21
     #[test]
     fn the_first_line_makes_a_file_a_document() {
         for text in [
@@ -367,7 +365,6 @@ mod tests {
         }
     }
 
-    // sokf-tests: KIT-17_AC-20
     #[cfg(unix)]
     #[test]
     fn a_file_name_that_is_no_text_gives_no_agent_a_name() {
@@ -382,7 +379,6 @@ mod tests {
         assert_eq!(named.name(), "b");
     }
 
-    // sokf-tests: KIT-17_AC-11
     #[test]
     fn yaml_scalars_are_plain_when_safe() {
         assert_eq!(yaml_scalar("Checks things."), "Checks things.");
@@ -391,7 +387,6 @@ mod tests {
         }
     }
 
-    // sokf-tests: KIT-17_AC-11
     #[test]
     fn a_value_that_a_yaml_reader_takes_as_no_text_is_quoted() {
         for misread in [
@@ -494,7 +489,6 @@ mod tests {
         // The frontmatter written by the library reads back as the text
         // under YAML 1.2, and compares as `Same` with the text in quotes,
         // with no named thing, not even `yaml11-value`.
-        // sokf-tests: KIT-17_AC-11
         #[test]
         fn a_value_of_front_matter_reads_back_as_its_text(text in arb_text()) {
             use same_same::{Comparer, Detail, Format, Input, Method, Verdict};

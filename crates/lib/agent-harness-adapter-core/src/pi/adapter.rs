@@ -27,9 +27,12 @@ pub struct Pi;
 
 const ID: &str = "pi";
 
-/// The template of the extension for Pi.
-// sokf-implements: HAR-7_AC-8
-// sokf-implements: HAR-7_AC-9
+/// The template of the extension for Pi, which has no command hooks. No test
+/// checks the template's types, so after a change, check them by hand against
+/// `@earendil-works/pi-coding-agent`.
+///
+/// For a start after `pi --fork`, the extension sends the source `resume`,
+/// because Pi doesn't say that the session is a new fork.
 const TEMPLATE: &str = include_str!("extension.ts");
 
 /// The directory of Pi's files at `scope`: `.pi` in the project, or
@@ -56,14 +59,12 @@ fn instructions_files(scope: Scope) -> [String; 3] {
 /// exists, else `AGENTS.md`. A file that another harness of the run creates
 /// counts as existing when a file after it in that order exists. Pi loads only
 /// the chosen file.
-// sokf-implements: HAR-7_AC-2
 fn instructions_file(cx: &Context) -> String {
     let names = instructions_files(cx.scope);
     cx.first_file(&names, &names[1])
 }
 
 /// The text of the extension, for `tool`, that runs the integration's hooks.
-// sokf-implements: HAR-7_AC-3
 fn extension(tool: &str, integration: &Integration) -> String {
     extension::fill(TEMPLATE, ID, &crate::common::MAIN_EVENTS, tool, integration)
 }
@@ -92,9 +93,8 @@ fn location(item: Item, cx: &Context) -> Option<String> {
     })
 }
 
-/// Claude Code's name for a Pi tool (`HAR-15_AC-2`), or `None` for a tool
-/// with no Claude Code name.
-// sokf-implements: HAR-15_AC-2
+/// Claude Code's name for a Pi tool, or `None` for a tool with no Claude Code
+/// name.
 fn claude_name(name: &str) -> Option<&'static str> {
     match name {
         "bash" | "powershell" => Some("Bash"),
@@ -113,7 +113,6 @@ impl Harness for Pi {
         ID
     }
 
-    // sokf-implements: HAR-15_AC-1
     fn program(&self) -> Option<&str> {
         Some("pi")
     }
@@ -122,28 +121,22 @@ impl Harness for Pi {
         claude_names::named(call, claude_name(&call.name))
     }
 
-    // sokf-implements: HAR-7_AC-1
     fn scopes(&self) -> &[Scope] {
         &[Scope::Project, Scope::User]
     }
 
-    // sokf-implements: HAR-18_AC-5
     fn default_user_folder(&self) -> Option<&str> {
         Some(".pi/agent")
     }
 
-    // sokf-implements: HAR-18_AC-1
     fn folder_variables(&self) -> &[FolderVariable] {
         const { &[FolderVariable::new("PI_CODING_AGENT_DIR", ".pi/agent").expands_tilde()] }
     }
 
-    // sokf-implements: HAR-16_AC-2
     fn used(&self, cx: &Context) -> bool {
         crate::common::used::used(cx, &[".pi"], &[".pi"])
     }
 
-    // sokf-implements: HAR-7_AC-5
-    // sokf-implements: HAR-7_AC-6
     fn render(&self, integration: &Integration, cx: &Context) -> Result<Vec<Part>> {
         let mut out = Vec::new();
         for item in integration.items() {
@@ -179,7 +172,6 @@ impl Harness for Pi {
         Ok(Reads::always(location(item, cx)))
     }
 
-    // sokf-implements: HAR-14_AC-17
     fn lost_blocks(
         &self,
         cx: &Context,
@@ -194,17 +186,14 @@ impl Harness for Pi {
         first_file::lost(cx, &agent, before, after)
     }
 
-    // sokf-implements: HAR-7_AC-4
     fn parse_hook(&self, event: Event, text: &str) -> serde_json::Result<HookInput> {
         extension::parse(ID, event, text, tool_kind)
     }
 
-    // sokf-implements: AHA-2_AC-3
     fn answer(&self, event: Event, answer: &Answer) -> Result<Output> {
         extension::answer(ID, event, answer)
     }
 
-    // sokf-implements: HAR-7_AC-7
     fn notes(&self, cx: &Context, parts: &[PartResult]) -> Vec<String> {
         if !parts.iter().any(PartResult::changed) {
             return Vec::new();
@@ -244,10 +233,7 @@ mod tests {
             .command(Command::new("c", "Checks.", "Check $ARGUMENTS.\n"))
     }
 
-    // sokf-tests: HAR-7_AC-1
-    // sokf-tests: HAR-7_AC-3
-    // sokf-tests: HAR-7_AC-5
-    // sokf-tests: HAR-7_AC-6
+    // sokf-tests: stories-tool-authors#st-17
     #[test]
     fn renders_every_item_per_scope() {
         let names = |scope| -> Vec<String> {
@@ -304,7 +290,6 @@ mod tests {
         assert!(!ts.contains("__"), "every placeholder filled: {ts}");
     }
 
-    // sokf-tests: HAR-7_AC-2
     #[test]
     fn the_first_instructions_file_wins() {
         let dir = temp_dir("pi-rule");
@@ -323,7 +308,6 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    // sokf-tests: HAR-7_AC-4
     #[test]
     fn input_and_answers() {
         let i = Pi
@@ -378,7 +362,6 @@ mod tests {
         assert!(out(Event::PromptSubmit, Answer::Deny { reason: "r".into() }).is_err());
     }
 
-    // sokf-tests: HAR-7_AC-7
     #[test]
     fn notes_after_writes() {
         let part = |action| PartResult {

@@ -1,6 +1,12 @@
 //! The limit of a setup from a project's config: the setup changes only what
 //! a commit to the project's repository could change, because the config and
-//! the links of a clone can come from someone else.
+//! the links of a clone can come from someone else. A tool's own setup follows
+//! the user's links, because the tool chooses what it writes.
+//!
+//! The limit is the repository, not the config's root, so that a package of a
+//! monorepo can link its `.claude` to a folder that several packages share. A
+//! place outside the limit refuses the whole run, because an install without one
+//! of its parts would report a setup that isn't there.
 
 use std::{
     collections::BTreeSet,
@@ -50,6 +56,8 @@ pub(crate) enum Role {
     Config,
     /// The record.
     Record,
+    /// The file of the declined parts.
+    Declined,
     /// A file with content of the setup.
     Part,
 }
@@ -95,8 +103,6 @@ impl Bounds {
 
     /// The place of the file `path` for a change of the kind `access`, or
     /// `None` when `path` leads through too many links.
-    // sokf-implements: KIT-32_AC-6
-    // sokf-implements: KIT-32_AC-7
     fn place_of(&self, path: &Path, access: Access) -> Option<PathBuf> {
         let whole = own_place(path);
         let goes = |at: &PathBuf| access == Access::Whole || self.deleted.contains(at);
@@ -119,8 +125,6 @@ impl Bounds {
     ///
     /// [`Error::OutsideRepository`] when a commit to the repository couldn't
     /// change the file there.
-    // sokf-implements: KIT-32_AC-1
-    // sokf-implements: KIT-32_AC-3
     pub(crate) fn admit(&self, path: &Path, access: Access, role: Role) -> Result<PathBuf> {
         let place = self.place_of(path, access);
         match place {
@@ -141,7 +145,6 @@ impl Bounds {
     ///
     /// [`Error::OutsideSource`] when a commit to the repository couldn't change
     /// the file to which `path` leads.
-    // sokf-implements: KIT-32_AC-10
     pub(crate) fn admit_copy(&self, path: &Path, harness: Option<&str>) -> Result<()> {
         let to = place(path);
         if to.as_ref().is_some_and(|to| self.contains(to)) {
@@ -180,7 +183,6 @@ impl Bounds {
     /// A sentence for the end of the advice about `place`, which says why a
     /// repository that includes `place` doesn't count, or an empty text when
     /// there is no such repository.
-    // sokf-implements: KIT-32_AC-16
     fn why(&self, place: Option<&Path>) -> String {
         match (&self.untrusted, place) {
             (Some((dir, why)), Some(place)) if can_commit(dir, place) => format!(
@@ -200,7 +202,11 @@ impl Bounds {
                 "move the file into the repository, if it exists, and change `record` in the config"
                     .into()
             }
-            Role::Config | Role::Record => "replace the link with a copy of its target".into(),
+            Role::Declined if self.leads_out(path) => {
+                "move the file into the repository, if it exists, and change `declined` in the config"
+                    .into()
+            }
+            Role::Config | Role::Record | Role::Declined => "replace the link with a copy of its target".into(),
             Role::Part => format!(
                 "remove the setup's content from {}, if it is installed there, and then replace the link, or change the path in the config",
                 place.map_or("the link's target".into(), |p| self.shown(Some(p)))
@@ -238,7 +244,6 @@ fn can_commit(repository: &Path, place: &Path) -> bool {
 /// `git~1`, the short name on Windows. It can have dots and spaces at its end,
 /// characters that HFS+ ignores, a `:` with any text after it, or a `\` that
 /// separates it from another name.
-// sokf-implements: KIT-32_AC-4
 fn is_git(name: &OsStr) -> bool {
     let name: String = name
         .to_string_lossy()
@@ -273,8 +278,6 @@ impl Run {
 
     /// Refuses `plan` when it would change a file outside the limit of the
     /// setup. A file whose content stays the same doesn't count.
-    // sokf-implements: KIT-32_AC-1
-    // sokf-implements: KIT-32_AC-5
     pub(super) fn check(&self, plan: &Plan) -> Result<()> {
         let Some(bounds) = &self.bounds else {
             return Ok(());
@@ -304,7 +307,6 @@ impl Run {
     /// A warning for each place outside the limit of the setup to which the
     /// record, an installed part of `examined`, or a file of such a part leads.
     /// A part whose whole directory is outside gets one warning.
-    // sokf-implements: KIT-32_AC-5
     pub(super) fn outside(&self, examined: &[Examined<'_>]) -> Vec<String> {
         let Some(bounds) = &self.bounds else {
             return Vec::new();
@@ -371,7 +373,6 @@ mod tests {
         Bounds::new(root, place(root).unwrap(), home, None)
     }
 
-    // sokf-tests: KIT-32_AC-4
     #[test]
     fn each_name_that_git_reads_as_its_own_is_found() {
         for name in [
@@ -416,7 +417,6 @@ mod tests {
         }
     }
 
-    // sokf-tests: KIT-32_AC-3
     #[cfg(unix)]
     #[test]
     fn a_path_through_an_endless_link_is_outside() {
@@ -436,8 +436,6 @@ mod tests {
         fs::remove_dir_all(&home).unwrap();
     }
 
-    // sokf-tests: KIT-32_AC-1
-    // sokf-tests: KIT-32_AC-4
     #[test]
     fn a_repository_in_a_git_directory_is_still_a_repository() {
         let home = temp_dir("bounds-git");

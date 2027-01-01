@@ -14,17 +14,18 @@ mod dispatch;
 mod error;
 mod install;
 mod migrate;
+mod output;
 mod pick;
 mod schema;
+mod supervisor;
+mod toggle;
 
 use std::process::ExitCode;
 
 use agent_harness_adapter_core::cli;
 use clap::{Parser, Subcommand};
 
-// sokf:begin cli
 /// One agent setup, every coding agent.
-// sokf-implements: AHA-6_AC-1
 #[derive(Debug, Parser)]
 // The `about` text is the crate's description without its last sentence, the
 // mark of an unstable crate, which crates.io shows but the help leaves out. A
@@ -50,6 +51,12 @@ enum Cmd {
     /// Report the state of the setup (or a manifest's integration) in
     /// harnesses. Exits 1 when an install would change something.
     Status(install::StatusArgs),
+    /// Turn parts off in harnesses: list them in the setup's `config.toml`, and
+    /// remove them from the harnesses' files. Every install then skips them.
+    Disable(toggle::ToggleArgs),
+    /// Turn parts on again in harnesses: take them off the list in the setup's
+    /// `config.toml`, and install them.
+    Enable(toggle::ToggleArgs),
     /// Show how each part edited by hand differs from what install would
     /// write, as a unified diff.
     Diff(diff::DiffArgs),
@@ -63,7 +70,6 @@ enum Cmd {
         contract: schema::Contract,
     },
 }
-// sokf:end cli
 
 fn main() -> ExitCode {
     let args = match Cli::try_parse() {
@@ -74,6 +80,8 @@ fn main() -> ExitCode {
         Cmd::Install(a) => install::run_install(&a),
         Cmd::Uninstall(a) => install::run_uninstall(&a),
         Cmd::Status(a) => install::run_status(&a),
+        Cmd::Disable(a) => toggle::run_disable(&a),
+        Cmd::Enable(a) => toggle::run_enable(&a),
         Cmd::Diff(a) => diff::run(&a),
         Cmd::Hook(a) => bridge::run(&a).map_err(error::Error::from),
         Cmd::Schema { contract } => schema::run(contract).map_err(error::Error::from),
@@ -86,7 +94,6 @@ fn main() -> ExitCode {
 /// error of `hook`, because a harness treats a hook's exit code 2 as a
 /// decision to block.
 /// `first` is the first argument of the command line, such as `hook`.
-// sokf-implements: AHA-4_AC-6
 fn usage_error(e: &clap::Error, first: Option<&std::ffi::OsStr>) -> ExitCode {
     let _ = e.print();
     if e.use_stderr() && first == Some("hook".as_ref()) {

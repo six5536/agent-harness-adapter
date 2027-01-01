@@ -137,7 +137,7 @@ for h in &again.harnesses {
 The hook command answers in the form of the harness that ran it:
 
 ```rust,no_run
-use std::io::{self, Read};
+use std::io;
 
 use agent_harness_adapter_core::{
     harness,
@@ -149,10 +149,11 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let Some(h) = harness::find(&args[2]) else { std::process::exit(2) };
     let Ok(event) = args[3].parse::<Event>() else { std::process::exit(2) };
-    let mut stdin = String::new();
-    let _ = io::stdin().read_to_string(&mut stdin);
-    let input = HookInput::parse(h.as_ref(), event, &stdin).unwrap_or_default();
-    let answer: Result<Answer, String> = Ok(if input.continuing {
+    let input = HookInput::read(h.as_ref(), event, io::stdin());
+    // Where a hook can deny, such as before a tool call, deny an input that doesn't parse.
+    let answer: Result<Answer, String> = Ok(if let Some(denial) = input.denial(h.as_ref()) {
+        denial
+    } else if input.continuing {
         Answer::Allow { stderr: None }
     } else {
         Answer::Continue { reason: "Run `mytool check` first.".into() }
@@ -165,7 +166,7 @@ fn main() {
 ## Modules
 
 - `integration`: `Integration` and its items (`Skill`, `Hook`, `McpServer`, `Agent`, and `Command`)
-- `harness`: the `Harness` contract, the parts, their states, and `install`, `uninstall`, `status`, and `installed`, which work the same for every harness
+- `harness`: the `Harness` contract, the parts, their states, and `install`, `uninstall`, `status`, and `installed`, which work the same for every harness, and `same_text`, which compares two texts of a file in the same way as `install` and `status`
 - `hook`: the events, `HookInput`, `Answer`, `emit`, and `LoopGuard`, with these submodules:
   - `wire`: the hook contract (Claude Code's protocol)
   - `file`: the hooks file
@@ -174,8 +175,8 @@ fn main() {
 - `claude`, `codex`, `factory`, `gemini`, `copilot`, `cursor`, `pi`, `opencode`, `kilo`, `qwen`, `devin`, `agents_md`: one harness each
 - `report`: `Finding` and `Report`, with their text and JSON forms
 - `cli`: exit codes (0 ok, 1 errors found, 2 usage or internal error), stdout, broken pipes, and `finish`
-- `fs`: `read_text`, `write_atomic`, and `write_atomic_with`
-- `jsonc`: `parse` and `has_comments`, for JSON with comments and trailing commas
+- `fs`: `read_text`, `write_atomic`, `write_atomic_with`, `FileAccess`, and `has_more_readers`
+- `jsonc`: `parse`, `has_comments`, and `without_mark`, for JSON with comments, trailing commas, or a byte order mark
 
 ## Notes
 

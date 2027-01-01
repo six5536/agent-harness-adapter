@@ -1,5 +1,10 @@
 //! `agent-harness-adapter install`, `uninstall` and `status`: from a
 //! manifest, or from the CONFIG, found or (on the first install) written.
+//!
+//! The landing page of the documentation site shows recorded output of `install`
+//! and of the migration. After a change to that output, record it again with
+//! `node docs/scripts/terminal.mjs <path of the command>`, because no fast test
+//! compares the two.
 
 use std::{
     io::Write,
@@ -10,7 +15,7 @@ use agent_harness_adapter_core::{
     Force, InstallResult, Item, Scope, Tool, cli, fs,
     manifest::{
         Asked, CONFIG_DIR, CONFIG_NAME, Change, Manifest, ManifestTool, NEW_NAME, Setup,
-        repository, standard_sources,
+        project_repository, standard_sources,
     },
 };
 use clap::Args;
@@ -24,7 +29,6 @@ mod notes;
 
 use notes::Whole;
 
-// sokf:begin args
 /// The options every command shares.
 #[derive(Debug, Args)]
 pub struct Common {
@@ -68,7 +72,7 @@ pub struct InstallArgs {
     /// Migrate files with changes that git hasn't committed.
     #[arg(long)]
     pub allow_dirty: bool,
-    /// Move Claude Code's setup into the standard sources without asking
+    /// Move Claude Code's setup into the config's sources without asking
     /// (also after the config exists).
     #[arg(long)]
     pub migrate: bool,
@@ -99,7 +103,6 @@ pub struct StatusArgs {
     #[arg(long, value_name = "IDS", value_delimiter = ',')]
     pub harness: Vec<String>,
 }
-// sokf:end args
 
 fn home() -> Result<PathBuf> {
     fs::home_dir().ok_or_else(|| Error::Usage("no home directory: set HOME".into()))
@@ -108,9 +111,6 @@ fn home() -> Result<PathBuf> {
 /// The setup for `common`: from `--manifest`, else from the config found,
 /// else, when `create` gives a name, from a new config of that name, which
 /// the install writes, else a refusal.
-// sokf-implements: AHA-7_AC-4
-// sokf-implements: AHA-7_AC-5
-// sokf-implements: AHA-7_AC-6
 pub(crate) fn load(common: &Common, create: Option<&str>) -> Result<Setup> {
     let cwd = std::env::current_dir()?;
     let scope = common.scope;
@@ -147,7 +147,7 @@ pub(crate) fn load(common: &Common, create: Option<&str>) -> Result<Setup> {
         _ => common
             .root
             .clone()
-            .or_else(|| repository(&cwd, Some(&home)))
+            .or_else(|| project_repository(&cwd, Some(&home)))
             .unwrap_or_else(|| cwd.clone()),
     };
     let path = root.join(CONFIG_DIR).join(format!("{CONFIG_NAME}.toml"));
@@ -161,9 +161,6 @@ pub(crate) fn load(common: &Common, create: Option<&str>) -> Result<Setup> {
     Ok(Setup::create(scope, name, &root, project, &home)?)
 }
 
-// sokf-implements: AHA-3_AC-1
-// sokf-implements: AHA-8_AC-1
-// sokf-implements: AHA-8_AC-2
 pub fn run_install(args: &InstallArgs) -> Result<u8> {
     let name = args.name.as_deref().unwrap_or(NEW_NAME);
     let mut setup = load(&args.common, Some(name))?;
@@ -183,7 +180,6 @@ pub fn run_install(args: &InstallArgs) -> Result<u8> {
         }
         None => pick::pick(&setup, pick::interactive(), pick::ask)?,
     };
-    // sokf-implements: AHA-8_AC-17
     let is_named = setup.tool().name();
     if let (Some(name), Some(config)) = (&args.name, setup.config())
         && name != is_named
@@ -199,8 +195,6 @@ pub fn run_install(args: &InstallArgs) -> Result<u8> {
     // The install's refusals come before the question of the migration. The
     // migration can still create an item's part, so this check leaves out the
     // names of items in `--force`.
-    // sokf-implements: KIT-29_AC-5
-    // sokf-implements: AHA-8_AC-14
     let force = Force::parts(args.force.iter().cloned());
     let early = match &force {
         Force::Parts(parts) => {
@@ -211,7 +205,6 @@ pub fn run_install(args: &InstallArgs) -> Result<u8> {
     setup.check_install(&change, &early)?;
     if let Some(plan) = migration(args, &setup, &mut err)? {
         let root = setup.config().map(|c| c.root.clone()).unwrap_or_default();
-        // sokf-implements: AHA-9_AC-10
         setup.check_migration(&change, &force, &plan.writes, &plan.moved, &plan.copied)?;
         // This check comes second, because its error suggests `--allow-dirty`,
         // which wouldn't help with a file in a repository outside the project.
@@ -229,11 +222,14 @@ pub fn run_install(args: &InstallArgs) -> Result<u8> {
                 &format!("backed up the files it changed to {}", backup.display()),
             )?;
         }
-        // The install recreates some files that the migration deleted.
+        // The install recreates some files that the migration deleted. It gets
+        // their permissions before it writes, because another user could read a
+        // private file whose permissions came after its text.
+        let sources = plan.sources(&root);
         setup.set_file_permissions(plan.permissions);
         say(
             &mut err,
-            "migrated Claude Code's setup; edit AGENTS.md and .agents/ from now on",
+            &format!("migrated Claude Code's setup; edit {sources} from now on"),
         )?;
         setup.reload()?;
     }
@@ -254,7 +250,6 @@ fn say_wrote(new: bool, setup: &Setup, err: &mut impl Write) -> Result<()> {
 /// The migration to do before the install: the one requested with
 /// `--migrate`, or the one that the user accepts while the record has no
 /// harness.
-// sokf-implements: AHA-9_AC-1
 fn migration(
     args: &InstallArgs,
     setup: &Setup,
@@ -267,9 +262,18 @@ fn migration(
     if scope == Scope::Local || (!args.migrate && setup.is_installed()?) {
         return Ok(None);
     }
-    let plan = match migrate::plan(scope, &config.root, &same_setup(&args.common, scope)) {
+    let tool = setup.tool();
+    let integration = tool.manifest().integration(scope);
+    let declined = tool.declined_store(scope)?;
+    let options = same_setup(&args.common, scope);
+    let plan = match migrate::plan(
+        scope,
+        &config.root,
+        integration,
+        declined.as_ref(),
+        &options,
+    ) {
         Ok(plan) => plan,
-        // sokf-implements: AHA-9_AC-4
         // Without `--migrate`, the command only offers the migration, so a
         // conflict doesn't stop the install.
         Err(e) if !args.migrate => {
@@ -278,14 +282,8 @@ fn migration(
         }
         Err(e) => return Err(e),
     };
-    // No harness gets the files moved to a place that the config doesn't
-    // read, so only `--migrate` moves them there.
-    if !args.migrate && !reads(setup, &plan) {
-        return Ok(None);
-    }
     // With `--migrate`, the user asked for the move, so the command says why
     // nothing moves.
-    // sokf-implements: AHA-9_AC-9
     if plan.is_empty() && args.migrate && !plan.left.is_empty() {
         write!(err, "{}", plan.describe(&config.root))?;
     }
@@ -293,35 +291,16 @@ fn migration(
     Ok(wanted.then_some(plan))
 }
 
-/// Whether the config reads each place into which `plan` moves something.
-fn reads(setup: &Setup, plan: &migrate::Plan) -> bool {
-    let integration = setup.tool().manifest().integration(setup.scope());
-    let sources: Vec<&Path> = standard_sources(setup.scope())
-        .iter()
-        .filter_map(|(item, _)| integration.source(*item))
-        .chain(integration.missing())
-        .map(|s| s.path.as_path())
-        .collect();
-    plan.moves.iter().all(|m| {
-        let to = std::path::absolute(&m.to).unwrap_or_else(|_| m.to.clone());
-        sources.iter().any(|s| to.starts_with(s))
-    })
-}
-
 /// The options that make another command act on the setup of `common` at
 /// `scope`, each after a space, for a command in a message.
-// sokf-implements: AHA-3_AC-8
-fn same_setup(common: &Common, scope: Scope) -> String {
+pub(crate) fn same_setup(common: &Common, scope: Scope) -> String {
     let mut out = Vec::new();
     for (option, path) in [("manifest", &common.manifest), ("root", &common.root)] {
         let Some(path) = path else { continue };
-        let path = path.display().to_string();
-        let quote = if path.contains(char::is_whitespace) {
-            "\""
-        } else {
-            ""
-        };
-        out.push(format!(" --{option} {quote}{path}{quote}"));
+        out.push(format!(
+            " --{option} {}",
+            quoted(&path.display().to_string())
+        ));
     }
     if scope != Scope::Project {
         out.push(format!(" --scope {scope}"));
@@ -329,9 +308,19 @@ fn same_setup(common: &Common, scope: Scope) -> String {
     out.concat()
 }
 
+/// `text` as one argument of a command in a message: in quotes when it contains
+/// a space.
+pub(crate) fn quoted(text: &str) -> String {
+    let quote = if text.contains(char::is_whitespace) {
+        "\""
+    } else {
+        ""
+    };
+    format!("{quote}{text}{quote}")
+}
+
 /// Whether to migrate: `--migrate`, else the user's answer when there is a
 /// terminal, else no, with a note naming `--migrate`.
-// sokf-implements: AHA-9_AC-1
 fn wants_migration(
     args: &InstallArgs,
     plan: &migrate::Plan,
@@ -359,7 +348,6 @@ fn wants_migration(
         .map_err(|e| Error::Usage(format!("could not ask: {e}")))
 }
 
-// sokf-implements: AHA-3_AC-5
 pub fn run_uninstall(args: &UninstallArgs) -> Result<u8> {
     let mut setup = load(&args.common, None)?;
     let change = setup.plan_uninstall(&args.harness)?;
@@ -374,7 +362,6 @@ pub fn run_uninstall(args: &UninstallArgs) -> Result<u8> {
     Ok(code)
 }
 
-// sokf-implements: AHA-3_AC-2
 pub fn run_status(args: &StatusArgs) -> Result<u8> {
     let setup = load(&args.common, None)?;
     let result = setup.status(&args.harness)?;
@@ -400,8 +387,7 @@ pub fn run_status(args: &StatusArgs) -> Result<u8> {
 /// Prints the result on stdout as text or JSON. With text, also writes to
 /// `stderr` the notes of [`notes::edited`]. From the config, the text leaves out
 /// the standard sources that the user doesn't use.
-// sokf-implements: AHA-3_AC-3
-fn print(
+pub(crate) fn print(
     common: &Common,
     result: &InstallResult,
     setup: &Setup,
@@ -415,7 +401,6 @@ fn print(
         cli::write_stdout(&line)?;
         return Ok(cli::EXIT_OK);
     }
-    // sokf-implements: AHA-3_AC-6
     let mut shown = result.clone();
     if setup.config().is_some() {
         let unused = standard_sources(common.scope);

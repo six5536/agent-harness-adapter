@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
 import { lintShell } from "./lint-shell.mts";
-import type { Outcome } from "./lib/shell-files.mts";
-import { inScratch, runScript } from "./lib/shell-scratch.mts";
+import { t as shellFilesTexts } from "../lib/shell-files.mts";
+import type { Outcome } from "../lib/shell-files.mts";
+import { inScratch, runScript } from "../lib/shell-scratch.mts";
 
 const script = join(import.meta.dirname, "lint-shell.mts");
 
@@ -89,7 +90,6 @@ test("a finding of shellcheck in a script whose name holds a space fails, and na
   assert.match(result.stdout, /SC2086/u);
 });
 
-// sokf-tests: six5536/project-core:#tasks-5_ac-3
 test("a script with a finding that git ignores passes", () => {
   const result = lintIn({
     ".gitignore": "node_modules/\n",
@@ -105,7 +105,6 @@ test("a finding of shellcheck in a script whose name starts with a dash fails, a
   assert.match(result.stdout, /SC2086/u);
 });
 
-// sokf-tests: six5536/project-core:#tasks-5_ac-4
 test("outside a git repository the lint fails, and says that it needs one", () => {
   const result = inScratch(
     { "bad.sh": "#!/bin/sh\necho $1\n" },
@@ -113,5 +112,5 @@ test("outside a git repository the lint fails, and says that it needs one", () =
     false,
   );
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /only in a git repository/u);
+  assert.ok(result.stderr.includes(shellFilesTexts("noList")), result.stderr);
 });

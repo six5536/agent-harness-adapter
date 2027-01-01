@@ -7,6 +7,13 @@
 
 import { spawnSync } from "node:child_process";
 import process from "node:process";
+import { catalogue } from "./lib/catalogue.mts";
+
+const t = catalogue({
+  usage: "usage: changelog.mts check|notes <version>",
+  noNotes:
+    "changelog: the tag v{{version}} doesn't exist, or its message contains no release notes",
+});
 
 function tagNotes(version: string): string {
   const tag = `refs/tags/v${version}`;
@@ -19,13 +26,12 @@ function tagNotes(version: string): string {
 const mode = process.argv.at(2);
 const version = process.argv.at(3);
 if (version === undefined) {
-  console.error("usage: changelog.mts check|notes <version>");
+  console.error(t("usage"));
   process.exit(2);
 }
 const notes = tagNotes(version);
-// sokf-implements: six5536/publish:#rel-3_ac-1
 if (notes === "") {
-  console.error(`changelog: the tag of version ${version} has no release notes in its message`);
+  console.error(t("noNotes", { version }));
   process.exit(1);
 }
 if (mode === "notes") {

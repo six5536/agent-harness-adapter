@@ -89,7 +89,6 @@ pub(crate) fn extract(doc: &Value, op: &MergeOp) -> Option<Value> {
         // The effect of the rule in the file doesn't count, because an
         // install writes the right effect, or keeps a rule to which the
         // tool's gives way.
-        // sokf-implements: KIT-3_AC-13
         Op::Rule(rule) => rule.is_present(doc).then(|| rule.value.clone()),
         Op::OwnedEntries {
             path, field, owned, ..
@@ -185,7 +184,6 @@ fn container(op: &MergeOp) -> Value {
 /// Creates `value` at `path`, with each missing object on the path, if `file`
 /// has nothing there, and returns whether it had nothing there. A step of the
 /// path that isn't an object gives a refusal.
-// sokf-implements: KIT-10_AC-2
 fn create(file: &mut Draft<'_>, path: &[String], value: impl FnOnce() -> Value) -> Result<bool> {
     let place = locate(file, path)?;
     let [key, inner @ ..] = &path[place.len()..] else {
@@ -210,7 +208,6 @@ fn apply(file: &mut Draft<'_>, op: &MergeOp) -> Result<()> {
     }
     let path = op.path();
     // An op that only removes the tool's old entries creates nothing.
-    // sokf-implements: KIT-10_AC-6
     if op.expects_nothing() && get(file.value(), path).is_none() {
         return Ok(());
     }
@@ -271,8 +268,6 @@ const MOST_PASSES: usize = 16;
 /// place, the denied commands first. A rule that moves can change the right
 /// place of another one, so the function repeats its pass over the rules until
 /// one changes nothing, up to [`MOST_PASSES`] times.
-// sokf-implements: KIT-10_AC-13
-// sokf-implements: KIT-10_AC-15
 fn place_rules(file: &mut Draft<'_>, rules: &[&Rule]) -> Result<()> {
     let allowed = rule::allowed_patterns(rules);
     let (denied, others): (Vec<&Rule>, Vec<&Rule>) =
@@ -304,7 +299,6 @@ fn place_rule(file: &mut Draft<'_>, rule: &mut Rule, change: Change) -> Result<(
     };
     match change {
         Change::Nothing | Change::GivesWay => {}
-        // sokf-implements: KIT-10_AC-14
         Change::Effect(at) => {
             if let Some((place, at)) = place_of(file, Spot::Object(at))? {
                 file.set(&child(&place, at), &rule.effect.as_str().into())?;
@@ -353,7 +347,6 @@ fn prune_rules(file: &mut Draft<'_>, rule: &Rule, from: Spot) -> Result<()> {
 
 /// Adds `rule` to `file` at `to`, and returns its place there. An effect in
 /// the place of an object of rules becomes the first rule of an object.
-// sokf-implements: KIT-10_AC-17
 fn add_rule(file: &mut Draft<'_>, rule: &Rule, to: Spot) -> Result<Option<(Place, usize)>> {
     let (Some((path, value)), Spot::Object(at) | Spot::Array(at)) = (rule.entry_at(to), to) else {
         return Ok(None);
@@ -388,7 +381,6 @@ fn add_rule(file: &mut Draft<'_>, rule: &Rule, to: Spot) -> Result<Option<(Place
 /// Replaces the tool's entries in the array at `place` with those of the array
 /// `new`. The new entries go where the tool's first entry is, or else at the
 /// end of the array.
-// sokf-implements: KIT-10_AC-4
 fn set_entries(
     file: &mut Draft<'_>,
     place: &[usize],
@@ -415,7 +407,6 @@ fn set_entries(
 /// goes at the end of the array. The tool's entries in the other groups are
 /// taken out. `finder` is the key of a group's entries, and then the field and
 /// the match that find the tool's entries.
-// sokf-implements: KIT-10_AC-3
 fn set_groups(
     file: &mut Draft<'_>,
     place: &[usize],
@@ -465,7 +456,6 @@ fn entries_place(file: &Draft<'_>, place: &[usize], i: usize, entries: &str) -> 
 /// and then takes out each of these groups left with no entry, unless a comment
 /// of the user is inside the group or belongs to it. `finder` is as for
 /// [`set_groups`].
-// sokf-implements: KIT-10_AC-3
 pub(super) fn take_from_groups(
     file: &mut Draft<'_>,
     place: &[usize],
@@ -526,7 +516,7 @@ pub(crate) fn render_restored(
         return Ok(existing.to_string());
     };
     let existing = match existing {
-        "" => format!("{{}}{}", earlier.eol()),
+        "" => format!("{}{{}}{}", earlier.mark(), earlier.eol()),
         text => text.to_string(),
     };
     let mut file = Draft::open(display, &existing)?;
@@ -549,7 +539,6 @@ pub(crate) fn render_restored(
 /// in a file with a duplicate key, which is written whole in its own indent,
 /// or refused when it also has a comment. A new file has an indent of two
 /// spaces and a final newline. A refusal gives `display` as the file's name.
-// sokf-implements: KIT-10_AC-1
 pub(crate) fn render_merge(
     existing: Option<&str>,
     ops: &[MergeOp],

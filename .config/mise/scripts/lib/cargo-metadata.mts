@@ -2,6 +2,13 @@
 
 import { spawnSync } from "node:child_process";
 import process from "node:process";
+import { catalogue } from "./catalogue.mts";
+
+const t = catalogue({
+  metadataFailed: "cargo metadata failed",
+  metadataFailedBecause: "cargo metadata failed: {{reason}}",
+  incompleteCrate: "cargo metadata listed a crate without a name, a version, or a manifest",
+});
 
 export interface Package {
   name: string;
@@ -11,6 +18,26 @@ export interface Package {
   // The crate's `[package.metadata]` table, where tools keep their settings, or
   // null where the crate has none.
   metadata: unknown;
+  // Whether the tests build a test binary of the crate: false where each of its targets sets
+  // `test = false`. Left out where cargo doesn't say.
+  testable?: boolean;
+  // Whether the crate can have doc tests: false where it has no library, or only one of a
+  // kind whose doc tests cargo can't run, such as a `cdylib`. Left out where cargo doesn't
+  // say.
+  docTestable?: boolean;
+}
+
+// The kinds of a library whose doc tests cargo can run.
+const docTestKinds = new Set<unknown>(["lib", "rlib", "proc-macro"]);
+
+// Returns whether `cargo test --doc` accepts the target `target` of `cargo metadata`. The
+// target's field `doctest` doesn't say so, because with `--doc` cargo also runs the doc
+// tests of a library that sets `doctest = false`.
+function isDocTestable(target: unknown): boolean {
+  if (!isRecord(target) || !Array.isArray(target.kind)) {
+    return true;
+  }
+  return target.kind.some((kind) => docTestKinds.has(kind));
 }
 
 // Returns whether `value` is an object that is neither null nor an array.
@@ -31,7 +58,15 @@ function toPackage(p: unknown): Package | undefined {
   }
   const publish = Array.isArray(p.publish) ? p.publish : null;
   const metadata = p.metadata ?? null;
-  return { name: p.name, version: p.version, manifest: p.manifest_path, publish, metadata };
+  const found = { name: p.name, version: p.version, manifest: p.manifest_path, publish, metadata };
+  const targets: unknown[] | undefined = Array.isArray(p.targets) ? p.targets : undefined;
+  return targets === undefined
+    ? found
+    : {
+        ...found,
+        testable: targets.some((target) => !isRecord(target) || target.test !== false),
+        docTestable: targets.some((target) => isDocTestable(target)),
+      };
 }
 
 // Returns each crate of the workspace. `flags` go to `cargo metadata`, such as
@@ -44,7 +79,11 @@ export function workspacePackages(...flags: string[]): Package[] {
     stdio: ["ignore", "pipe", "inherit"],
   });
   if (result.status !== 0) {
-    console.error(`cargo metadata failed${result.error ? `: ${result.error.message}` : ""}`);
+    console.error(
+      result.error
+        ? t("metadataFailedBecause", { reason: result.error.message })
+        : t("metadataFailed"),
+    );
     process.exit(1);
   }
   const metadata: unknown = JSON.parse(result.stdout);
@@ -52,7 +91,7 @@ export function workspacePackages(...flags: string[]): Package[] {
     isRecord(metadata) && Array.isArray(metadata.packages) ? metadata.packages : [];
   const listed = packages.map((p) => toPackage(p));
   if (listed.includes(undefined)) {
-    console.error("cargo metadata listed a crate without a name, a version, or a manifest");
+    console.error(t("incompleteCrate"));
     process.exit(1);
   }
   return listed.filter((p) => p !== undefined);

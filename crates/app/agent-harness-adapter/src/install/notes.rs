@@ -1,5 +1,10 @@
 //! The notes on standard error after an `install`, an `uninstall`, or a
 //! `status` whose output is text.
+//!
+//! A note recommends `--force` only when a forced run would change something, or
+//! when the library can't tell, because a command that changes nothing would
+//! contradict the library's warnings. The notes ask the library for a plan of the
+//! forced run, because only such a plan applies every rule for what stays.
 
 use std::{fmt::Write as _, io::Write};
 
@@ -57,7 +62,6 @@ pub(super) fn edited(
 /// harnesses from which it didn't remove the setup. Each pair is a harness and
 /// a part's name. `named` says whether the commands need `--harness`, because
 /// an install without it doesn't reach these harnesses.
-// sokf-implements: AHA-3_AC-4
 fn left_alone(
     common: &Common,
     setup: &Setup,
@@ -113,8 +117,6 @@ fn left_alone(
 
 /// Writes the notes about the edited parts of `ids`, the harnesses from which
 /// the run removed the setup without `--force`.
-// sokf-implements: AHA-3_AC-9
-// sokf-implements: AHA-3_AC-10
 fn uninstalled(
     common: &Common,
     setup: &Setup,
@@ -165,7 +167,6 @@ pub(super) fn has_no_record(setup: &Setup, harnesses: &[String]) -> Result<bool>
 }
 
 /// Writes the note about a record without a harness.
-// sokf-implements: AHA-3_AC-11
 pub(super) fn no_record(
     common: &Common,
     setup: &Setup,
@@ -224,7 +225,6 @@ mod tests {
     use super::*;
 
     // Somebody breaks a settings file between the run and its note.
-    // sokf-tests: AHA-3_AC-9
     #[test]
     fn a_note_recommends_the_command_when_the_library_cannot_tell() {
         let name = format!("aha-notes-{}", std::process::id());

@@ -10,7 +10,6 @@ use crate::{
     install::{Common, load},
 };
 
-// sokf:begin args
 /// `agent-harness-adapter diff`.
 #[derive(Debug, Args)]
 pub struct DiffArgs {
@@ -20,9 +19,7 @@ pub struct DiffArgs {
     #[arg(long, value_name = "IDS", value_delimiter = ',')]
     pub harness: Vec<String>,
 }
-// sokf:end args
 
-// sokf-implements: AHA-3_AC-7
 pub fn run(args: &DiffArgs) -> Result<u8> {
     let setup = load(&args.common, None)?;
     let text: String = setup.edits(&args.harness)?.iter().map(patch).collect();
@@ -32,7 +29,6 @@ pub fn run(args: &DiffArgs) -> Result<u8> {
 
 /// `edit` as a unified diff with three lines of context. The path in the header
 /// is escaped, but the text of the file stays as it is.
-// sokf-implements: AHA-3_AC-12
 fn patch(edit: &Edit) -> String {
     let path = one_line(&edit.path);
     TextDiff::from_lines(&edit.expected, &edit.found)

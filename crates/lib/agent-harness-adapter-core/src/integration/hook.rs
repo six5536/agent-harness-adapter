@@ -1,4 +1,6 @@
-//! A hook of an integration, and the filling of its command template.
+//! A hook of an integration, and the filling of its command template. The
+//! command is a template, not a fixed form such as `<tool> hook <harness>
+//! <event>`, so that a tool keeps its own style of arguments.
 
 use std::time::Duration;
 
@@ -8,7 +10,6 @@ use crate::{
 };
 
 /// How a hook runs while the agent continues its work.
-// sokf-implements: KIT-11_AC-11
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Background {
@@ -44,7 +45,6 @@ impl Background {
 /// `{harness}` in it, and the event's name replaces each `{event}`. Both
 /// placeholders can appear anywhere, in any order, or not at all. `{{` and
 /// `}}` give literal braces.
-// sokf-implements: KIT-11_AC-2
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Hook {
     event: Event,
@@ -108,7 +108,6 @@ impl Hook {
     /// leaves the hook out ([`Hook::left_out_by`]). An empty name matches no
     /// tool, so every harness leaves the hook out. It replaces a kind set
     /// by [`Hook::tools`].
-    // sokf-implements: KIT-11_AC-10
     #[must_use]
     pub fn tool(mut self, name: impl Into<String>) -> Self {
         self.tool = Some(name.into());
@@ -138,7 +137,6 @@ impl Hook {
     /// hooks of the kind at the hook's event
     /// ([`Harness::background_hooks`](crate::harness::Harness::background_hooks)),
     /// and leaves it out of every other harness ([`Hook::left_out_by`]).
-    // sokf-implements: KIT-11_AC-11
     #[must_use]
     pub fn background(mut self, background: Background) -> Self {
         self.background = Some(background);
@@ -203,8 +201,6 @@ impl Hook {
     ///   [`Harness::background_hooks`](crate::harness::Harness::background_hooks)
     ///   doesn't give for the hook's event. An install leaves out each such
     ///   hook before the harness renders the integration.
-    // sokf-implements: KIT-11_AC-10
-    // sokf-implements: KIT-11_AC-13
     pub fn left_out_by(&self, harness: &dyn Harness) -> bool {
         self.unmatched_by(harness) || self.waits_in(harness)
     }
@@ -312,7 +308,6 @@ fn fill(template: &str, harness: &str, event: &str) -> String {
 mod tests {
     use super::*;
 
-    // sokf-tests: KIT-11_AC-10
     #[test]
     fn a_harness_without_a_matcher_for_a_named_tool_leaves_its_hook_out() {
         let (claude, gemini) = (&crate::claude::Claude, &crate::gemini::Gemini);
@@ -342,8 +337,6 @@ mod tests {
         assert!(!Hook::new(Event::PreTool, "t").left_out_by(gemini));
     }
 
-    // sokf-tests: KIT-11_AC-11
-    // sokf-tests: KIT-11_AC-13
     #[test]
     fn a_harness_without_the_kind_leaves_a_background_hook_out() {
         let hook = Hook::new(Event::Stop, "t hook {harness} {event}");
@@ -367,7 +360,7 @@ mod tests {
         assert_eq!(run.for_entry("wait.sh").noted_command("codex"), "wait.sh");
     }
 
-    // sokf-tests: KIT-11_AC-2
+    // sokf-tests: stories-tool-authors#st-3
     #[test]
     fn hook_commands_fill_placeholders_anywhere() {
         let h = Hook::new(Event::Stop, "mytool hook {harness} {event}");

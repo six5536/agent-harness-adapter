@@ -59,7 +59,6 @@ pub(super) fn may_contain(harness: &str, part: &str, place: &str) -> String {
 /// file that the library can't read or parse now.
 /// [`old_warning`](super::old_warning) gives the warning about a covered
 /// reference.
-// sokf-implements: KIT-30_AC-10
 pub(super) fn lost_warnings(run: &Run, examined: &[Examined<'_>]) -> Vec<String> {
     let mut told: Vec<(&str, String)> = Vec::new();
     let mut out = Vec::new();
@@ -101,7 +100,6 @@ fn is_lost(run: &Run, table: &str, harness: &str, part: &Part) -> Result<bool> {
 /// level of the file into which `part` merges, any entry that no part of the
 /// run declares and no table of the record lists. The library removes each
 /// entry that a table lists, or gives a separate warning about it.
-// sokf-implements: KIT-30_AC-42
 fn has_more(run: &Run, examined: &[Examined<'_>], part: &Part) -> Result<bool> {
     let at = part.location();
     let Some(text) = fs::read_text(&run.cx.path(&at))? else {
@@ -131,7 +129,6 @@ fn has_more(run: &Run, examined: &[Examined<'_>], part: &Part) -> Result<bool> {
 /// ([`Merged::older`](crate::harness::entries::Merged::older)). The warnings
 /// give the match, which comes from the record, and not the entry, which can
 /// contain a secret.
-// sokf-implements: KIT-30_AC-38
 pub(super) fn older_warnings(run: &Run, e: &Examined<'_>) -> Vec<String> {
     let path = run.cx.path(&e.path);
     let place = resolved(&path);
@@ -165,7 +162,6 @@ pub(super) fn older_warnings(run: &Run, e: &Examined<'_>) -> Vec<String> {
 /// The warning about the entries of the part `e` that an uninstall leaves in a
 /// file that can be the user's own, although the record gives them as the
 /// tool's ([`Merged::unproven`](crate::harness::entries::Merged::unproven)).
-// sokf-implements: KIT-30_AC-40
 pub(in crate::harness) fn unproven_warning(run: &Run, e: &Examined<'_>) -> String {
     let place = resolved(&run.cx.path(&e.path));
     let at = run.shown_place(&place);
@@ -187,7 +183,6 @@ impl Leftovers {
     /// the part that the result doesn't give. `action` is what the run did to
     /// the part itself, and `done` says whether the run removes leftovers,
     /// which a `status` doesn't.
-    // sokf-implements: KIT-30_AC-3
     pub(in crate::harness) fn report(
         &self,
         e: &Examined<'_>,
@@ -210,7 +205,7 @@ impl Leftovers {
         // When the part itself needs no change, its line can give a
         // leftover.
         let free = match e.state {
-            State::Current | State::Shared => true,
+            State::Current | State::Shared | State::Skipped => true,
             State::Absent => whose == For::Uninstall,
             _ => false,
         };
@@ -244,7 +239,10 @@ impl Leftovers {
                 _ => Action::Updated,
             });
         }
-        let settled = matches!(e.state, State::Current | State::Shared | State::Absent);
+        let settled = matches!(
+            e.state,
+            State::Current | State::Shared | State::Absent | State::Skipped
+        );
         if settled && (clean(true).is_some() || clean(false).is_some()) {
             out.state = State::Stale;
         }
@@ -269,7 +267,6 @@ impl Leftovers {
     /// a part, an uninstall that isn't forced leaves the part out of the
     /// results, and only a warning gives it. The uninstall removes the part's
     /// record, so a later forced uninstall couldn't find the part.
-    // sokf-implements: KIT-30_AC-9
     pub(in crate::harness) fn report_dropped(
         &self,
         member: usize,

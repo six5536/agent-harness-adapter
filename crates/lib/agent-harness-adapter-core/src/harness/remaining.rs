@@ -49,7 +49,6 @@ fn takes_copies(record: &Record, table: &str, name: &str) -> bool {
 /// `type` in only one of them. The place can then have the version of the named
 /// harness, and [`Heirs::share`] says when the uninstall writes that of the
 /// remaining one.
-// sokf-implements: KIT-22_AC-18
 pub(super) fn is_same_part(run: &Run, part: &Part, e: &Examined<'_>) -> bool {
     let at = part.location();
     if at == e.path {
@@ -115,7 +114,6 @@ pub(super) struct Heirs<'a> {
 impl Remaining {
     /// The run of `tool`'s harnesses without `named`, at the scope and with the
     /// limit of `opts`.
-    // sokf-implements: KIT-7_AC-10
     pub(super) fn new<T: Tool + ?Sized>(
         tool: &T,
         named: &[String],
@@ -252,7 +250,6 @@ impl Heirs<'_> {
     /// declined, only the content that the record lists for that part counts. A
     /// part with the same path and the same content doesn't count, because the
     /// uninstall then keeps the whole of `e` for its users.
-    // sokf-implements: KIT-22_AC-20
     pub(super) fn sharers(&self, run: &Run, e: &Examined<'_>) -> Result<Vec<Sharer>> {
         let name = e.part.name();
         let after = &self.remaining.run;
@@ -313,7 +310,6 @@ impl Heirs<'_> {
     /// For a part that the user edited or declined, or that is in a folder not
     /// in use, the uninstall only records the content that stays, and when the
     /// user edited `e`, it doesn't record that content either.
-    // sokf-implements: KIT-22_AC-21
     pub(super) fn share(&mut self, e: &Examined<'_>, sharers: Vec<Sharer>) {
         for s in sharers {
             if let Some(k) = s.writes {
@@ -332,7 +328,6 @@ impl Heirs<'_> {
     /// is true, keeps for another install that uses it. Returns whether one of
     /// the added parts is a block at the place of `e`, so that its write
     /// replaces `e`. No block replaces one that stays.
-    // sokf-implements: KIT-22_AC-13
     pub(super) fn replace(
         &mut self,
         run: &Run,
@@ -375,8 +370,6 @@ impl Heirs<'_> {
     /// they are the user's. The function returns `true` when [`takes_copies`]
     /// does for the table of at least one of those harnesses, because the
     /// record then still lists `e` after the uninstall.
-    // sokf-implements: KIT-22_AC-14
-    // sokf-implements: KIT-22_AC-25
     pub(super) fn keep(
         &mut self,
         run: &Run,
@@ -405,7 +398,6 @@ impl Heirs<'_> {
     /// Adds each block of a remaining harness over which an earlier version
     /// wrote the block of a named harness. `left` has the recorded copies of
     /// the named harnesses' parts, which show whose block is in the file.
-    // sokf-implements: KIT-30_AC-17
     pub(super) fn restore(&mut self, left: &Leftovers) -> Result<()> {
         let run = &self.remaining.run;
         for (k, e) in self.examined.iter().enumerate() {
@@ -438,7 +430,6 @@ impl Heirs<'_> {
 
     /// Plans the write of each part added. Refuses instructions with a line
     /// that the library would read as a marker, as an install does.
-    // sokf-implements: KIT-22_AC-15
     pub(super) fn plan(&self, plan: &mut Plan) -> Result<()> {
         let run = &self.remaining.run;
         if !self.write.is_empty() {
@@ -547,7 +538,6 @@ impl Heirs<'_> {
     /// stays. Gives none for a file part that is neither at the harness's own
     /// place nor recorded for the harness ([`takes_copies`]), because a forced
     /// install of the harness doesn't remove such a part.
-    // sokf-implements: KIT-22_AC-14
     pub(super) fn warnings(&self) -> Vec<String> {
         let run = &self.remaining.run;
         let warning = |(i, name, copy): &(usize, String, PartCopy)| {
@@ -606,7 +596,6 @@ impl Remaining {
     /// The result of each harness of `parts`, the parts that the uninstall
     /// writes, by member. Also plans the companion files that these harnesses
     /// need.
-    // sokf-implements: KIT-22_AC-9
     pub(super) fn finish(
         &mut self,
         parts: &[(usize, PartResult)],

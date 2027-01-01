@@ -17,15 +17,12 @@ use crate::{
     manifest::OwnSetup,
 };
 
-// sokf:begin harness
 /// An agent harness: where it reads each item of a tool's integration, and
 /// the form of the input that it sends a hook and of the answer that it
 /// reads back. The library's harnesses are in [`builtin`]. A tool can add
 /// another harness, and [`install`](crate::harness::install),
 /// [`status`](crate::harness::status), and the hook functions work with it
 /// unchanged.
-// sokf-implements: KIT-18_AC-1
-// sokf-implements: KIT-18_AC-3
 pub trait Harness: Debug + Send + Sync {
     /// The harness's id, such as `claude`: the name that users give the
     /// harness, and the value of `{harness}` in a hook command.
@@ -37,7 +34,6 @@ pub trait Harness: Debug + Send + Sync {
     /// The parts for the items of `integration` at `cx`: at most one part
     /// for each item, with the item's name ([`Item::as_str`]). An item that
     /// the harness doesn't support at the scope has no part.
-    // sokf-implements: KIT-18_AC-4
     fn render(&self, integration: &Integration, cx: &Context) -> Result<Vec<Part>>;
 
     /// The locations from which the harness loads `item` at `cx`: those
@@ -58,7 +54,6 @@ pub trait Harness: Debug + Send + Sync {
     /// each hook for which [`Hook::left_out_by`](crate::integration::Hook::left_out_by)
     /// is true for this harness, because an install's note says that the
     /// harness leaves the hook out. By default, `None`.
-    // sokf-implements: KIT-11_AC-10
     fn tool_matcher(&self, name: &str) -> Option<String> {
         let _ = name;
         None
@@ -68,7 +63,6 @@ pub trait Harness: Debug + Send + Sync {
     /// leaves out each background hook of any other kind before the harness
     /// renders the integration, because the harness would run the hook as an
     /// ordinary one, which the agent waits for. By default, none.
-    // sokf-implements: KIT-18_AC-5
     fn background_hooks(&self, _event: Event) -> &[Background] {
         &[]
     }
@@ -77,7 +71,6 @@ pub trait Harness: Debug + Send + Sync {
     /// ([`Integration::denied_commands`]) as deny rules in the harness's
     /// permissions part. If this is false, an install notes that the
     /// harness's files leave the denied commands out. By default, `false`.
-    // sokf-implements: KIT-20_AC-4
     fn takes_denied_commands(&self) -> bool {
         false
     }
@@ -93,7 +86,6 @@ pub trait Harness: Debug + Send + Sync {
 
     /// What the user still has to do after an install, such as trust the
     /// folder, found from the results of the harness's parts.
-    // sokf-implements: KIT-20_AC-1
     fn notes(&self, cx: &Context, parts: &[PartResult]) -> Vec<String> {
         let _ = (cx, parts);
         Vec::new()
@@ -105,8 +97,8 @@ pub trait Harness: Debug + Send + Sync {
     /// takes the path of a file relative to the root, and returns the file's
     /// text as the install leaves it, or `None` when the file is absent. A
     /// status calls this method too, with the files as they are, and gives only
-    /// the [`Remarks::status_warnings`]. By default, there are no remarks.
-    // sokf-implements: KIT-20_AC-6
+    /// the [`Remarks::status_warnings`] and the [`Remarks::unreadable`]. By
+    /// default, there are no remarks.
     fn remarks(
         &self,
         cx: &Context,
@@ -126,7 +118,6 @@ pub trait Harness: Debug + Send + Sync {
     /// these files, so no tool owns them, and an uninstall leaves them.
     /// In this call, `cx.rendered` is empty, because each part already gives
     /// the location where the harness renders its item. By default, none.
-    // sokf-implements: HAR-1_AC-9
     fn companions(&self, cx: &Context, parts: &[Part]) -> Vec<Companion> {
         let _ = (cx, parts);
         Vec::new()
@@ -140,7 +131,6 @@ pub trait Harness: Debug + Send + Sync {
     /// text before the run, and `after` the file's text as the run leaves it.
     /// Each returns `None` when the file is absent at that point. By default,
     /// none.
-    // sokf-implements: HAR-1_AC-10
     fn kept_companions(
         &self,
         cx: &Context,
@@ -159,7 +149,6 @@ pub trait Harness: Debug + Send + Sync {
     /// [`Harness::kept_companions`], except that the texts of `after` include
     /// the companion files kept by the run, and the changes made by the later
     /// plans of an install. By default, none.
-    // sokf-implements: HAR-14_AC-11
     fn lost_blocks(
         &self,
         cx: &Context,
@@ -173,13 +162,12 @@ pub trait Harness: Debug + Send + Sync {
     /// The program that runs the harness, such as `claude`, or `None` when
     /// the harness has no program. The library looks for the program on
     /// `PATH` to tell whether the user has the harness.
-    // sokf-implements: KIT-18_AC-1
     fn program(&self) -> Option<&str> {
         None
     }
 
     /// `call`, one of the harness's tool calls, with the name and the input
-    /// that Claude Code would give it (`KIT-11_AC-9`). By default, the call is
+    /// that Claude Code would give it. By default, the call is
     /// named after its kind.
     fn claude_tool(&self, call: &ToolCall) -> ToolCall {
         claude_names::by_kind(call)
@@ -188,7 +176,6 @@ pub trait Harness: Debug + Send + Sync {
     /// The harness's default folder at the user scope, relative to the home
     /// directory, such as `.claude`. A tool gets the folder in use from
     /// [`user_folder`](crate::harness::user_folder). By default, `None`.
-    // sokf-implements: KIT-29_AC-12
     fn default_user_folder(&self) -> Option<&str> {
         None
     }
@@ -201,7 +188,6 @@ pub trait Harness: Debug + Send + Sync {
     /// set and not empty counts. The first variable moves the harness's main
     /// folder. The name of the harness's table in the record contains that
     /// folder when it is moved. By default, none.
-    // sokf-implements: KIT-29_AC-1
     fn folder_variables(&self) -> &[FolderVariable] {
         &[]
     }
@@ -211,7 +197,6 @@ pub trait Harness: Debug + Send + Sync {
     /// version up to 0.7.1 doesn't give the place of a block, so the library
     /// looks for the block in these files. By default, none, and the library
     /// looks only where the harness has the part now.
-    // sokf-implements: KIT-30_AC-11
     fn earlier_locations(&self, item: Item, scope: Scope) -> Vec<String> {
         let _ = (item, scope);
         Vec::new()
@@ -219,17 +204,14 @@ pub trait Harness: Debug + Send + Sync {
 
     /// Whether the files under the root of `cx`, such as the harness's own
     /// directory or instructions file, show that the project uses the
-    /// harness, so that `follow` includes it (`HAR-16`, `KIT-28`). By
-    /// default, `false`.
-    // sokf-implements: HAR-16_AC-1
+    /// harness, so that `follow` includes it where no list of harnesses decides.
+    /// By default, `false`.
     fn used(&self, cx: &Context) -> bool {
         let _ = cx;
         false
     }
 }
-// sokf:end harness
 
-// sokf:begin context
 /// What a harness renders for and reads from: the tool, the scope and its
 /// root, and the user's home directory.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -269,7 +251,6 @@ pub struct Context {
     /// outside [`Harness::lost_blocks`].
     pub(crate) own_setup: Option<OwnSetup>,
 }
-// sokf:end context
 
 impl Context {
     /// A context with no rendered locations.
@@ -305,7 +286,6 @@ impl Context {
     /// moves the folder of `rel`. The function removes each `..` of `rel`,
     /// because the operating system finds nothing at `none/../a` when no `none`
     /// exists, but a write goes to `a`.
-    // sokf-implements: KIT-15_AC-11
     pub fn path(&self, rel: &str) -> PathBuf {
         without_parents(&self.given_path(rel))
     }
@@ -323,7 +303,6 @@ impl Context {
     /// The location in use for `rel`, a location that a harness gives: `rel`
     /// itself, or, at the user scope, the location in the moved folder when
     /// a variable moves the folder of `rel`.
-    // sokf-implements: KIT-29_AC-4
     pub(crate) fn location(&self, rel: &str) -> String {
         match self.scope {
             Scope::User => self.folders.location(&self.root, rel),
@@ -357,7 +336,6 @@ impl Context {
     /// Whether `rel` is a file ([`Context::is_file`]), or a location where
     /// another harness of the run renders a part, and so a file after the
     /// run installs.
-    // sokf-implements: KIT-19_AC-9
     pub fn is_file_or_rendered(&self, rel: &str) -> bool {
         self.is_file(rel) || self.rendered.contains(&self.location(rel))
     }
@@ -368,7 +346,6 @@ impl Context {
     /// run renders. When none exists, the result is `default`, whatever the
     /// other harnesses render, because the install then creates `default`,
     /// and the harness loads that file.
-    // sokf-implements: KIT-19_AC-9
     pub(crate) fn first_file(&self, names: &[String], default: &str) -> String {
         let present = names.iter().position(|n| self.is_file(n));
         present
@@ -380,13 +357,11 @@ impl Context {
     /// home directory, or in the moved folder when a variable moves the
     /// folder of `rel`. `None` when the home directory isn't known, or when
     /// the variable's value isn't an absolute path.
-    // sokf-implements: KIT-29_AC-6
     pub fn user_path(&self, rel: &str) -> Option<PathBuf> {
         self.folders.path(self.user_root.as_deref()?, rel)
     }
 }
 
-// sokf:begin reads
 /// The locations from which a harness loads an item, relative to the root.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
@@ -397,7 +372,6 @@ pub struct Reads {
     /// in one of the harness's front ends.
     pub maybe: Vec<String>,
 }
-// sokf:end reads
 
 impl Reads {
     /// A `Reads` with `locations` in `always`, and nothing in `maybe`.
@@ -454,7 +428,6 @@ impl Companion {
 /// Every built-in harness, in a stable order: the most specific first and
 /// the generic `agents` last, so that a shared location is written by the
 /// harness to which the location belongs.
-// sokf-implements: KIT-18_AC-2
 pub fn builtin() -> Vec<Arc<dyn Harness>> {
     vec![
         Arc::new(crate::claude::Claude),
@@ -499,7 +472,6 @@ mod tests {
         );
     }
 
-    // sokf-tests: KIT-18_AC-2
     #[test]
     fn built_in_harnesses_are_found_by_id() {
         let ids: Vec<_> = builtin().iter().map(|h| h.id().to_string()).collect();
@@ -509,7 +481,6 @@ mod tests {
         assert!(find("nope").is_none());
     }
 
-    // sokf-tests: KIT-11_AC-1
     #[test]
     fn each_harness_leaves_out_the_events_that_it_lacks() {
         use crate::integration::Hook;
@@ -629,7 +600,6 @@ mod properties {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(64))]
 
-        // sokf-tests: HAR_P-1
         #[test]
         fn answers_are_well_formed(event in 0..Event::ALL.len(), answer in arb_answer()) {
             for h in builtin() {
@@ -645,7 +615,6 @@ mod properties {
             }
         }
 
-        // sokf-tests: HAR_P-3
         #[test]
         fn any_object_parses(event in 0..Event::ALL.len(), raw in arb_object()) {
             for h in builtin() {
@@ -654,7 +623,6 @@ mod properties {
             }
         }
 
-        // sokf-tests: HAR_P-2
         #[test]
         fn shared_locations_get_equal_parts(i in arb_integration(), user in any::<bool>()) {
             let dir = temp_dir("har-p2");

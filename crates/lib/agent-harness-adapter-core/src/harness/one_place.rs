@@ -3,6 +3,11 @@
 //! The place can have only one version of each file and of each entry, so the
 //! version of one harness counts as current for the other harnesses, and a
 //! warning gives each harness whose own version isn't there.
+//!
+//! The library doesn't merge the versions, because no general rule says which
+//! fields a harness accepts from another harness's format. An install that isn't
+//! forced leaves the other harness's version, because two installs, each for one
+//! of the harnesses, would otherwise replace each other's version without end.
 
 use std::{
     collections::BTreeMap,
@@ -41,8 +46,12 @@ fn places(run: &Run, part: &Part) -> Vec<PathBuf> {
     }
 }
 
-/// Whether two texts of the file `rel` of a file part mean the same.
-pub(super) fn same_text(rel: &str, a: &str, b: &str) -> bool {
+/// Whether `a` and `b`, two texts of the file `rel` of a file part, such as a
+/// skill's, mean the same, so that an install and `status` take a file with the
+/// one text as current when the tool's text is the other. Differences such as
+/// the line endings and the layout of Markdown don't count. The last component
+/// of `rel`, a path with `/` between its components, gives the format.
+pub fn same_text(rel: &str, a: &str, b: &str) -> bool {
     meaning::same(&meaning::file(rel, a), &meaning::file(rel, b))
 }
 
@@ -222,7 +231,6 @@ impl<'a> Writers<'a> {
     /// The state of the stale file part `part` of `member` at `path`, and the
     /// files of the part that have another harness's text. The part is current
     /// when all its other files have the text that `member` writes.
-    // sokf-implements: KIT-3_AC-15
     pub(super) fn state_of_files(
         &self,
         run: &Run,
@@ -319,7 +327,6 @@ impl<'a> Writers<'a> {
     /// with a separate file, a later run doesn't treat the version as an edit.
     /// An entry that was in the file before the tool stays the user's, so its
     /// value isn't recorded. `read` gives the text of a file.
-    // sokf-implements: KIT-7_AC-8
     pub(super) fn record(
         &self,
         run: &Run,
@@ -350,8 +357,6 @@ impl<'a> Writers<'a> {
     /// harnesses. Leaves out MCP servers in the object from which the library
     /// reads them, because they get another warning ([`Run::source_warning`]).
     /// `read` gives the text of a file.
-    // sokf-implements: KIT-4_AC-8
-    // sokf-implements: KIT-4_AC-9
     pub(super) fn warnings(
         &self,
         run: &Run,
@@ -400,7 +405,6 @@ impl Common {
     /// The files and entries that belong to both `e`, a part removed by an
     /// uninstall, and `other`, with their values on disk. The uninstall leaves
     /// them.
-    // sokf-implements: KIT-22_AC-20
     pub(super) fn of(run: &Run, e: &Examined<'_>, other: &Part) -> Result<Self> {
         let mut out = Common::default();
         let (ours, theirs) = (places(run, e.part), places(run, other));

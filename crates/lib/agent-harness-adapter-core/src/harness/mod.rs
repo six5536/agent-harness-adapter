@@ -29,6 +29,7 @@ mod marks;
 mod meaning;
 mod merge;
 mod missed;
+mod names;
 mod one_place;
 mod options;
 mod part;
@@ -42,6 +43,7 @@ mod result;
 mod shared;
 mod state;
 mod status;
+mod still_loaded;
 mod tool;
 mod uninstall;
 mod write;
@@ -56,14 +58,18 @@ pub(crate) use folder::{Folders, installed_in, is_table_of};
 pub(crate) use in_source::finds;
 pub use install::install;
 pub use installed::{expand, installed};
+pub(crate) use installed::{skipped_note, unknown_note, unknown_tables};
 pub use keep::{Kept, keep_instructions};
 pub(crate) use keep::{is_kept, keep_beside};
 pub(crate) use meaning::{digits, plain, reads_as_text};
 pub use merge::{EntryMatch, MergeOp};
 pub(crate) use merge::{
-    holds_nothing, parse_toml, render_merge, render_restored, render_unmerge,
+    holds_nothing, render_merge, render_restored, render_unmerge,
     rule::{self, ArrayRules, Effect, Lists, ObjectRules, Rule},
 };
+pub use names::part_names;
+pub(crate) use names::{PartNames, names_of};
+pub use one_place::same_text;
 pub(crate) use options::FilePermissions;
 pub use options::{Force, InstallOptions};
 pub(crate) use part::Profile;

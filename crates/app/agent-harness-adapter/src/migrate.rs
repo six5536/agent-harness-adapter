@@ -1,38 +1,44 @@
-//! Migration from Claude Code (AHA-9): at the first install from the config, or
-//! at any install with `--migrate`, Claude Code's setup moves into the standard
+//! Migration from Claude Code: at the first install from the config, or
+//! at any install with `--migrate`, Claude Code's setup moves into the config's
 //! sources, so that every agent gets it. The install that follows points the
-//! harnesses at the sources or copies the setup back.
+//! harnesses at the sources or copies the setup back. Every check comes before
+//! the first write, so that a refused migration leaves every file as it was.
 
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    fs::{self, Permissions},
+    ffi::OsString,
+    fs,
     io::ErrorKind,
     path::{Path, PathBuf},
 };
 
 use agent_harness_adapter_core::{
-    Error as CoreError, Scope,
+    DeclinedStore, Error as CoreError, Integration, Item, Scope,
     claude::Claude,
-    fs as kit_fs,
-    harness::user_folder,
-    hook::wire,
+    fs::{self as kit_fs, FileAccess},
+    harness::{same_text, user_folder},
     integration::{Agent, Skill},
-    jsonc,
+    jsonc::without_mark,
 };
-use regex::Regex;
-use serde_json::{Map, Value};
 
 use crate::error::{Error, Result};
 
 mod apply;
 mod git;
+mod hooks;
+mod instructions;
 mod permissions;
+mod sources;
+mod subfolders;
 
 pub use apply::apply;
 pub use git::check_git;
+use hooks::hooks;
+use instructions::instructions;
 use permissions::{has_more_readers, permissions};
+use sources::Sources;
+use subfolders::has_agents;
 
-// sokf:begin plan
 /// One move: what, from where, to where.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Move {
@@ -50,7 +56,8 @@ pub struct Plan {
     /// migration deletes because nothing is left in it.
     pub writes: Vec<(PathBuf, Option<String>)>,
     /// Each new file that isn't text, with its bytes: a hidden file of a skill,
-    /// which the install after the migration leaves out.
+    /// which the install after the migration leaves out. They aren't in `writes`,
+    /// because the check of that install reads only the texts there.
     pub bytes: Vec<(PathBuf, Vec<u8>)>,
     /// Each file or link that the migration deletes after it copies the content
     /// there to another place.
@@ -59,15 +66,17 @@ pub struct Plan {
     /// place, unless the file is empty, by its path before the move, which can
     /// lead through a link.
     pub copied: Vec<PathBuf>,
-    /// The permissions of each file that the migration or the install after it
-    /// creates from one of Claude Code's files, by the path of the new file. A
-    /// link without a target, or to the null device, has none.
-    pub permissions: HashMap<PathBuf, Permissions>,
+    /// The permissions, the group, and on Linux the access control list of each
+    /// file that the migration or the install after it creates from one of Claude
+    /// Code's files, by the path of the new file. A link without a target, or to
+    /// the null device, has none.
+    pub permissions: HashMap<PathBuf, FileAccess>,
     /// What the user should know before the move, for the list of moves.
     pub notes: Vec<String>,
+    /// Each source of the config into which something moves.
+    sources: Vec<PathBuf>,
     dirs: Vec<PathBuf>,
 }
-// sokf:end plan
 
 impl Plan {
     /// Whether there is anything to move.
@@ -78,13 +87,12 @@ impl Plan {
     /// The moves and what is left, as lines for the user, with each path
     /// shown as `kit_fs::shown` gives it, like the rest of the output. Each
     /// line is escaped, so that no file name hides a move.
-    // sokf-implements: AHA-3_AC-12
     pub fn describe(&self, base: &Path) -> String {
         let rel = |p: &Path| kit_fs::shown(base, p);
         let title = if self.is_empty() {
-            "nothing of Claude Code's setup to move into the standard sources:"
+            "nothing of Claude Code's setup to move into the config's sources:"
         } else {
-            "Claude Code's setup to move into the standard sources:"
+            "Claude Code's setup to move into the config's sources:"
         };
         let mut lines = vec![title.to_string()];
         let moves = self.moves.iter();
@@ -95,11 +103,33 @@ impl Plan {
         lines.flat_map(|line| [line, "\n".into()]).collect()
     }
 
+    /// The sources that the user edits after the migration, as a list in a
+    /// sentence.
+    pub fn sources(&self, base: &Path) -> String {
+        let shown: Vec<String> = self
+            .sources
+            .iter()
+            .map(|s| kit_fs::shown(base, s))
+            .collect();
+        match shown.as_slice() {
+            [] => String::new(),
+            [one] => one.clone(),
+            [one, two] => format!("{one} and {two}"),
+            [first @ .., last] => format!("{}, and {last}", first.join(", ")),
+        }
+    }
+
+    /// Plans `step`, a move into `source`.
+    fn add_move(&mut self, step: Move, source: &Path) {
+        self.moves.push(step);
+        if !self.sources.iter().any(|s| s == source) {
+            self.sources.push(source.to_path_buf());
+        }
+    }
+
     /// Plans that the new file `to` gets the permissions of `from`. On Windows,
     /// `to` gets the default ones, because a later install couldn't replace a
     /// read-only file.
-    // sokf-implements: AHA-9_AC-24
-    // sokf-implements: AHA-9_AC-27
     fn keep_permissions(&mut self, from: &Path, to: PathBuf) {
         if cfg!(unix)
             && let Some(kept) = permissions(from)
@@ -111,8 +141,6 @@ impl Plan {
     /// Plans the permissions of the source `to`, which gets a text from `from`.
     /// A source that exists keeps its own, with a note when the migration adds
     /// the text to it (`is_added`) and more users can read `to` than `from`.
-    // sokf-implements: AHA-9_AC-25
-    // sokf-implements: AHA-9_AC-26
     fn keep_source(&mut self, root: &Path, from: &Path, to: &Path, is_added: bool) {
         if !to.exists() {
             self.keep_permissions(from, to.to_path_buf());
@@ -155,8 +183,6 @@ impl Plan {
     /// earlier one. Also refuses a path that leads through too many links,
     /// because such a path has no place to compare. `options` are those of
     /// [`plan`].
-    // sokf-implements: AHA-9_AC-14
-    // sokf-implements: AHA-9_AC-32
     fn check_places(&self, options: &str) -> Result<()> {
         let mut seen: HashMap<PathBuf, &Path> = HashMap::new();
         for (path, _, place) in self.places() {
@@ -178,7 +204,7 @@ impl Plan {
     }
 }
 
-/// Where Claude Code's setup and the standard sources are at `scope`.
+/// Where Claude Code's setup and the config's sources are.
 struct Places {
     claude_md: PathBuf,
     settings: PathBuf,
@@ -186,15 +212,13 @@ struct Places {
     /// `claude_dir` as messages show it: `.claude`, or the folder to which
     /// `CLAUDE_CONFIG_DIR` moves it.
     claude_name: String,
-    instructions: PathBuf,
-    agents_dir: PathBuf,
+    sources: Sources,
     /// Whether the setup is a project's, and not the user's.
     in_project: bool,
 }
 
 /// Claude Code's folder at `scope`: `.claude` under `root`, or, at user
 /// scope, the folder to which `CLAUDE_CONFIG_DIR` moves it.
-// sokf-implements: AHA-9_AC-8
 fn claude_dir(scope: Scope, root: &Path) -> Result<PathBuf> {
     let user = match scope {
         Scope::User => user_folder(&Claude, root)?,
@@ -203,7 +227,12 @@ fn claude_dir(scope: Scope, root: &Path) -> Result<PathBuf> {
     Ok(user.unwrap_or_else(|| root.join(".claude")))
 }
 
-fn places(scope: Scope, root: &Path) -> Result<Places> {
+fn places(
+    scope: Scope,
+    root: &Path,
+    integration: &Integration,
+    declined: &dyn DeclinedStore,
+) -> Result<Places> {
     let user = scope == Scope::User;
     let claude_dir = claude_dir(scope, root)?;
     Ok(Places {
@@ -215,12 +244,7 @@ fn places(scope: Scope, root: &Path) -> Result<Places> {
         settings: claude_dir.join("settings.json"),
         claude_name: kit_fs::shown(root, &claude_dir),
         claude_dir,
-        instructions: root.join(if user {
-            ".agents/AGENTS.md"
-        } else {
-            "AGENTS.md"
-        }),
-        agents_dir: root.join(".agents"),
+        sources: Sources::new(scope, integration, declined)?,
         in_project: !user,
     })
 }
@@ -241,7 +265,6 @@ enum Content {
 /// content is bytes only when [`read`] refuses the file because it isn't text.
 /// Any other error, such as for a named pipe or a file that is too large, stays
 /// an error.
-// sokf-implements: AHA-9_AC-20
 fn read_content(path: &Path) -> Result<Option<Content>> {
     match kit_fs::read_text(path) {
         Err(CoreError::Io { source, .. }) if source.kind() == ErrorKind::InvalidData => {
@@ -252,172 +275,145 @@ fn read_content(path: &Path) -> Result<Option<Content>> {
     }
 }
 
-/// The migration of Claude Code's setup at `scope` under `root` (the
-/// project root, or the home directory), checked for conflicts. `options`
-/// contains the options, each after a space, that make the command in a refusal
-/// act on the same setup.
-// sokf-implements: AHA-9_AC-2
-// sokf-implements: AHA-9_AC-3
-// sokf-implements: AHA-9_AC-4
-pub fn plan(scope: Scope, root: &Path, options: &str) -> Result<Plan> {
-    let p = places(scope, root)?;
+/// The migration of Claude Code's setup at `scope` under `root` (the project
+/// root, or the home directory), into the sources of the config's
+/// `integration`, checked for conflicts. An item that `declined` lists for Claude
+/// Code stays. `options` contains the options, each after a space, that make the
+/// command in a refusal act on the same setup.
+pub fn plan(
+    scope: Scope,
+    root: &Path,
+    integration: &Integration,
+    declined: &dyn DeclinedStore,
+    options: &str,
+) -> Result<Plan> {
+    let p = places(scope, root, integration, declined)?;
     let mut plan = Plan::default();
     instructions(&p, root, &mut plan)?;
-    folders(&p, root, "skill", "skills", true, options, &mut plan)?;
-    folders(&p, root, "agent", "agents", false, options, &mut plan)?;
+    for item in [Item::Skills, Item::Agents] {
+        let source = p.sources.get(item);
+        let there = source.map(|source| SourceItems::new(source, item, integration));
+        folders(&p, root, item, there, options, &mut plan)?;
+    }
     hooks(&p, root, &mut plan)?;
-    for (path, what) in [
-        (
-            p.claude_dir.join("commands"),
-            format!("{}/commands (slash commands)", p.claude_name),
-        ),
-        (
-            p.claude_dir.join("settings.local.json"),
-            format!("{}/settings.local.json (personal)", p.claude_name),
-        ),
-        (
-            root.join(".mcp.json"),
-            ".mcp.json (already a standard source)".to_string(),
-        ),
+    for (file, what) in [
+        ("commands", "slash commands"),
+        ("settings.local.json", "personal"),
     ] {
-        if path.exists() {
-            plan.left.push(what);
+        if p.claude_dir.join(file).exists() {
+            plan.left.push(format!("{}/{file} ({what})", p.claude_name));
         }
     }
+    servers(&p, root, &mut plan);
     plan.check_places(options)?;
     Ok(plan)
 }
 
-/// `CLAUDE.md`'s own text (outside every tool's markers) into the
-/// instructions source, under a heading when that has text already. The text
-/// stays when both paths lead to one file.
-// sokf-implements: AHA-9_AC-13
-fn instructions(p: &Places, root: &Path, plan: &mut Plan) -> Result<()> {
-    let Some(text) = read(&p.claude_md)? else {
-        return Ok(());
-    };
-    if kit_fs::place(&p.claude_md) == kit_fs::place(&p.instructions) {
-        plan.left.push(format!(
-            "{} (the same file as {})",
-            kit_fs::shown(root, &p.claude_md),
-            kit_fs::shown(root, &p.instructions)
-        ));
-        return Ok(());
+/// Says why the project's `.mcp.json` stays. Claude Code loads it there, and
+/// loads no such file in the home directory.
+fn servers(p: &Places, root: &Path, plan: &mut Plan) {
+    let file = root.join(".mcp.json");
+    if !p.in_project || !file.exists() {
+        return;
     }
-    let (own, kept) = split_regions(&text);
-    let own: String = own
-        .lines()
-        .filter(|l| {
-            !l.trim().starts_with("@AGENTS.md") && !l.trim().starts_with("@~/.agents/AGENTS.md")
-        })
-        .flat_map(|l| [l, "\n"])
-        .collect();
-    let own = own.trim();
-    if own.is_empty() {
-        return Ok(());
-    }
-    let target = read(&p.instructions)?.unwrap_or_default();
-    let is_added = !target.contains(own);
-    plan.keep_source(root, &p.claude_md, &p.instructions, is_added);
-    let merged = if target.trim().is_empty() {
-        format!("{own}\n")
-    } else if !is_added {
-        target
-    } else {
-        format!("{}\n\n## From CLAUDE.md\n\n{own}\n", target.trim_end())
-    };
-    plan.moves.push(Move {
-        what: "instructions".into(),
-        from: p.claude_md.clone(),
-        to: p.instructions.clone(),
-    });
-    plan.writes.push((p.instructions.clone(), Some(merged)));
-    plan.writes.push((p.claude_md.clone(), Some(kept)));
-    Ok(())
-}
-
-/// `text` split into its own lines and the tool regions (`<!-- x:harness
-/// -->`, or `<!-- x:harness last -->`, … `<!-- /x:harness -->`), which stay
-/// where they are.
-fn split_regions(text: &str) -> (String, String) {
-    let open = Regex::new(r"^<!-- ([^/ ][^ ]*):harness( last)? -->$").expect("a regex");
-    let (mut own, mut kept) = (String::new(), String::new());
-    let mut inside: Option<String> = None;
-    for line in text.split_inclusive('\n') {
-        let t = line.trim();
-        match &inside {
-            Some(name) => {
-                kept.push_str(line);
-                if t == format!("<!-- /{name}:harness -->") {
-                    inside = None;
-                }
-            }
-            None => match open.captures(t) {
-                Some(c) => {
-                    inside = Some(c[1].to_string());
-                    kept.push_str(line);
-                }
-                None => own.push_str(line),
-            },
+    let is_file = |source: &Path| kit_fs::place(source) == kit_fs::place(&file);
+    let why = match p.sources.target(Item::Mcp) {
+        _ if p.sources.get(Item::Mcp).is_some_and(is_file) => {
+            "already the config's source".to_string()
         }
-    }
-    (own, kept)
+        Ok(source) => format!(
+            "to give its servers to every agent, move them to {} yourself",
+            kit_fs::shown(root, source)
+        ),
+        Err(why) => why,
+    };
+    plan.left.push(format!(".mcp.json ({why})"));
 }
 
-/// Plans the move of each skill directory (`dirs`), or of each agent
-/// `<name>.md`, from `.claude/<kind>` to `.agents/<kind>`. One that is already
-/// there with the same content is most likely a tool's, and stays where it is.
-/// The function refuses one that is there with other content, and one that
-/// doesn't parse. A skill that contains a git repository, and a document beside
-/// the agents, stay too.
-// sokf-implements: AHA-9_AC-17
+/// Plans the move of each skill directory, or of each agent `<name>.md`, as
+/// `item` says, from Claude Code's folder to the config's source. One that is
+/// already there, as [`SourceItems::find`] finds it, with the same content is most
+/// likely a tool's, and stays where it is. The function refuses one that is there
+/// with other content, and one that doesn't parse. A skill that contains a git
+/// repository or a source of the config, and a document beside the agents, stay
+/// too, and so does a subfolder with agents, because an install reads only the
+/// agents directly in the source. Everything stays when [`Sources::target`] gives
+/// no source, and when the source is Claude Code's folder. `there` is what the
+/// config's source has, or `None` when the config gives no source.
 fn folders(
     p: &Places,
     root: &Path,
-    what: &str,
-    kind: &str,
-    dirs: bool,
+    item: Item,
+    there: Option<SourceItems>,
     options: &str,
     plan: &mut Plan,
 ) -> Result<()> {
+    let (dirs, kind) = (item == Item::Skills, item.as_str());
     let from_dir = p.claude_dir.join(kind);
     let Ok(entries) = fs::read_dir(&from_dir) else {
         return Ok(());
     };
     let mut entries: Vec<PathBuf> = entries.filter_map(|e| e.ok().map(|e| e.path())).collect();
     entries.sort();
+    let shown_dir = format!("{}/{kind}", p.claude_name);
+    let source = there.as_ref().map(|there| there.source);
+    let is_source =
+        source.is_some_and(|s| kit_fs::shown(root, s) == kit_fs::shown(root, &from_dir));
+    if let (false, Err(why)) = (is_source, p.sources.target(item)) {
+        if has_own(&entries, &from_dir, there.as_ref(), dirs)? {
+            plan.left.push(format!("{shown_dir} ({why})"));
+        }
+        return Ok(());
+    }
+    let Some(there) = there else {
+        return Ok(());
+    };
+    let source = there.source;
+    let to_dir = kit_fs::shown(root, source);
+    if is_source && entries.iter().any(|from| is_item(from, dirs)) {
+        plan.left
+            .push(format!("{shown_dir} (already the config's source)"));
+    }
     let (mut staying, mut sources) = (Vec::new(), Vec::new());
     for from in entries {
         let file_name = from.file_name().unwrap_or_default();
         let name = file_name.to_string_lossy().into_owned();
-        if !is_item(&from, dirs) {
-            continue;
-        }
-        if !dirs && read(&from)?.is_none_or(|text| Agent::is_document(&text)) {
+        let shown = format!("{shown_dir}/{name}");
+        if !dirs && !is_item(&from, dirs) && has_agents(&from, &from_dir, Some(source)) {
             plan.left.push(format!(
-                "{}/{kind}/{name} (no frontmatter, so not an agent)",
-                p.claude_name
+                "{shown} (subagents in a subfolder; to give them to every agent, move their files directly into {to_dir} yourself)"
             ));
-            staying.push(from);
+        }
+        if is_source || !is_item(&from, dirs) {
             continue;
         }
-        let to = p.agents_dir.join(kind).join(file_name);
-        if to.exists() {
-            // An install leaves the hidden files out of its copy.
-            if tree(&to, false)? == tree(&from, false)? {
-                plan.left.push(format!(
-                    "{}/{kind}/{name} (already in .agents/{kind})",
-                    p.claude_name
-                ));
-                continue;
-            }
-            return Err(Error::Usage(format!(
-                "cannot migrate: {} and {} differ; merge them by hand, then run `agent-harness-adapter install{options} --migrate`",
-                from.display(),
-                to.display()
-            )));
+        // This comes before the comparison below, so that two different READMEs
+        // don't stop the migration.
+        if !dirs && is_document(&from)? {
+            plan.left
+                .push(format!("{shown} (no frontmatter, so not an agent)"));
+            staying.push((from, "has no frontmatter"));
+            continue;
         }
-        let repositories = if dirs { repositories(&from)? } else { vec![] };
+        if let Some(inside) = p.sources.inside(&from) {
+            plan.left.push(format!(
+                "{shown} (contains {}, a source in the config)",
+                kit_fs::shown(root, inside)
+            ));
+            staying.push((from, "contains a source in the config"));
+            continue;
+        }
+        let to = source.join(file_name);
+        // A skill with a `.git` stays, because git also records the place of a
+        // submodule in other files, and a copy without the `.git` would get no
+        // more updates. The search comes before `tree` reads the skill, because
+        // a file of the repository that isn't text would stop every move. If the
+        // source has a folder of the same name, the comparison below decides.
+        let repositories = if dirs && !to.exists() {
+            repositories(&from)?
+        } else {
+            vec![]
+        };
         if !repositories.is_empty() {
             // An install can refuse to copy a project's skill through a link.
             let stays = p.in_project && repositories.iter().any(|r| is_linked(root, r));
@@ -425,51 +421,184 @@ fn folders(
                 String::new()
             } else {
                 format!(
-                    "; to give the skill to every agent, move it to .agents/{kind}/{name} yourself, with `git mv` if it is a submodule"
+                    "; to give the skill to every agent, move it to {} yourself, with `git mv` if it is a submodule",
+                    kit_fs::shown(root, &to)
                 )
             };
-            plan.left.push(format!(
-                "{}/{kind}/{name} (contains a git repository{how})",
-                p.claude_name
-            ));
-            staying.push(from);
+            plan.left
+                .push(format!("{shown} (contains a git repository{how})"));
+            staying.push((from, "contains a git repository"));
             continue;
         }
-        let copy = copy_place(&from, dirs)?;
-        for (rel, content) in tree(&from, true)? {
-            plan.keep_permissions(&join(&from, &rel), join(&copy, &rel));
-            if let Some(kept) = permissions(&join(&from, &rel)) {
-                plan.permissions.insert(join(&to, &rel), kept);
+        match there.find(&from)? {
+            Some(Found::Same) => {
+                plan.left.push(format!("{shown} (already in {to_dir})"));
+                continue;
             }
-            // The copy of an empty text shows nothing of the file.
-            if content != Content::Text(String::new()) {
-                plan.copied.push(join(&from, &rel));
+            Some(Found::Different(other)) => {
+                return Err(Error::Usage(format!(
+                    "cannot migrate: {} and {} differ; merge them by hand, then run `agent-harness-adapter install{options} --migrate`",
+                    from.display(),
+                    other.display()
+                )));
             }
-            match content {
-                Content::Text(text) => plan.writes.push((join(&to, &rel), Some(text))),
-                Content::Bytes(bytes) => plan.bytes.push((join(&to, &rel), bytes)),
-            }
-        }
-        originals(&from, &mut plan.moved)?;
-        if dirs {
-            plan.dirs.push(from.clone());
+            None => {}
         }
         sources.push(from.clone());
-        plan.moves.push(Move {
-            what: format!("{what} {}", name.trim_end_matches(".md")),
-            from,
-            to,
-        });
+        let what = if dirs { "skill" } else { "agent" };
+        let what = format!("{what} {}", name.trim_end_matches(".md"));
+        copy(&from, &to, dirs, plan)?;
+        plan.add_move(Move { what, from, to }, source);
     }
-    let source = p.agents_dir.join(kind);
     // A harness whose folder leads to the source gets no copies.
-    if !staying.is_empty() && !kit_fs::same_dir(&from_dir, &source) {
-        let there = fs::read_dir(source).into_iter().flatten();
-        let there = there.filter_map(|e| e.ok().map(|e| e.path()));
-        sources.extend(there.filter(|path| is_item(path, dirs)));
+    if !staying.is_empty() && !kit_fs::same_dir(&from_dir, source) {
+        sources.extend(there.items.into_iter().map(|(_, path)| path));
         check_names(&staying, &sources, dirs, options)?;
     }
     Ok(())
+}
+
+/// Plans the new files, the permissions, and the deletions for the move of the
+/// skill (`is_skill`) or the agent at `from` to `to`.
+fn copy(from: &Path, to: &Path, is_skill: bool, plan: &mut Plan) -> Result<()> {
+    let copy = copy_place(from, is_skill)?;
+    for (rel, content) in tree(from, true)? {
+        plan.keep_permissions(&join(from, &rel), join(&copy, &rel));
+        if let Some(kept) = permissions(&join(from, &rel)) {
+            plan.permissions.insert(join(to, &rel), kept);
+        }
+        // The copy of an empty text shows nothing of the file.
+        if content != Content::Text(String::new()) {
+            plan.copied.push(join(from, &rel));
+        }
+        match content {
+            Content::Text(text) => plan.writes.push((join(to, &rel), Some(text))),
+            Content::Bytes(bytes) => plan.bytes.push((join(to, &rel), bytes)),
+        }
+    }
+    originals(from, &mut plan.moved)?;
+    if is_skill {
+        plan.dirs.push(from.to_path_buf());
+    }
+    Ok(())
+}
+
+/// Whether one of `entries`, which are in `from_dir`, is a skill (`dirs`), or is
+/// or contains an agent. One that is `there` too, in the config's source, with the
+/// same content, doesn't count, because an install removes its earlier copies of a
+/// declined item.
+fn has_own(
+    entries: &[PathBuf],
+    from_dir: &Path,
+    there: Option<&SourceItems>,
+    dirs: bool,
+) -> Result<bool> {
+    // One that can't be read doesn't count as a copy.
+    let is_copy = |from: &Path| {
+        let found = there.map(|there| there.find(from));
+        matches!(found, Some(Ok(Some(Found::Same))))
+    };
+    for from in entries {
+        let is_own = if is_item(from, dirs) {
+            (dirs || !is_document(from)?) && !is_copy(from)
+        } else {
+            !dirs && has_agents(from, from_dir, None)
+        };
+        if is_own {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The skills (`dirs`) or the agents in the config's source, each as the file
+/// name of its copy and its path. Leaves out one that doesn't parse, because the
+/// install itself refuses it, and an agent's file that the install ignores,
+/// because a user's edit there would change nothing.
+struct SourceItems<'a> {
+    source: &'a Path,
+    dirs: bool,
+    items: Vec<(OsString, PathBuf)>,
+}
+
+/// What the config's source has for a skill or an agent of Claude Code.
+enum Found {
+    /// One with the same content.
+    Same,
+    /// Only others, of which this is the path of the first.
+    Different(PathBuf),
+}
+
+impl<'a> SourceItems<'a> {
+    /// The items in `source`, from which `integration` read its own.
+    fn new(source: &'a Path, item: Item, integration: &Integration) -> Self {
+        let dirs = item == Item::Skills;
+        let is_read = |path: &Path| {
+            if dirs {
+                return true;
+            }
+            let text = read(path).ok().flatten().unwrap_or_default();
+            let mut agents = integration.agents().iter();
+            agents.any(|a| a.source_markdown() == Some(without_mark(&text)))
+        };
+        let entries = fs::read_dir(source).into_iter().flatten();
+        let paths = entries.filter_map(|e| e.ok().map(|e| e.path()));
+        let items = paths.filter(|path| is_item(path, dirs) && is_read(path));
+        let mut items: Vec<_> = items
+            .filter_map(|path| Some((copy_name(&path, dirs).ok()?, path)))
+            .collect();
+        items.sort();
+        SourceItems {
+            source,
+            dirs,
+            items,
+        }
+    }
+
+    /// Looks for the skill or the agent at `from` by the name in its frontmatter,
+    /// because an install names the copy after that, and not after the source's
+    /// file. What has the file name of `from` counts too, because a move would
+    /// overwrite it.
+    fn find(&self, from: &Path) -> Result<Option<Found>> {
+        let name = copy_name(from, self.dirs).ok();
+        let items = self.items.iter();
+        let named = items.filter(|(n, _)| Some(n) == name.as_ref());
+        let mut others: Vec<PathBuf> = named.map(|(_, path)| path.clone()).collect();
+        let to = self.source.join(from.file_name().unwrap_or_default());
+        if to.exists() && !others.contains(&to) {
+            others.push(to);
+        }
+        for other in &others {
+            if is_same(other, from)? {
+                return Ok(Some(Found::Same));
+            }
+        }
+        Ok(others.into_iter().next().map(Found::Different))
+    }
+}
+
+/// Whether the skill or the agent at `from` has the files that an install copies
+/// from `source`, each with a text that the library takes as current. `from` can
+/// have no other file, because that file would be the user's own.
+fn is_same(source: &Path, from: &Path) -> Result<bool> {
+    let (wanted, found) = (tree(source, false)?, tree(from, false)?);
+    let is_current = |((rel, want), (at, have)): (&(PathBuf, Content), &(PathBuf, Content))| {
+        let path = join(from, at);
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        // A link without a target isn't a copy of an empty file.
+        rel == at
+            && path.exists()
+            && match (want, have) {
+                (Content::Text(want), Content::Text(have)) => same_text(&name, want, have),
+                _ => want == have,
+            }
+    };
+    Ok(wanted.len() == found.len() && wanted.iter().zip(&found).all(is_current))
+}
+
+/// Whether the file at `path`, beside the agents, is a document and not an agent.
+fn is_document(path: &Path) -> Result<bool> {
+    Ok(read(path)?.is_none_or(|text| Agent::is_document(&text)))
 }
 
 /// Whether `path` is a skill directory (`dirs`) or a Markdown file, and isn't
@@ -486,22 +615,22 @@ fn is_item(path: &Path, dirs: bool) -> bool {
 
 /// Refuses the migration if the install would copy a skill (`dirs`) or an agent
 /// in `sources` to the place of a folder or a file in `staying`
-/// ([`copy_place`]).
-// sokf-implements: AHA-9_AC-18
-// sokf-implements: AHA-9_AC-31
-fn check_names(staying: &[PathBuf], sources: &[PathBuf], dirs: bool, options: &str) -> Result<()> {
-    let (what, reason) = if dirs {
-        ("skill", "contains a git repository")
-    } else {
-        ("agent", "has no frontmatter")
-    };
+/// ([`copy_name`]), whose second value says why it stays.
+fn check_names(
+    staying: &[(PathBuf, &str)],
+    sources: &[PathBuf],
+    dirs: bool,
+    options: &str,
+) -> Result<()> {
+    let what = if dirs { "skill" } else { "agent" };
     for source in sources {
         // The install itself refuses a skill or an agent that can't be read, and
         // ignores a document.
-        let Ok(copy) = copy_place(source, dirs) else {
+        let Ok(copy) = copy_name(source, dirs) else {
             continue;
         };
-        if let Some(stays) = staying.iter().find(|s| s.file_name() == copy.file_name()) {
+        let mut staying = staying.iter();
+        if let Some((stays, reason)) = staying.find(|(s, _)| s.file_name() == Some(&copy)) {
             return Err(Error::Usage(format!(
                 "cannot migrate: the {what} in {} has the name of {}, which {reason} and stays; give one of them another name, then run `agent-harness-adapter install{options} --migrate`",
                 source.display(),
@@ -513,11 +642,15 @@ fn check_names(staying: &[PathBuf], sources: &[PathBuf], dirs: bool, options: &s
 }
 
 /// The place to which an install copies the skill (`is_skill`) or the agent at
-/// `from` after the move: the path beside `from` that its name gives. Refuses a
-/// `SKILL.md` or an agent that doesn't parse, because the install refuses it too.
-// sokf-implements: AHA-9_AC-28
-// sokf-implements: AHA-9_AC-30
+/// `from` after the move: the path beside `from` with its [`copy_name`].
 fn copy_place(from: &Path, is_skill: bool) -> Result<PathBuf> {
+    Ok(from.with_file_name(copy_name(from, is_skill)?))
+}
+
+/// The file name of the copy that an install makes of the skill (`is_skill`) or
+/// the agent at `from`, which the name in the frontmatter gives. Refuses a
+/// `SKILL.md` or an agent that doesn't parse, because the install refuses it too.
+fn copy_name(from: &Path, is_skill: bool) -> Result<OsString> {
     let text = |path: &Path| Ok::<_, Error>(read(path)?.unwrap_or_default());
     // `Skill::from_dir` would also read the other files, and fail at a link
     // without a target, which the migration replaces with an empty file.
@@ -528,7 +661,7 @@ fn copy_place(from: &Path, is_skill: bool) -> Result<PathBuf> {
     } else {
         format!("{}.md", Agent::from_markdown(&text(from)?, from)?.name())
     };
-    Ok(from.with_file_name(name))
+    Ok(name.into())
 }
 
 fn join(base: &Path, rel: &Path) -> PathBuf {
@@ -540,15 +673,13 @@ fn join(base: &Path, rel: &Path) -> PathBuf {
 }
 
 /// The files under the directory `path`, in order, as pairs of a relative path
-/// and the content, including the files behind each link and, if `hidden` is
-/// true, the hidden ones. For a file `path`, the only pair is that file, at
-/// `""`. Refuses a file that isn't text, and a file or a directory whose name
-/// isn't valid UTF-8, unless it is hidden or in a hidden directory below `path`,
-/// because an install refuses it too. A file `path` is an agent's file, whose
-/// name [`copy_place`] checks.
-// sokf-implements: AHA-9_AC-21
-// sokf-implements: AHA-9_AC-28
-// sokf-implements: AHA-9_AC-29
+/// and the content, including, if `hidden` is true, the hidden files. A file
+/// behind a link gives its content and not the link, because a relative link
+/// would lead to another place from the new directory. For a file `path`, the
+/// only pair is that file, at `""`. Refuses a file that isn't text, and a file
+/// or a directory whose name isn't valid UTF-8, unless it is hidden or in a
+/// hidden directory below `path`, because an install refuses it too. A file
+/// `path` is an agent's file, whose name [`copy_name`] checks.
 fn tree(path: &Path, hidden: bool) -> Result<Vec<(PathBuf, Content)>> {
     let text = |path: &Path| Ok::<_, Error>(read(path)?.map(Content::Text));
     let empty = || Content::Text(String::new());
@@ -620,7 +751,6 @@ fn is_linked(root: &Path, path: &Path) -> bool {
 /// Adds to `out` what the move of `path` deletes: `path` itself when it is a
 /// file or a link, or else each file and each link in the directory. The
 /// function follows no link, because what is behind it stays.
-// sokf-implements: AHA-9_AC-11
 fn originals(path: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     let meta = fs::symlink_metadata(path).map_err(|e| kit_fs_error(path, e))?;
     if !meta.is_dir() {
@@ -635,135 +765,6 @@ fn originals(path: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
 
 fn kit_fs_error(path: &Path, e: std::io::Error) -> Error {
     CoreError::io(path, e).into()
-}
-
-/// The groups of `hooks` in `.claude/settings.json` under the hook events,
-/// made only of command entries, into the hooks file. The other groups stay.
-/// In a file with a comment, every group stays, because the migration writes
-/// the file whole, which would lose the comment.
-// sokf-implements: AHA-9_AC-9
-fn hooks(p: &Places, root: &Path, plan: &mut Plan) -> Result<()> {
-    let Some(text) = read(&p.settings)? else {
-        return Ok(());
-    };
-    let display = p.settings.display().to_string();
-    let mut settings = jsonc::parse(&text).map_err(|e| CoreError::file(&display, e.to_string()))?;
-    if settings.get("permissions").is_some() {
-        plan.left
-            .push(format!("{}/settings.json permissions", p.claude_name));
-    }
-    let Some(Value::Object(events)) = settings.get_mut("hooks") else {
-        return Ok(());
-    };
-    let comments = jsonc::has_comments(&text);
-    let file = p.agents_dir.join("hooks.json");
-    let existing = if comments { None } else { read(&file)? };
-    let mut target: Value = match existing {
-        Some(t) => serde_json::from_str(&t)
-            .map_err(|e| CoreError::file(file.display().to_string(), e.to_string()))?,
-        None => serde_json::json!({ "hooks": {} }),
-    };
-    let (mut moved, mut is_added) = (0, false);
-    for (event, groups) in events.iter_mut() {
-        let Value::Array(list) = groups else { continue };
-        if wire::event_from_name(event).is_none() {
-            plan.left.push(format!(
-                "{}/settings.json {event} hooks (not run outside Claude Code)",
-                p.claude_name
-            ));
-            continue;
-        }
-        let (go, stay): (Vec<Value>, Vec<Value>) = list.drain(..).partition(movable);
-        for g in &stay {
-            let why = if runs_adapter(g) {
-                "installed by agent-harness-adapter or a tool"
-            } else {
-                "of a type other than `command`"
-            };
-            let line = format!("{}/settings.json {event} hooks {why}", p.claude_name);
-            if !plan.left.contains(&line) {
-                plan.left.push(line);
-            }
-        }
-        if comments {
-            if !go.is_empty() {
-                plan.left.push(format!(
-                    "{}/settings.json {event} hooks (the move would lose the file's comments)",
-                    p.claude_name
-                ));
-            }
-            continue;
-        }
-        *list = stay;
-        let dest = target["hooks"]
-            .as_object_mut()
-            .ok_or_else(|| CoreError::file(file.display().to_string(), "`hooks` is not an object"))?
-            .entry(event.clone())
-            .or_insert_with(|| Value::Array(Vec::new()));
-        let Value::Array(dest) = dest else {
-            return Err(CoreError::file(
-                file.display().to_string(),
-                format!("`hooks.{event}` is not an array"),
-            )
-            .into());
-        };
-        for g in go {
-            moved += 1;
-            if !dest.contains(&g) {
-                dest.push(g);
-                is_added = true;
-            }
-        }
-    }
-    events.retain(|_, v| !matches!(v, Value::Array(a) if a.is_empty()));
-    if moved == 0 {
-        return Ok(());
-    }
-    if events.is_empty() {
-        settings.as_object_mut().map(|o| o.remove("hooks"));
-    }
-    plan.moves.push(Move {
-        what: format!("{moved} hook group{}", if moved == 1 { "" } else { "s" }),
-        from: p.settings.clone(),
-        to: file.clone(),
-    });
-    plan.keep_source(root, &p.settings, &file, is_added);
-    plan.keep_permissions(&p.settings, p.settings.clone());
-    plan.writes.push((file, Some(pretty(&target))));
-    let empty = settings.as_object().is_none_or(Map::is_empty);
-    plan.writes
-        .push((p.settings.clone(), (!empty).then(|| pretty(&settings))));
-    Ok(())
-}
-
-/// A group that is only command entries, none run by agent-harness-adapter.
-fn movable(group: &Value) -> bool {
-    !runs_adapter(group)
-        && group["hooks"].as_array().is_some_and(|h| {
-            h.iter()
-                .all(|e| e.get("type").and_then(Value::as_str).unwrap_or("command") == "command")
-        })
-}
-
-/// Whether an entry of `group` runs `agent-harness-adapter hook`: its own
-/// dispatch entries (in the hooks file they would run themselves) and tools'
-/// bridged hooks stay where they are.
-fn runs_adapter(group: &Value) -> bool {
-    group["hooks"].as_array().is_some_and(|h| {
-        h.iter().any(|e| {
-            e.get("command").and_then(Value::as_str).is_some_and(|c| {
-                c.contains("agent-harness-adapter hook")
-                    || c.contains(" hook --hooks ")
-                    || c.contains(" hook --tool ")
-            })
-        })
-    })
-}
-
-fn pretty(v: &Value) -> String {
-    let mut s = serde_json::to_string_pretty(v).expect("JSON serialises");
-    s.push('\n');
-    s
 }
 
 #[cfg(test)]

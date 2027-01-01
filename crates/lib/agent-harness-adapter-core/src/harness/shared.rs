@@ -1,6 +1,11 @@
 //! The choice of shared locations: for each item, the fewest locations such
 //! that every harness in the set loads one of them, so that the library
-//! writes shared content once.
+//! writes shared content once and no agent loads it twice. The tool's order of
+//! harnesses breaks each tie, so that the same run always makes the same choice.
+//!
+//! The choice isn't a fixed list of preferred locations for each harness,
+//! because such a list misses a harness that also loads another's location, and
+//! can't warn about it.
 
 use std::{borrow::Cow, collections::BTreeMap};
 
@@ -14,7 +19,6 @@ use crate::{
     integration::Item,
 };
 
-// sokf:begin roles
 /// One harness's part for an item.
 #[derive(Debug, Clone)]
 pub(crate) struct Candidate<'a> {
@@ -53,7 +57,6 @@ pub(crate) struct Choice {
     pub(crate) roles: Vec<Role>,
     pub(crate) warnings: Vec<String>,
 }
-// sokf:end roles
 
 /// The largest number of distinct locations that the search for the
 /// smallest cover takes. With more, which never happens for the built-in
@@ -66,10 +69,7 @@ const MAX_SEARCH: usize = 16;
 /// that no part writes. The candidates that neither have a reference nor load
 /// the source are covered as when there is no source. A candidate with a
 /// reference then shares a written copy that it always loads, or else writes
-/// its reference. The design of the sources describes the choice.
-// sokf-implements: KIT-19_AC-8
-// sokf-implements: KIT-19_AC-11
-// sokf-implements: KIT-23_AC-1
+/// its reference.
 pub(crate) fn choose(
     item: &str,
     candidates: &[Candidate<'_>],
@@ -85,8 +85,6 @@ pub(crate) fn choose(
         if c.part.is_reference() {
             references.push(i);
         } else if c.reads.loads(src) || c.part.location() == src {
-            // sokf-implements: HAR-14_AC-4
-            // sokf-implements: KIT-24_AC-3
             roles[i] = Some(Role::InPlace {
                 location: src.to_string(),
             });
@@ -112,7 +110,6 @@ pub(crate) fn choose(
             .find(|(location, _)| candidates[i].reads.loads(location));
         // The library writes a reference or a copy as a file, never as a
         // symbolic link.
-        // sokf-implements: KIT-23_AC-3
         roles[i] = Some(shared.map_or(Role::Write, |(location, by)| Role::Shared {
             location: location.clone(),
             by: (*by).to_string(),
@@ -159,15 +156,9 @@ fn roles_of(idx: &[usize], roles: &[Option<Role>]) -> Vec<Role> {
         .collect()
 }
 
-/// Chooses the locations by the set cover that the design of the harness
-/// core describes.
-// sokf-implements: KIT-19_AC-2
-// sokf-implements: KIT-19_AC-3
-// sokf-implements: KIT-19_AC-4
-// sokf-implements: KIT-19_AC-5
-// sokf-implements: KIT-19_AC-7
-// sokf-implements: KIT-19_AC-15
-// sokf-implements: KIT-19_AC-16
+/// Chooses the smallest set of locations that covers every candidate. Of
+/// several such sets, chooses the one whose locations the most harnesses load,
+/// always or maybe, and then the earliest in the order of the candidates.
 fn cover(item: &str, candidates: &[Candidate<'_>]) -> Result<Choice> {
     // The distinct locations, in the order first seen, and, for each candidate,
     // the index of its own location in that list. The list contains a location
@@ -288,7 +279,7 @@ fn cover(item: &str, candidates: &[Candidate<'_>]) -> Result<Choice> {
 impl Run {
     /// Whether the run is at the user scope and a variable moved a folder of the
     /// member `i`.
-    fn is_moved(&self, i: usize) -> bool {
+    pub(super) fn is_moved(&self, i: usize) -> bool {
         self.cx.scope == Scope::User && !self.members[i].folders.is_empty()
     }
 
@@ -296,7 +287,6 @@ impl Run {
     /// `reads` always loads the whole of `item`: the item's source, or a chosen
     /// location of `loaded` written by another harness, whose files the harness
     /// can read.
-    // sokf-implements: KIT-19_AC-16
     fn covered(
         &self,
         item: Item,
@@ -321,8 +311,7 @@ impl Run {
     }
 
     /// The shared parts, by member and item: each part covered by another
-    /// harness's part or by the item's source, as the rules for shared
-    /// locations choose (`KIT-19`).
+    /// harness's part or by the item's source, as [`choose`] decides.
     pub(super) fn share(&mut self) -> Result<BTreeMap<(usize, String), Covered>> {
         let mut shared = BTreeMap::new();
         for item in Item::ALL {
@@ -348,7 +337,10 @@ impl Run {
                 }
                 if let Some(location) = self.linked_source(item, part, &reads) {
                     let covered = Covered { location, by: None };
-                    loaded.push(Loaded::new(i, part, Some(&covered), false));
+                    loaded.push(Loaded {
+                        link: (item == Item::Hooks).then(|| part.location()),
+                        ..Loaded::new(i, part, Some(&covered), false)
+                    });
                     shared.insert((i, item.as_str().to_string()), covered);
                     continue;
                 }
@@ -389,7 +381,8 @@ impl Run {
                 }
                 shared.extend(covered.map(|c| (key(i), c)));
             }
-            let warnings = self.link_warnings(item, &loaded);
+            let mut warnings = self.link_warnings(item, &loaded);
+            warnings.extend(self.beside_source_warnings(item, &loaded));
             self.warnings
                 .extend(choice.warnings.into_iter().chain(warnings));
         }
@@ -419,8 +412,6 @@ mod tests {
         }
     }
 
-    // sokf-tests: KIT-19_AC-2
-    // sokf-tests: KIT-19_AC-3
     #[test]
     fn two_harnesses_reading_agents_md_share_one_copy() {
         let agents = region("AGENTS.md");
@@ -470,7 +461,6 @@ mod tests {
             }
         );
         // With codex too, both files are needed and copilot loads both.
-        // sokf-tests: KIT-19_AC-4
         let c = choose(
             "instructions",
             &[
@@ -514,7 +504,6 @@ mod tests {
         );
     }
 
-    // sokf-tests: KIT-19_AC-5
     #[test]
     fn different_parts_at_one_location_are_refused() {
         let a = Part::region("instructions", "AGENTS.md", "a\n");
@@ -532,8 +521,6 @@ mod tests {
     // A variable can give two harnesses one folder. Each different content at
     // the location then has a writer, even where every harness loads the
     // location.
-    // sokf-tests: KIT-19_AC-5
-    // sokf-tests: KIT-19_AC-15
     #[test]
     fn different_parts_in_a_moved_folder_each_have_a_writer() {
         let [one, two] = ["a\n", "b\n"].map(|text| Part::region("instructions", "AGENTS.md", text));
@@ -610,7 +597,6 @@ mod tests {
 
     // Each harness that always loads the file of another harness's copy shares
     // the copy, so only a harness that loads no copy writes its reference.
-    // sokf-tests: KIT-19_AC-11
     #[test]
     fn a_reference_gives_way_to_a_copy() {
         let copy = region("AGENTS.md");
@@ -671,8 +657,6 @@ mod tests {
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(256))]
 
-        // sokf-tests: KIT_P-9
-        // sokf-tests: KIT_P-10
         #[test]
         fn minimal_cover(world in arb_world()) {
             let names: Vec<String> = (0..world.len()).map(|i| format!("h{i}")).collect();

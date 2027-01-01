@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Error, Result,
-    common::lost_note,
+    common::{lost_note, mark_warning},
     fs::{read_text, shown_from_home},
     harness::{
         Companion, Context, Markers, MergeOp, Part, PartResult, Remarks, Scope, State,
@@ -93,16 +93,13 @@ pub(crate) fn context_files(cx: &Context, layout: &ContextLayout) -> Result<(Str
     Ok((chosen, all))
 }
 
-/// The reference to the instructions' source (`HAR-14_AC-2`). At the
-/// project scope, when the source is a file at the root that isn't one of
-/// the agent's default context files, the reference is a merge of the
-/// defaults, and then of the source's file name, as entries of
-/// `context.fileName`. Otherwise the result is `None`. The entries are
-/// always the same, so an earlier install never changes the choice. A removal
-/// leaves the defaults in a list that the library started for as long as the
-/// list has a name of the user's.
-// sokf-implements: HAR-14_AC-2
-// sokf-implements: HAR-14_AC-14
+/// The reference to the instructions' source. At the project scope, when the
+/// source is a file at the root that isn't one of the agent's default context
+/// files, the reference is a merge of the defaults, and then of the source's
+/// file name, as entries of `context.fileName`. Otherwise the result is `None`.
+/// The entries are always the same, so an earlier install never changes the
+/// choice. A removal leaves the defaults in a list that the library started for
+/// as long as the list has a name of the user's.
 pub(crate) fn context_reference(
     integration: &Integration,
     cx: &Context,
@@ -142,11 +139,12 @@ fn reference_names(
 
 /// One warning that lists each name in the user's `context.fileName` that the
 /// project's list lacks, because the agent uses the project's list instead of
-/// the user's. There is a warning only when the project's list contains every
-/// name added by the reference for `integration`, and none when `parts` say
-/// that the user declined the instructions. `after` gives a file's text, as
+/// the user's. The library doesn't add the names to the project's list, because
+/// one user's names would then affect everyone who works on the project. There
+/// is a warning only when the project's list contains every name added by the
+/// reference for `integration`, and none when `parts` say that the user
+/// declined the instructions. `after` gives a file's text, as
 /// [`Harness::remarks`](crate::harness::Harness::remarks) says.
-// sokf-implements: HAR-14_AC-12
 pub(crate) fn hidden_names(
     cx: &Context,
     layout: &ContextLayout,
@@ -190,6 +188,27 @@ pub(crate) fn hidden_names(
     out
 }
 
+/// A [`mark_warning`] about each settings file that the agent loads at `cx`,
+/// whatever the tool's parts are: the scope's own, and the user's outside the user
+/// scope. `after` gives a file's text, as
+/// [`Harness::remarks`](crate::harness::Harness::remarks) says.
+pub(crate) fn mark_warnings(
+    cx: &Context,
+    layout: &ContextLayout,
+    after: &dyn Fn(&str) -> Option<String>,
+) -> Vec<String> {
+    let about = |at: &str, text: Option<String>| {
+        mark_warning(layout.harness, layout.agent, at, text.as_deref())
+    };
+    let own = about(&cx.location(layout.settings), after(layout.settings));
+    let users = cx.user_root.as_deref().filter(|_| cx.scope != Scope::User);
+    let users = users.and_then(|home| {
+        let path = cx.user_path(layout.settings)?;
+        about(&shown_from_home(home, &path), read_text(&path).ok()?)
+    });
+    own.into_iter().chain(users).collect()
+}
+
 /// At the project scope, the settings file with every name that it listed in
 /// `context.fileName` before the run, when a listed file contains another
 /// tool's block, and the agent would otherwise load no block of that tool
@@ -197,11 +216,12 @@ pub(crate) fn hidden_names(
 /// each such tool. The result is also empty when the agent still loads the
 /// tool's own instructions after the run, from another source or from a block,
 /// such as Codex's copy in `AGENTS.md`, because the agent could otherwise load
-/// the instructions twice. `before` and `after` give a file's text before the
+/// the instructions twice. The function keeps every name, in the same order,
+/// because an array replaces the agent's default names, and a tool can write its
+/// block to the first file. `before` and `after` give a file's text before the
 /// run and after it, as
 /// [`Harness::kept_companions`](crate::harness::Harness::kept_companions)
 /// says.
-// sokf-implements: HAR-14_AC-10
 pub(crate) fn kept_names(
     cx: &Context,
     layout: &ContextLayout,
@@ -224,7 +244,6 @@ pub(crate) fn kept_names(
 /// file listed in `context.fileName` before the run, when the agent loads no
 /// block of that tool after the run. `before` and `after` are those of
 /// [`Harness::lost_blocks`](crate::harness::Harness::lost_blocks).
-// sokf-implements: HAR-14_AC-11
 pub(crate) fn lost_blocks(
     cx: &Context,
     layout: &ContextLayout,

@@ -8,8 +8,8 @@
 // Usage: lint-shell.mts
 
 import process from "node:process";
-import { MAX_CHARS, isRegularFile, runOnShellFiles, spawnRunner } from "./lib/shell-files.mts";
-import type { Runner } from "./lib/shell-files.mts";
+import { MAX_CHARS, isRegularFile, runOnShellFiles, spawnRunner } from "../lib/shell-files.mts";
+import type { Runner } from "../lib/shell-files.mts";
 
 // Lists the shell scripts, and runs shellcheck on each batch of them, so that it
 // reports every finding. It returns the status of the listing when the listing fails,

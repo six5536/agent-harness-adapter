@@ -1,15 +1,21 @@
 // Reads the npm packages under packages/, and finds the launcher's platform packages
-// among them, for the scripts that build, test, and publish the packages.
+// among them, for the scripts that build, clean, test, and publish the packages.
 
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { catalogue } from "./catalogue.mts";
+
+const t = catalogue({
+  noFields: "{{path}} must have a name and a version",
+});
 
 export interface Manifest {
   name: string;
   version: string;
   bin?: Record<string, string>;
-  os?: string[];
-  cpu?: string[];
+  // npm accepts a single value as a string or as a list.
+  os?: string | string[];
+  cpu?: string | string[];
   optionalDependencies?: Record<string, string>;
 }
 
@@ -31,7 +37,7 @@ function isManifest(value: unknown): value is Manifest {
 export function readManifest(directory: string): Manifest {
   const parsed = parse(directory);
   if (!isManifest(parsed)) {
-    throw new Error(`${directory}/package.json has no name or version`);
+    throw new Error(t("noFields", { path: join(directory, "package.json") }));
   }
   return parsed;
 }
@@ -46,6 +52,18 @@ function nameOf(directory: string): unknown {
   return typeof parsed === "object" && parsed !== null && "name" in parsed
     ? parsed.name
     : undefined;
+}
+
+// The platform of a package, such as linux-x64, from the os and the cpu in its package.json.
+// A platform package contains one binary, so a package with several values of os or cpu has
+// the name of no platform.
+export function platformOf(manifest: Manifest): string {
+  return [manifest.os, manifest.cpu].map((value) => [value ?? []].flat().join("")).join("-");
+}
+
+// The file name of the command's binary for `platform`, such as linux-x64.
+export function binaryName(platform: string, command: string): string {
+  return platform.startsWith("win32-") ? `${command}.exe` : command;
 }
 
 // Finds the folder of each package listed in the launcher's optionalDependencies. Any
@@ -68,4 +86,12 @@ export function platformPackages(packages = "packages"): PlatformPackages {
     }
   }
   return result;
+}
+
+// The folder of the platform package for `platform`, such as linux-x64, or undefined
+// without one.
+export function packageFor(platform: string, packages = "packages"): string | undefined {
+  return platformPackages(packages).directories.find(
+    (directory) => platformOf(readManifest(directory)) === platform,
+  );
 }

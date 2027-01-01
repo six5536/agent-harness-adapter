@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use super::{What, copies, entries_of};
+use super::{Leftover, Leftovers, What, copies, entries_of};
 use crate::{
     fs::{links_on, own_place, read_text, real},
     harness::{
@@ -57,7 +57,6 @@ pub(in crate::harness) struct Now {
 /// Whether the file at `path` contains nothing but whitespace and blocks of
 /// tools, even when a block leaves a code fence open or shows a marker in
 /// fenced code. `false` when the library can't read the file.
-// sokf-implements: KIT-30_AC-23
 fn has_no_text(run: &Run, path: &Path) -> bool {
     let text = read_text(path).ok().flatten();
     text.is_some_and(|t| run.markers.only_blocks(&t))
@@ -66,10 +65,14 @@ fn has_no_text(run: &Run, path: &Path) -> bool {
 impl Now {
     /// What every member of `run` and every install in a folder not in use
     /// writes. A shared part writes nothing. A part that the user declined
-    /// counts as written where the record says, so that its content stays.
-    // sokf-implements: KIT-30_AC-6
+    /// writes nothing for a named harness, so that the run removes its content.
+    /// For any other harness, the part counts as written where the record says,
+    /// so that its content stays until a run for that harness. The user's choice
+    /// applies to every folder of a harness, and so does this rule.
     pub(in crate::harness) fn of(run: &Run, shared: &BTreeMap<(usize, String), Covered>) -> Self {
-        Self::with(run, shared, |_| true)
+        let named = run.members.iter().filter(|m| m.named);
+        let named: Vec<&str> = named.map(|m| m.harness.id()).collect();
+        Self::with(run, shared, &named, |_| true)
     }
 
     /// The same as [`Now::of`], for an uninstall from the harnesses with the
@@ -83,14 +86,16 @@ impl Now {
         shared: &BTreeMap<(usize, String), Covered>,
     ) -> Self {
         let goes = |there: &Elsewhere| there.in_use && named.contains(&there.harness.as_str());
-        Self::with(run, shared, |there| !goes(there))
+        Self::with(run, shared, named, |there| !goes(there))
     }
 
     /// What every member of `run` writes, and what each install of
-    /// `run.elsewhere` for which `counts` is true writes.
+    /// `run.elsewhere` for which `counts` is true writes. `named` are the ids of
+    /// the named harnesses.
     fn with(
         run: &Run,
         shared: &BTreeMap<(usize, String), Covered>,
+        named: &[&str],
         counts: impl Fn(&Elsewhere) -> bool,
     ) -> Self {
         let source = run.integration.source(Item::Instructions);
@@ -112,11 +117,23 @@ impl Now {
             now.in_place
                 .extend(places.map(|p| real(&run.cx.path(&p.location()))));
             let parts = m.profile.parts().iter().filter(written);
-            now.add(run, &m.table, &m.refused, Some(parts));
+            if m.named {
+                let parts = parts.filter(|p| !m.declines(p.name()));
+                now.add(run, &m.table, &[], Some(parts));
+            } else {
+                now.add(run, &m.table, &m.refused, Some(parts));
+            }
         }
         for there in run.elsewhere.iter().filter(|there| counts(there)) {
             let parts = there.profile.as_ref().map(|p| p.parts().iter());
-            now.add(run, &there.table, &there.declined, parts);
+            match parts {
+                Some(parts) if named.contains(&there.harness.as_str()) => {
+                    let declines = |p: &&Part| there.declined.iter().any(|d| d == p.name());
+                    let parts = parts.filter(|p| !declines(p));
+                    now.add(run, &there.table, &[], Some(parts));
+                }
+                parts => now.add(run, &there.table, &there.declined, parts),
+            }
         }
         now
     }
@@ -173,6 +190,13 @@ impl Now {
         }
     }
 
+    /// Adds the leftovers that stay because another harness needs them.
+    pub(in crate::harness) fn add_held(&mut self, run: &Run, left: &Leftovers) {
+        for copy in left.list.iter().filter_map(Leftover::held) {
+            self.add_copy(run, &copy);
+        }
+    }
+
     fn add_copy(&mut self, run: &Run, copy: &PartCopy) {
         let at = run.cx.path(&copy.location);
         match (&copy.kind, &copy.value) {
@@ -212,10 +236,6 @@ impl Now {
     /// source isn't the user's own content, and
     /// [`pieces`](super::fate::pieces) decides whether it stays. `at` is the
     /// path before the library resolves its symbolic links.
-    // sokf-implements: KIT-30_AC-6
-    // sokf-implements: KIT-30_AC-19
-    // sokf-implements: KIT-30_AC-32
-    // sokf-implements: KIT-30_AC-33
     pub(super) fn uses(&self, run: &Run, what: &What, at: &Path, path: &PathBuf) -> bool {
         match what {
             What::File(_) => self.has_file(at, path),
@@ -228,6 +248,7 @@ impl Now {
                     || self.files.contains(path)
                     || self.merges.iter().any(is_written)
             }
+            What::External => false,
         }
     }
 

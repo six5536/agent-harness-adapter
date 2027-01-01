@@ -3,6 +3,12 @@
 
 import { spawnSync } from "node:child_process";
 import process from "node:process";
+import { catalogue } from "./lib/catalogue.mts";
+
+const t = catalogue({
+  disabled: "publish: publishing is disabled here: {{reason}}",
+  taskFailed: "publish: {{task}} failed",
+});
 
 function isNamed(value: unknown): value is { name: string } {
   return (
@@ -30,7 +36,7 @@ function runAll(tasks: string[], dryRun: boolean): void {
     const env = dryRun ? { ...process.env, PUBLISH_DRY_RUN: "true" } : process.env;
     const result = spawnSync("mise", ["run", "-q", task], { env, stdio: "inherit" });
     if (result.status !== 0) {
-      console.error(`publish: ${task} failed`);
+      console.error(t("taskFailed", { task }));
       process.exit(1);
     }
   }
@@ -40,7 +46,7 @@ function runAll(tasks: string[], dryRun: boolean): void {
 // gives the reason as its value.
 const disabled = process.env.PUBLISH_DISABLED ?? "";
 if (disabled !== "") {
-  console.error(`publish: publishing is disabled here: ${disabled}`);
+  console.error(t("disabled", { reason: disabled }));
   process.exit(1);
 }
 

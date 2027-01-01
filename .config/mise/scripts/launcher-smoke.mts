@@ -7,38 +7,59 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync } 
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import process from "node:process";
-import { platformPackages, readManifest } from "./lib/launcher-packages.mts";
+import { catalogue } from "./lib/catalogue.mts";
+import { packageFor, readManifest } from "./lib/launcher-packages.mts";
 
+export const t = catalogue({
+  error: "smoke: {{message}}",
+  noStart: "failed to run {{command}}: {{reason}}",
+  noPackage: "the launcher's optionalDependencies list no package under packages/ for {{platform}}",
+  noBin: "packages/cli/package.json has no bin: add an entry for the command",
+  buildFailed: "cargo build failed",
+  packFailed: "npm pack failed: {{reason}}",
+  fewTarballs: "npm pack wrote too few tarballs",
+  tarFailed: "tar failed on {{file}}: {{reason}}",
+  binaryFailed: "{{path}} --version exited with {{status}}",
+  versionDiffers:
+    'with --version, the launcher failed, or printed other text than the binary: "{{output}}"',
+  statusDiffers:
+    "with an unknown option, the binary exited with 0, or the launcher exited with {{status}} instead of the binary's status",
+  passed: "smoke OK: {{version}}, directly and through the launcher",
+});
+
+// The time limit of each program, in milliseconds. It ends a hung program, because the
+// test ignores the signals that would otherwise stop it.
+const TIMEOUT = 120_000;
+
+class Failure extends Error {}
+
+// Throws an error instead of exiting, so that `main` removes what it staged.
 function fail(message: string): never {
-  console.error(`smoke: ${message}`);
-  process.exit(1);
+  throw new Failure(message);
+}
+
+function ignoreSignal(): void {
+  // `main` explains why a signal does nothing.
 }
 
 function run(command: string, args: string[], cwd = "."): SpawnSyncReturns<string> {
   const shell = process.platform === "win32" && command === "npm";
-  const result = spawnSync(command, args, { cwd, encoding: "utf8", shell });
+  const result = spawnSync(command, args, {
+    cwd,
+    encoding: "utf8",
+    shell,
+    timeout: TIMEOUT,
+    killSignal: "SIGKILL",
+  });
   if (result.error !== undefined) {
-    fail(`failed to run ${command}: ${result.error.message}`);
+    fail(t("noStart", { command, reason: result.error.message }));
   }
   return result;
 }
 
-// sokf-implements: six5536/rust-cli-npm:#clinpm-3_ac-5
 function hostPackageDirectory(): string {
-  // sokf-implements: six5536/rust-cli-npm:#clinpm-3_ac-6
-  const found = platformPackages().directories.find((directory) => {
-    const manifest = readManifest(directory);
-    return (
-      manifest.os?.includes(process.platform) === true &&
-      manifest.cpu?.includes(process.arch) === true
-    );
-  });
-  return (
-    found ??
-    fail(
-      `the launcher's optionalDependencies list no package under packages/ for ${process.platform}-${process.arch}`,
-    )
-  );
+  const platform = `${process.platform}-${process.arch}`;
+  return packageFor(platform) ?? fail(t("noPackage", { platform }));
 }
 
 function checkLauncher(
@@ -49,7 +70,6 @@ function checkLauncher(
 ): void {
   const launcherName = readManifest(launcherDirectory).name;
   const hostName = readManifest(hostDirectory).name;
-  // sokf-implements: six5536/rust-cli-npm:#clinpm-3_ac-1
   const packed = run("npm", [
     "pack",
     `./${launcherDirectory}`,
@@ -58,70 +78,98 @@ function checkLauncher(
     base,
   ]);
   if (packed.status !== 0) {
-    fail(`npm pack failed: ${packed.stderr}`);
+    fail(t("packFailed", { reason: packed.stderr }));
   }
   const tarballs = packed.stdout.trim().split("\n").slice(-2);
   const destinations = [launcherName, hostName].map((name) => join(base, "node_modules", name));
   for (const [index, tarball] of tarballs.entries()) {
-    const destination = destinations[index] ?? fail("npm pack wrote too few tarballs");
+    const destination = destinations[index] ?? fail(t("fewTarballs"));
     const scratch = `extract-${String(index)}`;
     mkdirSync(join(base, scratch));
     // tar gets a relative path, because GNU tar takes the colon in C:\ for the mark of
     // a remote host.
     const extracted = run("tar", ["-xzf", tarball, "-C", scratch], base);
     if (extracted.status !== 0) {
-      fail(`tar failed on ${tarball}: ${extracted.stderr}`);
+      fail(t("tarFailed", { file: tarball, reason: extracted.stderr }));
     }
     mkdirSync(dirname(destination), { recursive: true });
     renameSync(join(base, scratch, "package"), destination);
   }
 
   const launcher = join(destinations[0] ?? "", "bin", "cli.js");
-  // sokf-implements: six5536/rust-cli-npm:#clinpm-3_ac-2
   const direct = run(binary, ["--version"]);
   const viaLauncher = run(process.execPath, [launcher, "--version"]);
   if (viaLauncher.status !== 0 || viaLauncher.stdout !== direct.stdout) {
-    fail(`the launcher printed "${viaLauncher.stdout}${viaLauncher.stderr}" for --version`);
+    fail(t("versionDiffers", { output: `${viaLauncher.stdout}${viaLauncher.stderr}` }));
   }
-  // sokf-implements: six5536/rust-cli-npm:#clinpm-3_ac-3
   const directBad = run(binary, ["--definitely-not-a-flag"]);
   const launcherBad = run(process.execPath, [launcher, "--definitely-not-a-flag"]);
   if (directBad.status === 0 || launcherBad.status !== directBad.status) {
-    fail(`the launcher exited with ${String(launcherBad.status)} for a bad flag`);
+    fail(t("statusDiffers", { status: String(launcherBad.status) }));
   }
 }
 
-const launcherDirectory = join("packages", "cli");
-const command =
-  Object.keys(readManifest(launcherDirectory).bin ?? {})[0] ?? fail("the launcher has no bin");
-const binaryName = process.platform === "win32" ? `${command}.exe` : command;
-const hostDirectory = hostPackageDirectory();
-const staged = join(hostDirectory, "bin", binaryName);
-const stagedHere = !existsSync(staged);
+function main(): void {
+  const launcherDirectory = join("packages", "cli");
+  const command = Object.keys(readManifest(launcherDirectory).bin ?? {})[0] ?? fail(t("noBin"));
+  const binaryName = process.platform === "win32" ? `${command}.exe` : command;
+  const hostDirectory = hostPackageDirectory();
+  const staged = join(hostDirectory, "bin", binaryName);
+  const stagedHere = !existsSync(staged);
 
-// sokf-implements: six5536/rust-cli-npm:#clinpm-3_ac-4
-if (stagedHere) {
-  const built = spawnSync("cargo", ["build", "--release", "--locked", "--bin", command], {
-    stdio: "inherit",
-  });
-  if (built.status !== 0) {
-    fail("cargo build failed");
-  }
-  mkdirSync(dirname(staged), { recursive: true });
-  copyFileSync(join("target", "release", binaryName), staged);
-}
-
-const base = mkdtempSync(join(tmpdir(), "launcher-smoke-"));
-try {
-  const version = run(resolve(staged), ["--version"]);
-  if (version.status !== 0) {
-    fail(`${staged} --version exited with ${String(version.status)}`);
-  }
-  checkLauncher(launcherDirectory, hostDirectory, resolve(staged), base);
-  console.log(`smoke OK: ${version.stdout.trim()}, directly and through the launcher`);
-} finally {
-  rmSync(base, { force: true, recursive: true });
   if (stagedHere) {
-    rmSync(staged, { force: true });
+    const built = spawnSync("cargo", ["build", "--release", "--locked", "--bin", command], {
+      stdio: "inherit",
+    });
+    if (built.status !== 0) {
+      fail(t("buildFailed"));
+    }
+  }
+
+  const signals = ["SIGINT", "SIGTERM"] as const;
+  // A signal's default action would end the process before it removes the files. This code
+  // is synchronous, so the handler never runs, and the signal is ignored while the files
+  // exist. A Ctrl-C also goes to the running program, whose failure stops the test.
+  for (const signal of signals) {
+    process.on(signal, ignoreSignal);
+  }
+  let base: string | undefined;
+  try {
+    if (stagedHere) {
+      mkdirSync(dirname(staged), { recursive: true });
+      copyFileSync(join("target", "release", binaryName), staged);
+    }
+    base = mkdtempSync(join(tmpdir(), "launcher-smoke-"));
+    const version = run(resolve(staged), ["--version"]);
+    if (version.status !== 0) {
+      fail(t("binaryFailed", { path: staged, status: String(version.status) }));
+    }
+    checkLauncher(launcherDirectory, hostDirectory, resolve(staged), base);
+    console.log(t("passed", { version: version.stdout.trim() }));
+  } finally {
+    // The staged binary goes first, because the next run would test it if an error stopped
+    // the cleanup.
+    if (stagedHere) {
+      rmSync(staged, { force: true });
+    }
+    if (base !== undefined) {
+      // Windows can lock a program's file for a moment after the program ends.
+      rmSync(base, { force: true, recursive: true, maxRetries: 5 });
+    }
+    for (const signal of signals) {
+      process.off(signal, ignoreSignal);
+    }
+  }
+}
+
+if (import.meta.main) {
+  try {
+    main();
+  } catch (error) {
+    if (!(error instanceof Failure)) {
+      throw error;
+    }
+    console.error(t("error", { message: error.message }));
+    process.exitCode = 1;
   }
 }

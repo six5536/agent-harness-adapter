@@ -25,6 +25,8 @@ import {
   writeStandIn,
 } from "./lib/launcher-scratch.mts";
 import type { Outcome } from "./lib/launcher-scratch.mts";
+import { makeTaggedRepository } from "./lib/test-env.mts";
+import { t } from "./launcher-publish.mts";
 
 // One run of the stand-in for npm: its arguments, and its setting for the token of
 // registry.npmjs.org, or null without one.
@@ -55,8 +57,11 @@ const listed = ["tool-darwin-arm64", "tool-linux-x64"];
 
 // Runs `body` with a scratch project whose launcher lists the packages in `listed`, and
 // whose dist/ contains the binary of each. packages/ also contains a package not listed
-// by the launcher, example-node-linux-x64.
-async function inProject(body: (context: Scratch) => Promise<void>): Promise<void> {
+// by the launcher, example-node-linux-x64. The project's repository has the tags `tags`.
+async function inProject(
+  body: (context: Scratch) => Promise<void>,
+  tags: string[] = [],
+): Promise<void> {
   const scratch = mkdtempSync(join(tmpdir(), "launcher-publish-"));
   try {
     const project = join(scratch, "project");
@@ -71,6 +76,7 @@ async function inProject(body: (context: Scratch) => Promise<void>): Promise<voi
       mkdirSync(join(project, "dist", platform), { recursive: true });
       writeFileSync(join(project, "dist", platform, command), `the binary of ${platform}`);
     }
+    makeTaggedRepository(scratch, project, tags);
     await body({
       scratch,
       project,
@@ -112,10 +118,8 @@ function published(calls: Call[]): string[] {
     .map(({ args }) => (args[1] ?? "").replaceAll("\\", "/").replace("./packages/", ""));
 }
 
-// sokf-tests: six5536/rust-cli-npm:#clinpm-5_ac-1
-// sokf-tests: six5536/rust-cli-npm:#clinpm-5_ac-3
-// sokf-tests: six5536/rust-cli-npm:#clinpm-5_ac-9
-test("the publish skips a package not listed by the launcher", async () => {
+// sokf-tests: six5536/rust-cli-npm:#st-2
+test("the publish puts each binary into its listed package, publishes the launcher last, and skips other packages", async () => {
   await inProject(async ({ scratch, project, publish }) => {
     const calls = standInForNpm(scratch);
     const outcome = await publish();
@@ -130,20 +134,65 @@ test("the publish skips a package not listed by the launcher", async () => {
   });
 });
 
-// sokf-tests: six5536/rust-cli-npm:#clinpm-5_ac-10
+test("a prerelease goes to npm's tag next, and any other version to latest", async () => {
+  for (const [version, tag] of [
+    ["1.2.3-rc.1", "next"],
+    ["1.2.3", "latest"],
+  ]) {
+    await inProject(async ({ scratch, project, publish }) => {
+      const calls = standInForNpm(scratch);
+      for (const folder of [...listed, "cli"]) {
+        const path = join(project, "packages", folder, "package.json");
+        writeFileSync(path, readFileSync(path, "utf8").replaceAll("1.2.3", version));
+      }
+      const outcome = await publish();
+      assert.equal(outcome.status, 0, outcome.output);
+      const publishes = calls().filter(({ args }) => args[0] === "publish");
+      assert.deepEqual(
+        publishes.map(({ args }) => args.slice(2)),
+        [...listed, "cli"].map(() => ["--tag", tag]),
+      );
+    });
+  }
+});
+
+test("every package of a release below a higher release goes to its line's dist-tag, with a message", async () => {
+  await inProject(
+    async ({ scratch, publish }) => {
+      const calls = standInForNpm(scratch);
+      const outcome = await publish();
+      assert.equal(outcome.status, 0, outcome.output);
+      const publishes = calls().filter(({ args }) => args[0] === "publish");
+      assert.deepEqual(
+        publishes.map(({ args }) => args.slice(2)),
+        [...listed, "cli"].map(() => ["--tag", "release-1.2.x"]),
+      );
+      const messages = [...listed, "tool"].map((name) =>
+        t("olderLine", {
+          package: `@example/${name}@1.2.3`,
+          higher: "v1.3.0",
+          tag: "release-1.2.x",
+        }),
+      );
+      const lines = messages.map((message) => `${t("line", { message })}\n`);
+      assert.equal(outcome.output, lines.join(""));
+    },
+    ["v1.2.3", "v1.3.0", "v2.0.0-rc.1"],
+  );
+});
+
 test("a listed package without a folder fails before any publish", async () => {
   await inProject(async ({ scratch, project, publish }) => {
     const calls = standInForNpm(scratch);
     rmSync(join(project, "packages", "tool-linux-x64"), { recursive: true });
     const outcome = await publish();
     assert.equal(outcome.status, 1, outcome.output);
-    assert.match(outcome.output, /^publish:launcher: .*@example\/tool-linux-x64/mu);
-    assert.ok(!outcome.output.includes("@example/tool-darwin-arm64"), outcome.output);
+    const message = t("noFolders", { packages: "@example/tool-linux-x64" });
+    assert.equal(outcome.output, `${t("line", { message })}\n`);
     assert.deepEqual(calls(), []);
   });
 });
 
-// sokf-tests: six5536/rust-cli-npm:#clinpm-5_ac-4
 test("a listed package without an os or a cpu fails, because no binary is built for it", async () => {
   await inProject(async ({ scratch, project, publish }) => {
     const calls = standInForNpm(scratch);
@@ -153,12 +202,12 @@ test("a listed package without an os or a cpu fails, because no binary is built 
     });
     const outcome = await publish();
     assert.equal(outcome.status, 1, outcome.output);
-    assert.match(outcome.output, /^publish:launcher: .*example-tool wasn't built$/mu);
+    const message = t("notBuilt", { path: join("dist", "-", command) });
+    assert.ok(outcome.output.includes(t("line", { message })), outcome.output);
     assert.deepEqual(published(calls()), []);
   });
 });
 
-// sokf-tests: six5536/rust-cli-npm:#clinpm-5_ac-11
 test("npm publish gets the token in its environment, and no argument contains it", async () => {
   await inProject(async ({ scratch, publish }) => {
     const calls = standInForNpm(scratch);
@@ -185,8 +234,6 @@ test("an empty NPM_TOKEN gives npm no token", async () => {
 // The registry's URL starts with http:, so npm sends each request in full to the proxy,
 // which answers it with the status 404. npm finds the token by the registry's host,
 // whatever the scheme.
-// sokf-tests: six5536/rust-cli-npm:#clinpm-5_ac-7
-// sokf-tests: six5536/rust-cli-npm:#clinpm-5_ac-11
 test("the real npm sends the token to registry.npmjs.org in a dry run", async () => {
   const requests: string[] = [];
   const proxy = createServer((request, response) => {

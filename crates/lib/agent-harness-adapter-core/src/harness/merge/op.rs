@@ -8,7 +8,6 @@ use super::rule::{Effect, Lists, Rule};
 /// Entries owned by the tool in a JSON or TOML file, built by
 /// [`MergeOp::array_entry`], [`MergeOp::object_member`],
 /// [`MergeOp::owned_entries`], or [`MergeOp::group_entries`].
-// sokf-implements: KIT-2_AC-3
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MergeOp(pub(crate) Op);
 
@@ -52,7 +51,6 @@ pub(crate) enum Op {
     },
 }
 
-// sokf:begin entry-match
 /// Which entries are the tool's: those whose owning field matches. See
 /// [`MergeOp::owned_entries`] and [`MergeOp::group_entries`].
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,7 +64,6 @@ pub enum EntryMatch {
     /// At least one of the matches in the list matches.
     Any(Vec<EntryMatch>),
 }
-// sokf:end entry-match
 
 impl EntryMatch {
     /// Whether `text` matches.

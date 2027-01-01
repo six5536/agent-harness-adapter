@@ -6,7 +6,8 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { restore, save } from "./cache-s3.mts";
-import { scratch, store } from "./test-runner.mts";
+import { keyOf, scratch, store } from "./test-runner.mts";
+import { t } from "./texts.mts";
 
 test("a broken archive that the job leaves none of the paths of is deleted", async () => {
   const run = scratch((call) =>
@@ -21,10 +22,8 @@ test("a broken archive that the job leaves none of the paths of is deleted", asy
     run.calls.some((call) => call.args[1] === "rm"),
     run.lines.join("\n"),
   );
-  assert.ok(
-    run.lines.some((line) => line.includes("because the restore couldn't extract it")),
-    run.lines.join("\n"),
-  );
+  const deleted = t("deletedBroken", { name: "tools", key: keyOf("tools") });
+  assert.ok(run.lines.includes(`::notice::${deleted}`), run.lines.join("\n"));
 });
 
 test("a broken archive of the repository's cache leaves the files that git checked out", async () => {
@@ -49,7 +48,8 @@ test("a broken archive of the repository's cache leaves the files that git check
   run.calls.length = 0;
   await save(run.context);
   assert.ok(!run.calls.some((call) => call.args[1] === "cp" && call.args[3]?.startsWith("s3://")));
-  assert.ok(run.lines.some((line) => line.startsWith("ci-cache-s3: web saves nothing")));
+  const notSaved = t("notSavedUnread", { name: "web", key: keyOf("web") });
+  assert.ok(run.lines.includes(notSaved), run.lines.join("\n"));
 });
 
 test("a broken archive is left where another job saved a good one since the restore", async () => {
@@ -81,13 +81,8 @@ test("an error of one cache's restore only warns, and the others restore", async
   };
   writeFileSync(join(run.dirs.workspace, "Cargo.lock"), "lock\n");
   await restore("", run.context);
-  assert.ok(
-    run.lines.some(
-      (line) =>
-        line.startsWith("::warning::ci-cache-s3: tools couldn't restore") &&
-        line.endsWith("the runner lost the AWS CLI"),
-    ),
-    run.lines.join("\n"),
-  );
-  assert.ok(run.lines.some((line) => line.startsWith("ci-cache-s3: cargo restored")));
+  const reason = "the runner lost the AWS CLI";
+  const failed = t("noRestore", { name: "tools", key: keyOf("tools"), reason });
+  assert.ok(run.lines.includes(`::warning::${failed}`), run.lines.join("\n"));
+  assert.ok(run.lines.includes(t("restored", { name: "cargo", key: keyOf("cargo") })));
 });

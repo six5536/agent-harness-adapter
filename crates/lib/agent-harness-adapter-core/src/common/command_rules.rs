@@ -1,6 +1,19 @@
 //! The command rules of OpenCode and Kilo Code: the tool's allowed and denied
 //! commands as ordered rules, and the remarks about the conflicts with other
 //! rules that no place in the file resolves.
+//!
+//! The library only warns about these conflicts, because each fix would do more
+//! harm:
+//!
+//! - An allowed command of a project can undo a rule in the user's own settings.
+//!   The library still writes the command, because the project's file would
+//!   otherwise depend on who ran the install.
+//! - In Kilo Code, a member after `bash` can undo a denied command. The library
+//!   doesn't move `bash`, because the user's own rules could then allow more.
+//!
+//! One conflict gets no warning. Kilo Code merges the settings files by key, so
+//! a project's denied command takes the place of the user's rule with the same
+//! pattern, and a later broad rule of the user's can undo it.
 
 use std::collections::BTreeSet;
 
@@ -55,7 +68,6 @@ fn parsed(text: Option<String>) -> Option<Value> {
 
 /// Whether Kilo Code refuses a settings file with the value `doc`, because it
 /// has the key `permissions` of OpenCode 2, at the top level or for one agent.
-// sokf-implements: HAR-12_AC-5
 pub(crate) fn has_permissions_list(doc: &Value) -> bool {
     let agents = ["agents", "agent", "mode"].map(|key| doc[key].as_object());
     let agents = agents.into_iter().flatten().flat_map(|a| a.values());
@@ -69,9 +81,6 @@ impl Layout {
     /// commands in `permission.bash`, and then the denied commands in the
     /// policies, in an agent that has them. The record of a version up to
     /// 0.7.1 is a hash of the first two in this order.
-    // sokf-implements: HAR-10_AC-6
-    // sokf-implements: HAR-10_AC-13
-    // sokf-implements: HAR-12_AC-7
     pub(super) fn command_rules(&self, integration: &Integration) -> Vec<MergeOp> {
         let denied = integration.denied_commands();
         let members = Lists {
@@ -127,7 +136,6 @@ impl Layout {
                 out.warnings.extend(user.warnings(self, rule, &allowed));
             }
         }
-        // sokf-implements: HAR-12_AC-8
         if self.policies.is_none() {
             for command in integration.denied_commands() {
                 let undoing = rule::undoing(&doc, &self.rules, &bash_pattern(command));
@@ -147,7 +155,6 @@ impl Layout {
 
     /// The note about the rule of `doc`, the file at `path`, that keeps the
     /// allowed command `rule` from taking effect.
-    // sokf-implements: HAR-10_AC-16
     fn obstacle_note(
         &self,
         doc: &Value,
@@ -201,7 +208,6 @@ impl UserRules {
 
     /// The warnings about the rules of the user's settings that the allowed
     /// command `rule` of the project undoes.
-    // sokf-implements: HAR-10_AC-15
     fn warnings(&self, layout: &Layout, rule: &Rule, allowed: &BTreeSet<&str>) -> Vec<String> {
         if !self.project.iter().any(|doc| rule.found_in(doc).is_some()) {
             return Vec::new();

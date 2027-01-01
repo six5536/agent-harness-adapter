@@ -12,7 +12,6 @@ use crate::{
     integration::{Command, Integration, Item, McpServer, Transport},
 };
 
-// sokf:begin layout
 /// An agent of the OpenCode family: its id, its plugin, and its paths.
 pub(crate) struct Layout {
     /// The harness id.
@@ -44,7 +43,6 @@ pub(crate) struct Layout {
     /// after every permission rule, or `None` for an agent without policies.
     pub(crate) policies: Option<ArrayRules>,
 }
-// sokf:end layout
 
 impl Layout {
     fn dir(&self, scope: Scope) -> &'static str {
@@ -83,8 +81,6 @@ impl Layout {
     /// The names of the instructions files that the agent can load by itself,
     /// in the order in which it looks for them. It loads only the first that
     /// exists.
-    // sokf-implements: HAR-10_AC-2
-    // sokf-implements: HAR-12_AC-2
     pub(crate) fn instructions_files(&self, scope: Scope) -> [String; 2] {
         match scope {
             Scope::User => [
@@ -106,9 +102,6 @@ impl Layout {
     ///   when a tool creates `AGENTS.md`.
     /// - The source's path contains a character of a glob pattern, because
     ///   the agent reads each entry as such a pattern.
-    // sokf-implements: HAR-14_AC-7
-    // sokf-implements: HAR-14_AC-8
-    // sokf-implements: HAR-14_AC-9
     fn reference(&self, integration: &Integration, cx: &Context) -> Option<Part> {
         let item = Item::Instructions;
         let source = cx.relative(&integration.source(item)?.path)?;

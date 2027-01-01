@@ -26,7 +26,6 @@ const ID: &str = "cursor";
 const HOOKS: &str = ".cursor/hooks.json";
 
 /// Cursor's name for `event`.
-// sokf-implements: HAR-6_AC-3
 fn event_name(event: Event) -> Option<&'static str> {
     Some(match event {
         Event::SessionStart => "sessionStart",
@@ -109,10 +108,9 @@ fn location(item: Item, cx: &Context) -> Option<&'static str> {
     })
 }
 
-/// Claude Code's name for a Cursor tool (`HAR-15_AC-2`), chosen by the words
-/// in the Cursor tool's name, as `tool_kind` chooses its kind. `None` for a
+/// Claude Code's name for a Cursor tool, chosen by the words in the Cursor
+/// tool's name, as `tool_kind` chooses its kind. `None` for a
 /// tool with no Claude Code name.
-// sokf-implements: HAR-15_AC-2
 fn claude_name(name: &str) -> Option<&'static str> {
     let n = name.to_ascii_lowercase();
     let has = |w: &str| n.contains(w);
@@ -132,7 +130,6 @@ impl Harness for Cursor {
         ID
     }
 
-    // sokf-implements: HAR-15_AC-1
     fn program(&self) -> Option<&str> {
         Some("cursor-agent")
     }
@@ -141,25 +138,18 @@ impl Harness for Cursor {
         claude_names::named(call, claude_name(&call.name))
     }
 
-    // sokf-implements: HAR-6_AC-1
     fn scopes(&self) -> &[Scope] {
         &[Scope::Project, Scope::User]
     }
 
-    // sokf-implements: HAR-18_AC-5
     fn default_user_folder(&self) -> Option<&str> {
         Some(".cursor")
     }
 
-    // sokf-implements: HAR-16_AC-2
     fn used(&self, cx: &Context) -> bool {
         crate::common::used::used(cx, &[".cursor"], &[".cursor"])
     }
 
-    // sokf-implements: HAR-6_AC-2
-    // sokf-implements: HAR-6_AC-6
-    // sokf-implements: HAR-6_AC-7
-    // sokf-implements: HAR-6_AC-8
     fn render(&self, integration: &Integration, cx: &Context) -> Result<Vec<Part>> {
         let mut out = Vec::new();
         for item in integration.items() {
@@ -219,7 +209,6 @@ impl Harness for Cursor {
         })
     }
 
-    // sokf-implements: HAR-6_AC-4
     fn parse_hook(&self, event: Event, text: &str) -> serde_json::Result<HookInput> {
         let raw = protocol::raw_object(text)?;
         let mut input = HookInput::new(ID, event, raw.clone());
@@ -244,7 +233,6 @@ impl Harness for Cursor {
         Ok(input)
     }
 
-    // sokf-implements: HAR-6_AC-5
     fn answer(&self, event: Event, answer: &Answer) -> Result<Output> {
         Ok(match (answer, event) {
             (Answer::Allow { stderr }, _) => Output::json(json!({})).stderr(stderr.clone()),
@@ -290,12 +278,7 @@ mod tests {
             .command(Command::new("c", "Checks.", "Check $ARGUMENTS.\n"))
     }
 
-    // sokf-tests: HAR-6_AC-1
-    // sokf-tests: HAR-6_AC-2
-    // sokf-tests: HAR-6_AC-3
-    // sokf-tests: HAR-6_AC-6
-    // sokf-tests: HAR-6_AC-7
-    // sokf-tests: HAR-6_AC-8
+    // sokf-tests: stories-tool-authors#st-16
     #[test]
     fn renders_every_item() {
         let cx = Context::new("t", Scope::Project, "/nowhere", None);
@@ -370,7 +353,6 @@ mod tests {
         assert_eq!(Cursor.scopes(), [Scope::Project, Scope::User]);
     }
 
-    // sokf-tests: HAR-6_AC-4
     #[test]
     fn input_is_read() {
         let i = Cursor
@@ -402,7 +384,6 @@ mod tests {
         }
     }
 
-    // sokf-tests: HAR-6_AC-5
     #[test]
     fn answers() {
         let out = |e, a: Answer| Cursor.answer(e, &a).map(|o| o.stdout);

@@ -2,7 +2,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { versionProblem } from "./version-check.mts";
+import { t, versionProblem } from "./version-check.mts";
 
 function versions(entries: Record<string, string>): Map<string, string> {
   return new Map(Object.entries(entries));
@@ -10,8 +10,7 @@ function versions(entries: Record<string, string>): Map<string, string> {
 
 test("a given version that no task reports is a problem", () => {
   const problem = versionProblem(versions({}), "1.2.3");
-  assert.match(problem ?? "", /no task reports a version/u);
-  assert.match(problem ?? "", /1\.2\.3/u);
+  assert.equal(problem, t("noVersion", { expected: "1.2.3" }));
 });
 
 test("no given version and no reported version is no problem", () => {
@@ -26,13 +25,14 @@ test("versions that agree are no problem, with and without a given version", () 
 
 test("versions that differ are listed with their files", () => {
   const reported = versions({ "Cargo.toml": "1.2.3", "package.json": "1.2.4" });
-  const problem = versionProblem(reported) ?? "";
-  assert.match(problem, /the versions differ:/u);
-  assert.match(problem, /Cargo\.toml 1\.2\.3/u);
-  assert.match(problem, /package\.json 1\.2\.4/u);
+  assert.deepEqual(versionProblem(reported)?.split("\n"), [
+    t("differ"),
+    t("version", { file: "Cargo.toml", version: "1.2.3" }),
+    t("version", { file: "package.json", version: "1.2.4" }),
+  ]);
 });
 
 test("a given version that differs from the reported ones is a problem", () => {
   const problem = versionProblem(versions({ "Cargo.toml": "1.2.3" }), "1.3.0") ?? "";
-  assert.match(problem, /differ from 1\.3\.0/u);
+  assert.ok(problem.startsWith(`${t("differFrom", { expected: "1.3.0" })}\n`), problem);
 });

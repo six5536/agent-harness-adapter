@@ -36,8 +36,6 @@ const CASE: bool = !cfg!(any(windows, target_os = "macos"));
 /// changes that git hasn't committed, or whose state git fails to give. A file
 /// outside every repository isn't checked, nor is any file when git isn't
 /// installed.
-// sokf-implements: AHA-9_AC-5
-// sokf-implements: AHA-9_AC-15
 pub fn check_git(plan: &Plan, root: &Path) -> Result<()> {
     // Git knows a file only by its real path in the file's own repository.
     let home = kit_fs::home_dir();
@@ -47,6 +45,7 @@ pub fn check_git(plan: &Plan, root: &Path) -> Result<()> {
         let Some(place) = place.filter(|p| p.symlink_metadata().is_ok()) else {
             continue;
         };
+        // `apply` makes no write that keeps the file's text.
         if bytes.is_some() && read(path)?.as_ref().map(String::as_bytes) == bytes {
             continue;
         }
@@ -104,7 +103,9 @@ pub fn check_git(plan: &Plan, root: &Path) -> Result<()> {
 /// directory can belong to another user, so another search starts at the
 /// directory `project`. With `home`, a search also trusts the user's own
 /// `.git`. Without `home`, a search also finds a repository around the home
-/// directory.
+/// directory. A repository that no search trusts counts as none, because git
+/// fails there, and another user could otherwise stop every migration with a
+/// `.git` in a shared directory above the project.
 fn top_of_repository(place: &Path, project: Option<&Path>, home: Option<&Path>) -> Option<PathBuf> {
     let starts = place.parent().into_iter().chain(project);
     starts
@@ -142,7 +143,6 @@ pub(super) fn pathspec(name: &Path, case: bool) -> OsString {
 /// repository, git would first look for the files of a bare repository there,
 /// and would run the commands in their configuration, and a clone can contain
 /// such a folder.
-// sokf-implements: AHA-9_AC-16
 pub(super) fn is_changed(
     top: &Path,
     names: &[&PathBuf],

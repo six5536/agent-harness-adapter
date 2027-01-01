@@ -7,8 +7,8 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { testEnv } from "./lib/test-env.mts";
-import { main, workspaceGlobs, workspacePackages } from "./workspaces-run.mts";
+import { testEnv } from "../lib/test-env.mts";
+import { main, t, workspaceGlobs, workspacePackages } from "./workspaces-run.mts";
 
 // Runs `body` with the folder of a temporary project that contains the root manifest
 // `manifest`, where it is given, and the package manifests `packages`, by their folders,
@@ -91,7 +91,6 @@ test("a negation that a later positive pattern falls within no longer applies, a
   });
 });
 
-// sokf-tests: six5536/project-core:#tasks-12_ac-4
 test("without a root package.json, a workspaces field, or a package, the script runs nothing and passes", () => {
   withProject(undefined, {}, (root, env) => {
     assert.deepEqual(workspacePackages(root), []);
@@ -119,15 +118,15 @@ test("the list packages of an object in the workspaces field gives the patterns,
 test("a workspaces field that isn't a list of strings fails with a message", () => {
   for (const workspaces of ["apps/*", { packages: "apps/*" }, [1]]) {
     withProject({ name: "root", workspaces }, {}, (root, env) => {
-      assert.throws(() => workspacePackages(root), /must be a list of paths and patterns/u);
+      assert.throws(() => workspacePackages(root), {
+        message: t("notList", { file: join(root, "package.json") }),
+      });
       assert.equal(main(["build"], root, env), 1);
     });
   }
 });
 
-// sokf-tests: six5536/project-core:#tasks-12_ac-1
-// sokf-tests: six5536/project-core:#tasks-12_ac-2
-// sokf-tests: six5536/project-core:#tasks-12_ac-3
+// sokf-tests: six5536/project-core:#st-56
 test("the script runs the npm script in each package that has it, with the environment", () => {
   withProject(
     { name: "root", private: true, workspaces: ["apps/*"] },
@@ -140,7 +139,6 @@ test("the script runs the npm script in each package that has it, with the envir
   );
 });
 
-// sokf-tests: six5536/project-core:#tasks-12_ac-7
 test("the script runs a script whose name has a colon, such as lint:fix", () => {
   withProject(
     { name: "root", private: true, workspaces: ["apps/*"] },
@@ -152,7 +150,6 @@ test("the script runs a script whose name has a colon, such as lint:fix", () => 
   );
 });
 
-// sokf-tests: six5536/project-core:#tasks-12_ac-5
 test("a package's script that fails fails the script", () => {
   withProject(
     { name: "root", private: true, workspaces: ["apps/web"] },

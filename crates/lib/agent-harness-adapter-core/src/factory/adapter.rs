@@ -74,7 +74,6 @@ fn tool_kind(name: &str) -> ToolKind {
 /// with the events at the top. Returns an error if the settings file can't
 /// be read, or departs from JSON other than with comments and trailing
 /// commas.
-// sokf-implements: HAR-3_AC-3
 fn hooks_in_settings(cx: &Context) -> Result<bool> {
     if cx.is_file(HOOKS_FILE) {
         return Ok(false);
@@ -103,7 +102,6 @@ const UNDER_HOOKS: GroupHooks = GroupHooks {
 
 /// The entry of an MCP server in `.factory/mcp.json`: the server's entry in
 /// MCP JSON, with Droid's `type`, `stdio` or `http`, added.
-// sokf-implements: HAR-3_AC-5
 fn mcp_entry(s: &McpServer) -> Value {
     let mut v = json!({
         "type": match s.transport() {
@@ -135,9 +133,8 @@ fn location(item: Item, cx: &Context) -> Result<Option<&'static str>> {
     }))
 }
 
-/// Claude Code's name for a Droid tool (`HAR-15_AC-2`), or `None` for a tool
-/// with no Claude Code name.
-// sokf-implements: HAR-15_AC-2
+/// Claude Code's name for a Droid tool, or `None` for a tool with no Claude
+/// Code name.
 fn claude_name(name: &str) -> Option<&'static str> {
     match name {
         "Execute" => Some("Bash"),
@@ -156,7 +153,6 @@ impl Harness for Factory {
         ID
     }
 
-    // sokf-implements: HAR-15_AC-1
     fn program(&self) -> Option<&str> {
         Some("droid")
     }
@@ -165,24 +161,20 @@ impl Harness for Factory {
         claude_names::named(call, claude_name(&call.name))
     }
 
-    // sokf-implements: HAR-3_AC-1
+    /// Not the local scope, because it isn't confirmed that Droid runs the
+    /// hooks of `.factory/settings.local.json`.
     fn scopes(&self) -> &[Scope] {
         &[Scope::Project, Scope::User]
     }
 
-    // sokf-implements: HAR-18_AC-5
     fn default_user_folder(&self) -> Option<&str> {
         Some(".factory")
     }
 
-    // sokf-implements: HAR-16_AC-2
     fn used(&self, cx: &Context) -> bool {
         crate::common::used::used(cx, &[".factory"], &[".factory"])
     }
 
-    // sokf-implements: HAR-3_AC-2
-    // sokf-implements: HAR-3_AC-4
-    // sokf-implements: HAR-3_AC-6
     fn render(&self, integration: &Integration, cx: &Context) -> Result<Vec<Part>> {
         let mut out = Vec::new();
         for item in integration.items() {
@@ -258,12 +250,7 @@ mod tests {
             .collect()
     }
 
-    // sokf-tests: HAR-3_AC-1
-    // sokf-tests: HAR-3_AC-2
-    // sokf-tests: HAR-3_AC-3
-    // sokf-tests: HAR-3_AC-4
-    // sokf-tests: HAR-3_AC-5
-    // sokf-tests: HAR-3_AC-6
+    // sokf-tests: stories-tool-authors#st-13
     #[test]
     fn renders_every_item_it_takes() {
         let dir = temp_dir("factory");

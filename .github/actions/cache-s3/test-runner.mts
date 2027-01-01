@@ -19,6 +19,11 @@ export const settingsEnv: Env = {
   RUNNER_ARCH: "X64",
 };
 
+// The key of the archive of the cache `name` in a job with those settings.
+export function keyOf(name: string): string {
+  return `dev/owner/repo/Linux-X64/${name}/v3/current.tar.zst`;
+}
+
 // The size of each archive written by the double of zstd, which a test can change.
 export const sizes = { archive: 1000 };
 

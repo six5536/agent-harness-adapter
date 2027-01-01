@@ -42,7 +42,6 @@ impl Ctx<'_> {
     /// The manifest's own file as the file of a text, with `of` and `copies`,
     /// which say where the text goes. A clone can link its config to another
     /// one, such as the user's own, whose MCP servers can contain a token.
-    // sokf-implements: KIT-32_AC-11
     fn own(&self, of: TextOf, copies: Copies) -> Option<TextFile> {
         let file = self.file?.to_path_buf();
         Some(TextFile::new(file, of, copies, Given::Inline))
@@ -51,8 +50,6 @@ impl Ctx<'_> {
     /// The text of `text`, the value of `key`. Adds the file that contains the
     /// text, which is the file given by the value or, unless the text is empty,
     /// the manifest's own, to `files`, with `of` and `copies`.
-    // sokf-implements: AHA-1_AC-5
-    // sokf-implements: KIT-32_AC-11
     fn text(
         &self,
         key: &str,
@@ -121,11 +118,9 @@ impl Ctx<'_> {
     }
 
     /// The integration of `items`.
-    // sokf-implements: AHA-1_AC-4
     pub fn integration(&self, items: Items<'_>) -> Result<Integration> {
         let mut i = Integration::new().adapter(self.adapter);
         let mut files = Vec::new();
-        // sokf-implements: AHA-1_AC-11
         match items.instructions {
             Some(Text::From(f)) => {
                 i = i
@@ -212,7 +207,6 @@ impl Ctx<'_> {
         Ok(i.with_text_files(files))
     }
 
-    // sokf-implements: AHA-1_AC-10
     fn skill(&self, key: &str, s: &SkillFile, read: &mut Vec<TextFile>) -> Result<Skill> {
         match (&s.dir, &s.name, &s.description, &s.body) {
             (Some(dir), None, None, None) if s.files.is_none() => {
@@ -246,9 +240,6 @@ impl Ctx<'_> {
         }
     }
 
-    // sokf-implements: AHA-1_AC-8
-    // sokf-implements: AHA-1_AC-13
-    // sokf-implements: AHA-1_AC-14
     fn hook(&self, key: &str, h: &HookFile) -> Result<Hook> {
         let background = if h.async_rewake == Some(true) {
             Some(Background::Wake)
@@ -257,6 +248,8 @@ impl Ctx<'_> {
         };
         let template = match (&h.command, &h.run) {
             (Some(c), None) => c.clone(),
+            // The tool's name comes before every placeholder, because the text
+            // before the first one shows which hook entries the tool owns.
             (None, Some(run)) => format!(
                 "{} hook --tool {}{} {{harness}} {{event}}{} -- {}",
                 escape(self.adapter),
@@ -275,7 +268,6 @@ impl Ctx<'_> {
         match (h.tools, &h.tool_name) {
             (Some(k), None) => hook = hook.tools(k),
             (None, Some(name)) if name.is_empty() => {
-                // sokf-implements: AHA-1_AC-7
                 return Err(self.err(&format!("{key}.tool_name"), "give the tool's name"));
             }
             (None, Some(name)) => hook = hook.tool(name),

@@ -1,10 +1,14 @@
 // The environment of each child process started by a test of a script, which isolates
-// the process from the machine and from the process that runs the test, as the section
-// "Isolation of tests from the host" of the design of the test tiers describes. The
-// environment contains only the variables on the lists below. HOME is a folder in the
-// test's scratch folder, and only mise keeps its folders on the machine, so that a
-// child process finds the tools installed by mise.
+// the process from the machine and from the process that runs the test. The environment
+// contains only the variables on the lists below, because a list of variables to leave
+// out would grow with each tool, and would miss each variable that nobody knows of. HOME is
+// a folder in the test's scratch folder, and only mise keeps its folders on the machine,
+// so that a child process finds the tools installed by mise.
+//
+// Give a test's variables to its child processes, and never set them in the test's own
+// process, because the change would leak into every other test of that process.
 
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -162,5 +166,22 @@ export function inTempFolder<T>(body: (folder: string) => T): T {
     return body(folder);
   } finally {
     rmSync(folder, { recursive: true, force: true });
+  }
+}
+
+// Makes a git repository in the folder `folder` of the scratch folder `scratch`, with one
+// commit and the tags `tags` on it, for a test of a script that reads the release tags.
+export function makeTaggedRepository(
+  scratch: string,
+  folder: string,
+  tags: readonly string[] = [],
+): void {
+  const env = testEnv(scratch);
+  for (const args of [
+    ["init", "--quiet"],
+    ["commit", "--quiet", "--allow-empty", "--message", "chore: start the project"],
+    ...tags.map((tag) => ["tag", tag]),
+  ]) {
+    execFileSync("git", args, { cwd: folder, env });
   }
 }

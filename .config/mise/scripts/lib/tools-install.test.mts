@@ -5,7 +5,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { checkInstall, writeStamp } from "./tools-install.mts";
+import { checkInstall, t, writeStamp } from "./tools-install.mts";
 
 const manifest = '{ "devDependencies": { "alpha": "1.0.0" } }\n';
 const lock = '{ "lockfileVersion": 3 }\n';
@@ -33,7 +33,7 @@ test("a folder without package.json has nothing to check", () => {
 
 test("an install without a stamp isn't installed", () => {
   inDir({ "package.json": manifest, "package-lock.json": lock }, (dir) => {
-    assert.match(checkInstall(dir) ?? "", /aren't installed/u);
+    assert.equal(checkInstall(dir), t("notInstalled"));
   });
 });
 
@@ -56,7 +56,7 @@ test("a change to package.json or the lock file after the install is a problem",
     inDir({ "package.json": manifest, "package-lock.json": lock }, (dir) => {
       writeStamp(dir);
       writeFileSync(join(dir, name), content);
-      assert.match(checkInstall(dir) ?? "", /out of date/u);
+      assert.equal(checkInstall(dir), t("outOfDate"));
     });
   }
 });
@@ -65,6 +65,6 @@ test("a lock file that appears after the install is a problem", () => {
   inDir({ "package.json": manifest }, (dir) => {
     writeStamp(dir);
     writeFileSync(join(dir, "package-lock.json"), lock);
-    assert.match(checkInstall(dir) ?? "", /out of date/u);
+    assert.equal(checkInstall(dir), t("outOfDate"));
   });
 });

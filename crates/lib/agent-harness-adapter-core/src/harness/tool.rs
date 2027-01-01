@@ -13,9 +13,7 @@ use crate::{
     integration::Integration,
 };
 
-// sokf:begin scope
 /// Where a harness integration is installed.
-// sokf-implements: KIT-21_AC-1
 #[cfg_attr(feature = "schemars", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -31,7 +29,6 @@ pub enum Scope {
     /// `.claude/settings.local.json`, under the project's root.
     Local,
 }
-// sokf:end scope
 
 impl Scope {
     /// The scope's name, as `--scope` takes it.
@@ -76,10 +73,8 @@ pub(crate) fn is_tool_name(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))
 }
 
-// sokf:begin tool
 /// A CLI that plugs into agent harnesses. [`install`](crate::harness::install)
 /// and [`status`](crate::harness::status) are generic over it.
-// sokf-implements: KIT-1_AC-1
 pub trait Tool {
     /// The tool's name, such as `mytool`, which its harness markers contain:
     /// `<!-- mytool:harness -->` and `<!-- /mytool:harness -->`, with the
@@ -112,17 +107,14 @@ pub trait Tool {
         format!("# Written by {} harness install. Do not edit.", self.name())
     }
 }
-// sokf:end tool
 
 /// The root from [`Tool::root`], as a run uses it: for a path with a `..`, the
 /// directory to which the path leads.
-// sokf-implements: KIT-15_AC-9
 pub(crate) fn root_of<T: Tool + ?Sized>(tool: &T, scope: Scope) -> Result<PathBuf> {
     tool.root(scope).map(|root| resolve_parents(&root))
 }
 
 /// The path from [`Tool::record_path`], with a `..` resolved as in [`root_of`].
-// sokf-implements: KIT-15_AC-9
 pub(crate) fn record_of<T: Tool + ?Sized>(tool: &T, scope: Scope) -> Result<PathBuf> {
     tool.record_path(scope).map(|path| resolve_parents(&path))
 }

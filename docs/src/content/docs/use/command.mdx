@@ -42,6 +42,8 @@ See [the hook contract](/agent-harness-adapter/reference/hook-contract/).
 agent-harness-adapter install   [--manifest <file>] [--harness <ids|all>] [--scope project|user|local] [--root <dir>] [--name <name>] [--force <part|all>]... [--migrate] [--allow-dirty] [--json]
 agent-harness-adapter uninstall [--manifest <file>] [--harness <ids|all>] [--scope ..] [--root <dir>] [--force] [--json]
 agent-harness-adapter status    [--manifest <file>] [--harness <ids|all>] [--scope ..] [--root <dir>] [--json]
+agent-harness-adapter disable   <part>... [--manifest <file>] [--harness <ids|all>] [--scope ..] [--root <dir>] [--json]
+agent-harness-adapter enable    <part>... [--manifest <file>] [--harness <ids|all>] [--scope ..] [--root <dir>] [--json]
 agent-harness-adapter diff      [--manifest <file>] [--harness <ids|all>] [--scope ..] [--root <dir>]
 agent-harness-adapter hook [--tool <name>] [--tools <kind>] <harness> <event> [--background] -- <command> [args..]
 agent-harness-adapter hook --hooks <path> <harness> <event> [--background <n> | --wake <n>]
@@ -60,6 +62,11 @@ agent-harness-adapter schema <manifest|hooks|hook-input|hook-answer|result>
   the harnesses are those of `--harness`, else the ones installed before.
 - `uninstall` without `--harness` removes the setup from every harness, and keeps
   the list.
+- `disable` [turns parts off](/agent-harness-adapter/write-once/scopes/#turn-a-part-off-and-on)
+  in the harnesses of `--harness`, else in every installed one, and `enable` turns
+  them on again. Both write the change to `.<name>/config.toml`, and then install
+  into each of these harnesses that already has the setup. If the install fails,
+  the file keeps the change, and a note gives the command that applies it.
 - `--force <part>` with `--harness` overwrites the part in those harnesses only.
 - Harness ids: `claude`, `codex`, `factory`, `gemini`, `copilot`, `cursor`,
   `pi`, `opencode`, `kilo`, `qwen`, `devin`, `agents`; `all` is every one with

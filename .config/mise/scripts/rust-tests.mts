@@ -1,31 +1,30 @@
-// Runs one tier of the Rust tests of the workspace with nextest. The fast tier runs the
-// tests that aren't ignored, and the slow, the CI, and the local tiers each run the
-// ignored tests of their tier. The slow, the CI, and the local tiers pass where the
-// workspace has no test of the tier.
-//
-// The tests build with every feature, so that a test behind a feature that isn't a
-// default runs in every run. A crate that sets `[package.metadata.coverage] skip =
-// true` in its Cargo.toml, such as a binding tested by another language, builds with
-// its default features instead, in a separate run, because its features needn't all be
-// on together.
-//
-// With the variable TEST_COVERAGE set, as `mise run test --coverage` sets it, the same
-// tests run through cargo-llvm-cov, on a build that counts lines, with the locked
-// dependencies. The counts stay in cargo's build output for rust-coverage-report.mts.
-// The value `start` removes the counts of an earlier run first. The tests of a skipped
-// crate run as they do without the variable, because no report counts their lines.
-//
-// A pack that runs a service, such as a database, sets a variable
-// RUST_TESTS_SERVICE_<NAME> to the nextest filter of the tests that need the service.
-// In CI on macOS and Windows, where CI runs no service, every tier leaves out those
-// tests, and says so. Everywhere else, they run with the other tests of their tier.
+// Runs one tier of the workspace's Rust tests with nextest.
 //
 // Usage: rust-tests.mts fast|slow|ci|local
+//
+// - The tests build with every feature, so that a test behind a feature that isn't a default
+//   runs in every run. A crate that sets `[package.metadata.coverage] skip = true` in its
+//   Cargo.toml, such as a binding tested by another language, builds with its default
+//   features in a separate run, because its features needn't all be on together.
+// - With TEST_COVERAGE set, the tests run through cargo-llvm-cov, and the counts stay in
+//   cargo's build output for rust-coverage-report.mts.
+// - A pack that runs a service, such as a database, sets RUST_TESTS_SERVICE_<NAME> to the
+//   nextest filter of the tests that need the service. In CI on macOS and Windows, where no
+//   service runs, every tier leaves out those tests.
 
 import { spawnSync } from "node:child_process";
 import process from "node:process";
 import { isRecord, type Package, workspacePackages } from "./lib/cargo-metadata.mts";
-import { inCi } from "./run-tests.mts";
+import { catalogue } from "./lib/catalogue.mts";
+import { inCi } from "./test-tiers/run-tests.mts";
+
+export const t = catalogue({
+  usage: "usage: rust-tests.mts fast|slow|ci|local",
+  leftOut:
+    "test:{{tier}}:rust: left out the tests of {{variable}}, {{filter}}, because CI runs no service on {{platform}}. CI runs these tests on Linux.",
+  cleanFailed: "cargo llvm-cov clean failed",
+  cargoNotStarted: "cargo failed to start: {{reason}}",
+});
 
 type Env = Record<string, string | undefined>;
 
@@ -41,7 +40,7 @@ export function parseTier(args: string[]): Tier {
     args.length !== 1 ||
     (tier !== "fast" && tier !== "slow" && tier !== "ci" && tier !== "local")
   ) {
-    throw new RangeError("usage: rust-tests.mts fast|slow|ci|local");
+    throw new RangeError(t("usage"));
   }
   return tier;
 }
@@ -95,8 +94,6 @@ function serviceless(platform: NodeJS.Platform): string | undefined {
   return platform === "darwin" ? "macOS" : platform === "win32" ? "Windows" : undefined;
 }
 
-// sokf-implements: six5536/rust:#rust-1_ac-5
-// sokf-implements: six5536/rust:#rust-1_ac-7
 // The filters of the tests that the tiers leave out in the environment `env` on the
 // platform `platform`: each service's filter in CI on macOS and Windows, and none
 // elsewhere, because a developer can run a service on a Mac outside the dev container.
@@ -104,7 +101,6 @@ export function leftOutFilters(env: Env, platform: NodeJS.Platform): ServiceFilt
   return inCi(env) && serviceless(platform) !== undefined ? serviceFilters(env) : [];
 }
 
-// sokf-implements: six5536/rust:#rust-1_ac-6
 // The line printed for each filter of `leftOut` by the tier `tier` on the platform
 // `platform`.
 export function leftOutLines(
@@ -113,9 +109,8 @@ export function leftOutLines(
   platform: NodeJS.Platform,
 ): string[] {
   const name = serviceless(platform) ?? platform;
-  return leftOut.map(
-    ({ variable, filter }) =>
-      `test:${tier}:rust: left out the tests of ${variable}, ${filter}, because CI runs no service on ${name}; CI on Linux runs them.`,
+  return leftOut.map(({ variable, filter }) =>
+    t("leftOut", { tier, variable, filter, platform: name }),
   );
 }
 
@@ -126,10 +121,6 @@ function exclusion(leftOut: ServiceFilter[]): string | undefined {
     : `not (${leftOut.map(({ filter }) => `(${filter})`).join(" or ")})`;
 }
 
-// sokf-implements: six5536/rust:#rust-1_ac-1
-// sokf-implements: six5536/rust:#rust-1_ac-2
-// sokf-implements: six5536/rust:#rust-1_ac-3
-// sokf-implements: six5536/rust:#rust-1_ac-5
 // The arguments of nextest that select the tests of the tier `tier`, without the tests
 // of `leftOut`. The default filter of .config/nextest.toml keeps the CI and the local
 // tiers out of the fast and the slow tiers, and nextest combines it with an `-E` filter
@@ -137,14 +128,13 @@ function exclusion(leftOut: ServiceFilter[]): string | undefined {
 // and each selects the module of its tier instead. The filter of the CI tier leaves out
 // the tests of the local tier, so a test in both modules runs only in the local tier.
 // The expression that leaves out the tests of `leftOut` joins a tier's own filter with
-// `and`, because nextest takes the union of several `-E` filters. The fast tier then
-// passes without a test too, because a workspace whose tests all need a service has none
-// left.
+// `and`, because nextest takes the union of several `-E` filters. Every tier passes
+// without a test, because a new crate, or a crate of types alone, has none.
 export function selectArgs(tier: Tier, leftOut: ServiceFilter[] = []): string[] {
   const without = exclusion(leftOut);
   const own = without === undefined ? [] : ["-E", without];
   if (tier === "fast") {
-    return without === undefined ? [] : ["--no-tests=pass", ...own];
+    return ["--no-tests=pass", ...own];
   }
   if (tier === "slow") {
     return [...ignored, ...own];
@@ -161,7 +151,6 @@ export function selectArgs(tier: Tier, leftOut: ServiceFilter[] = []): string[] 
   ];
 }
 
-// sokf-implements: six5536/rust:#rust-2_ac-1
 // The arguments of cargo that select the measured crates of the workspace, without the
 // crates of `skipped`, with every feature.
 function measuredArgs(skipped: string[]): string[] {
@@ -174,18 +163,19 @@ export function plainArgs(tier: Tier, skipped: string[], leftOut: ServiceFilter[
   return ["nextest", "run", ...measuredArgs(skipped), ...selectArgs(tier, leftOut)];
 }
 
-// sokf-implements: six5536/rust:#rust-2_ac-2
 // The arguments of cargo that run the tier `tier` of the crates of `skipped`, with
-// their default features, without the tests of `leftOut`. The run passes without a
-// test, because the measured crates can contain every test of the tier.
+// their default features, without the tests of `leftOut`.
 export function skippedArgs(
   tier: Tier,
   skipped: string[],
   leftOut: ServiceFilter[] = [],
 ): string[] {
-  const select = selectArgs(tier, leftOut);
-  const empty = select.includes("--no-tests=pass") ? [] : ["--no-tests=pass"];
-  return ["nextest", "run", ...skipped.flatMap((name) => ["-p", name]), ...select, ...empty];
+  return [
+    "nextest",
+    "run",
+    ...skipped.flatMap((name) => ["-p", name]),
+    ...selectArgs(tier, leftOut),
+  ];
 }
 
 // The arguments of cargo that run the tier `tier` of the measured crates on the build of
@@ -248,7 +238,7 @@ export function runTier(run: Run): number {
     const status = cargo(args);
     if (status !== 0) {
       if (args.includes("clean")) {
-        run.error("cargo llvm-cov clean failed");
+        run.error(t("cleanFailed"));
       }
       return status ?? 1;
     }
@@ -260,7 +250,7 @@ export function runTier(run: Run): number {
 function spawnCargo(args: string[]): number | null {
   const result = spawnSync("cargo", args, { stdio: "inherit" });
   if (result.error !== undefined) {
-    console.error(`cargo failed to start: ${result.error.message}`);
+    console.error(t("cargoNotStarted", { reason: result.error.message }));
   }
   return result.status;
 }

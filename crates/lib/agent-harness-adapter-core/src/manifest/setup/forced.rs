@@ -16,7 +16,6 @@ impl Setup {
     ///
     /// As for [`plan_uninstall`](Setup::plan_uninstall), and each refusal of
     /// the uninstall.
-    // sokf-implements: KIT-22_AC-29
     pub fn removable(&self, harnesses: &[String]) -> Result<Vec<String>> {
         let mut removable = Vec::new();
         // The result of an uninstall from several harnesses gives the removal of
@@ -43,7 +42,6 @@ impl Setup {
     /// # Errors
     ///
     /// Each refusal of the install.
-    // sokf-implements: KIT-4_AC-17
     pub fn unforceable(&self, change: &Change) -> Result<Vec<(String, String)>> {
         let mut options = self.options(change, &Force::All);
         options.without.clone_from(&change.remove);

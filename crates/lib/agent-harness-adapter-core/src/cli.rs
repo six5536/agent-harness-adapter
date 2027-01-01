@@ -10,8 +10,6 @@ use std::{
 
 use serde::Serialize;
 
-// sokf:begin exit-codes
-// sokf-implements: KIT-14_AC-1
 /// Exit code: no error.
 pub const EXIT_OK: u8 = 0;
 /// Exit code: errors found, such as findings at the error level or a failed
@@ -19,13 +17,11 @@ pub const EXIT_OK: u8 = 0;
 pub const EXIT_ERRORS: u8 = 1;
 /// Exit code: a usage or internal error, reported on standard error.
 pub const EXIT_FAILURE: u8 = 2;
-// sokf:end exit-codes
 
 /// Writes a fully rendered buffer to standard output and flushes it. The
 /// function flushes the buffer itself because the runtime's flush at exit
 /// discards its error. Without this flush, a broken pipe would show only
 /// when the buffer filled during the rendering.
-// sokf-implements: KIT-14_AC-3
 pub fn write_stdout(bytes: &[u8]) -> io::Result<()> {
     write_all(&mut io::stdout().lock(), bytes)
 }
@@ -62,7 +58,6 @@ pub fn is_broken_pipe(error: &(dyn StdError + 'static)) -> bool {
 /// pipe gives [`EXIT_OK`] and no message, as in ripgrep, because the reader
 /// of the output closed the pipe, as `| head` does, and the command didn't
 /// fail.
-// sokf-implements: KIT-14_AC-2
 pub fn exit_code<E: StdError + 'static>(result: Result<u8, E>, stderr: &mut impl Write) -> u8 {
     match result {
         Ok(code) => code,
@@ -85,7 +80,6 @@ mod tests {
     use super::*;
     use crate::Error;
 
-    // sokf-tests: KIT-14_AC-2
     #[test]
     fn broken_pipe_is_the_only_error_treated_as_clean() {
         let epipe = Error::io(
@@ -105,8 +99,7 @@ mod tests {
         assert!(!is_broken_pipe(&Error::Refused("no".into())));
     }
 
-    // sokf-tests: KIT-14_AC-1
-    // sokf-tests: KIT-14_AC-2
+    // sokf-tests: stories-tool-authors#st-6
     #[test]
     fn exit_codes_and_the_error_line() {
         let mut err = Vec::new();
@@ -130,7 +123,6 @@ mod tests {
         assert_eq!(finish::<Error>(Ok(0)), ExitCode::from(0));
     }
 
-    // sokf-tests: KIT-14_AC-3
     #[test]
     fn stdout_helpers() {
         assert!(write_stdout(b"").is_ok());

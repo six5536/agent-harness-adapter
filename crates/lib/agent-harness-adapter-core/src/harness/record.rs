@@ -2,6 +2,13 @@
 //! that the tool wrote, in the text form of `same-same`, and, in separate
 //! tables, where the part is and how to find its entries. The record is a
 //! TOML file, and the tool gives its path and its header line.
+//!
+//! A project commits its record, and the value of an entry can be a secret, so
+//! the record contains only the hash of the value and what finds the entry.
+//!
+//! Version 0.7.1 must still be able to use the record. It keeps a table of a
+//! harness that it doesn't know, but refuses a value that isn't a text and a
+//! third level of tables. Put new data only in the `written:` tables, as texts.
 
 use std::{
     collections::{BTreeMap, BTreeSet, btree_map},
@@ -91,7 +98,6 @@ pub(crate) struct PartCopy {
     /// The files of a file part, by their paths in the part, that a version up
     /// to 0.7.1 might have recorded after the last run of a later version, so
     /// that they can be the user's.
-    // sokf-implements: KIT-7_AC-12
     pub(crate) older: BTreeSet<String>,
     /// The marks: the fingerprint of the content that the library last wrote to
     /// a file of `places`, by the same keys. Only a file that the library
@@ -126,7 +132,6 @@ pub(crate) struct Written {
     /// 0.7.1 then took out of the harness's own table. The record lists them,
     /// but they aren't among [`copies`](Written::copies), because the files at
     /// their paths can be the user's now.
-    // sokf-implements: KIT-7_AC-13
     pub(crate) forgotten: Option<PartCopy>,
 }
 
@@ -267,8 +272,6 @@ impl Written {
     /// `texts` has no list of the files, as in a record of an unreleased build,
     /// every file is in it. The files that only `texts` lists are
     /// [`forgotten`](Written::forgotten).
-    // sokf-implements: KIT-7_AC-12
-    // sokf-implements: KIT-7_AC-13
     fn of(texts: &BTreeMap<String, String>, own: &Recorded) -> Option<Self> {
         let parsed = |key: &str| match texts.get(key) {
             None => Some(None),
@@ -552,8 +555,6 @@ impl Record {
 /// the [`Written`] data of a part when it has a form that this version
 /// doesn't know, or when the harness's own table has no value for the part,
 /// as after an uninstall by 0.7.1.
-// sokf-implements: KIT-7_AC-2
-// sokf-implements: KIT-7_AC-5
 pub(crate) fn read_record(path: &Path, display: &str) -> Result<Record> {
     let Some(text) = read_text(path)? else {
         return Ok(Record::default());
@@ -596,7 +597,6 @@ pub(crate) fn read_record(path: &Path, display: &str) -> Result<Record> {
 
 /// The values of the table `item` of a record, by part, or the value that is
 /// wrong, and why.
-// sokf-implements: KIT-16_AC-2
 fn read_table(
     item: &Item,
 ) -> std::result::Result<BTreeMap<String, Recorded>, (&Item, &'static str)> {
@@ -644,10 +644,6 @@ fn line(out: &mut String, name: &str, value: &str) {
 /// is shared or declined, still has an empty table, which keeps the
 /// installed harness in the set. After the harnesses' tables comes one table
 /// for each part with [`Written`] data.
-// sokf-implements: KIT-19_AC-1
-// sokf-implements: KIT-7_AC-2
-// sokf-implements: KIT-7_AC-3
-// sokf-implements: KIT-7_AC-6
 pub(crate) fn render_record(record: &Record, header: &str) -> String {
     let mut out = format!("{header}\n");
     for (name, parts) in &record.harnesses {

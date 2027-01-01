@@ -1,7 +1,6 @@
 //! The files from which an integration took its texts, for the limit on what
-//! the setup of a project's config copies (`KIT-32_AC-10`), and so that no run
-//! writes a text into its own file (`KIT-17_AC-18`) or deletes the file
-//! (`KIT-22_AC-19`).
+//! the setup of a project's config copies, and so that no run writes a text
+//! into its own file or deletes the file.
 
 use std::path::{Path, PathBuf};
 
@@ -77,7 +76,6 @@ impl TextFile {
 
     /// The files of `skill`, read from the directory `dir`, which the setup
     /// gives as `given`.
-    // sokf-implements: KIT-32_AC-11
     pub(crate) fn of_skill(dir: &Path, skill: &Skill, given: &Given) -> Vec<Self> {
         let below = format!("{}/", skill.name());
         let files = skill.dir_files().into_iter();
@@ -95,7 +93,6 @@ impl TextFile {
     /// of an item. `None` for a file of a source, which the integration lists
     /// itself, and for the manifest and a file of a raw part, which belong to
     /// the tool.
-    // sokf-implements: KIT-22_AC-19
     pub(crate) fn as_source_file(&self) -> Option<SourceFile> {
         let TextOf::Item(item) = &self.of else {
             return None;
@@ -133,7 +130,6 @@ impl TextFile {
 mod tests {
     use super::*;
 
-    // sokf-tests: KIT-32_AC-11
     #[test]
     fn a_text_is_only_in_its_own_files() {
         let of = |copies| {

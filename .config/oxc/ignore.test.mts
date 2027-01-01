@@ -9,7 +9,7 @@ import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { runNpmTool } from "../mise/scripts/lib/npm-tool.mts";
 import { testEnv } from "../mise/scripts/lib/test-env.mts";
-import { extraIgnorePatterns } from "./ignore.mts";
+import { extraIgnorePatterns, t } from "./ignore.mts";
 
 const root = join(import.meta.dirname, "..", "..");
 
@@ -39,7 +39,6 @@ test("without ignore.d/ and the project's list, there are no extra patterns", ()
   });
 });
 
-// sokf-tests: six5536/project-core:#tasks-7_ac-2
 test("the patterns of each .json file in ignore.d/ come in the order of the names, before the project's", () => {
   withFolder((folder) => {
     write(folder, "ignore.d/b-pack.json", '["b/**"]');
@@ -67,7 +66,6 @@ test("an empty ignore.d/ adds no pattern to the project's", () => {
   });
 });
 
-// sokf-tests: six5536/project-core:#tasks-7_ac-3
 test("a file that isn't a JSON list of strings fails with the file's path", () => {
   for (const [path, text] of [
     ["ignore.d/pack.json", '{"patterns": ["a/**"]}'],
@@ -82,22 +80,22 @@ test("a file that isn't a JSON list of strings fails with the file's path", () =
         () => extraIgnorePatterns(folder),
         (error: unknown) =>
           error instanceof Error &&
-          error.message.startsWith(
-            `${join(folder, path)} must contain a JSON list of glob patterns`,
-          ),
+          error.message.startsWith(t("notList", { file: join(folder, path) })),
         `${path}: ${text}`,
       );
     });
   }
 });
 
-// The paths of the project's settings of oxfmt and oxlint, relative to the project's root.
+// The paths, relative to the project's root, of the project's settings of oxfmt and oxlint,
+// and of the module of the message catalogues, imported by ignore.mts.
 const settings = [
   "oxfmt.config.mts",
   "oxlint.config.mts",
   ".config/oxc/oxfmt.base.json",
   ".config/oxc/oxlint.base.json",
   ".config/oxc/ignore.mts",
+  ".config/mise/scripts/lib/catalogue.mts",
 ];
 
 // Runs `body` with a temporary project that has the project's settings of oxfmt and
@@ -131,7 +129,7 @@ function oxlint(folder: string): ReturnType<typeof runNpmTool> {
   });
 }
 
-// sokf-tests: six5536/project-core:#tasks-7_ac-2
+// sokf-tests: six5536/project-core:#st-51
 test("oxfmt and oxlint leave out the files that a pack's file in ignore.d/ lists", () => {
   withProject((folder) => {
     const formatBefore = oxfmt(folder);
@@ -149,14 +147,17 @@ test("oxfmt and oxlint leave out the files that a pack's file in ignore.d/ lists
   });
 });
 
-// sokf-tests: six5536/project-core:#tasks-7_ac-3
 test("oxfmt and oxlint fail with the path of a pack's file that isn't a list", () => {
   withProject((folder) => {
     write(folder, ".config/oxc/ignore.d/pack.json", '{"patterns": ["vendor/**"]}\n');
+    // The path alone doesn't show that oxfmt refused the file, because oxfmt also prints
+    // the path of each file that it finds unformatted.
+    const message = t("notList", { file: join("ignore.d", "pack.json") });
     for (const result of [oxfmt(folder), oxlint(folder)]) {
       assert.equal(result.error, undefined);
       assert.notEqual(result.status, 0);
-      assert.match(`${result.stdout}${result.stderr}`, /ignore\.d[/\\]pack\.json must contain/u);
+      const output = `${result.stdout}${result.stderr}`;
+      assert.ok(output.includes(message), output);
     }
   });
 });

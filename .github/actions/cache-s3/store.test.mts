@@ -7,7 +7,12 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { type Env, type Result, restore, save } from "./cache-s3.mts";
-import { type Call, scratch, store } from "./test-runner.mts";
+import { type Call, keyOf, scratch, store } from "./test-runner.mts";
+import { t } from "./texts.mts";
+
+// The error with which R2 can refuse an upload.
+const refusal =
+  "An error occurred (InvalidPart) when calling the CompleteMultipartUpload operation";
 
 test("every call of the AWS CLI gets the store's keys, checksums only where required, and parts of 64 MB", async () => {
   const envs: { operation: string; env: Env }[] = [];
@@ -46,20 +51,19 @@ function refuse(times: number): (call: Call) => Partial<Result> {
   return (call: Call) => {
     if (call.args[1] === "cp" && !(call.args[2] ?? "").startsWith("s3://") && refused < times) {
       refused += 1;
-      return {
-        status: 1,
-        stderr:
-          "An error occurred (InvalidPart) when calling the CompleteMultipartUpload operation",
-      };
+      return { status: 1, stderr: refusal };
     }
     return store(() => false)(call);
   };
 }
 
 test("an upload that the store refuses is tried again, and warns only after the last try", async () => {
+  const values = { name: "tools", key: keyOf("tools") };
+  const saved = t("saved", { ...values, size: 1000, baseline: 1000 });
+  const failed = t("noWrite", { ...values, reason: refusal });
   for (const [times, last] of [
-    [2, "ci-cache-s3: tools saved"],
-    [3, "::warning::ci-cache-s3: tools couldn't write"],
+    [2, saved],
+    [3, `::warning::${failed}`],
   ] as const) {
     const run = scratch(refuse(times));
     const waits: number[] = [];
@@ -71,8 +75,11 @@ test("an upload that the store refuses is tried again, and warns only after the 
     mkdirSync(join(run.dirs.home, ".tools"), { recursive: true });
     await save(run.context);
     assert.deepEqual(waits, [5000, 15_000]);
-    assert.equal(run.lines.filter((line) => line.includes("tries again")).length, 2);
-    assert.ok(run.lines.at(-1)?.startsWith(last) === true, run.lines.join("\n"));
+    for (const seconds of [5, 15]) {
+      const repeated = t("uploadRepeated", { ...values, seconds, reason: refusal });
+      assert.equal(run.lines.filter((line) => line === repeated).length, 1, repeated);
+    }
+    assert.equal(run.lines.at(-1), last);
   }
 });
 
@@ -92,6 +99,7 @@ test("a restore that couldn't read the key's ETag or time takes no later save fo
   restored = true;
   mkdirSync(join(run.dirs.home, ".tools"), { recursive: true });
   await save(run.context);
-  assert.ok(!run.lines.some((line) => line.includes("saved by another job")), run.lines.join("\n"));
-  assert.ok(run.lines.some((line) => line.startsWith("ci-cache-s3: tools saved")));
+  const values = { name: "tools", key: keyOf("tools") };
+  assert.ok(!run.lines.includes(t("savedElsewhere", values)), run.lines.join("\n"));
+  assert.ok(run.lines.includes(t("saved", { ...values, size: 1000, baseline: 1000 })));
 });

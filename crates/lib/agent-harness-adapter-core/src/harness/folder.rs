@@ -1,7 +1,8 @@
 //! The folders that a user moved with a variable of the environment, such as
-//! `CLAUDE_CONFIG_DIR` (`KIT-29`). A harness gives only default locations.
-//! This module finds the folders in use, and replaces the default folder in
-//! each location with the folder in use.
+//! `CLAUDE_CONFIG_DIR`. A harness gives only default locations. This module
+//! finds the folders in use, and replaces the default folder in each location
+//! with the folder in use, so that no harness repeats this code, and the
+//! locations of a tool's raw parts move too.
 
 use std::{
     ffi::OsString,
@@ -14,7 +15,6 @@ use crate::{
     integration::Item,
 };
 
-// sokf:begin folder-variable
 /// A variable of the environment with which a user moves one of a harness's
 /// folders at the user scope, built with [`FolderVariable::new`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,9 +72,7 @@ impl FolderVariable {
         self
     }
 }
-// sokf:end folder-variable
 
-// sokf:begin folders
 /// One default folder of a harness, moved by a variable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Moved {
@@ -100,7 +98,6 @@ pub(crate) struct Folders {
     main: &'static str,
     moved: Vec<Moved>,
 }
-// sokf:end folders
 
 /// `rel`, a `/`-separated path, under `base`, with the system's separator.
 fn join(base: &Path, rel: &str) -> PathBuf {
@@ -114,7 +111,6 @@ fn join(base: &Path, rel: &str) -> PathBuf {
 /// it is the root, or else the whole path. The function follows no link at
 /// `folder` or below it, so that the text stays the same whatever the folder
 /// contains.
-// sokf-implements: KIT-29_AC-7
 fn shown(root: &Path, folder: &Path, path: &Path) -> String {
     // Without a separator at the end, which would make `is_symlink` follow the
     // link, and which the text must not have.
@@ -134,7 +130,6 @@ impl Folders {
     /// directory for the run, is the home directory of the environment, so
     /// that a run with another home directory, such as a test's, never reads
     /// or writes the user's real settings.
-    // sokf-implements: KIT-29_AC-2
     pub(crate) fn of(harness: &dyn Harness, scope: Scope, home: Option<&Path>) -> Result<Self> {
         let variables = harness.folder_variables();
         let Some(home) = home.filter(|_| !variables.is_empty()) else {
@@ -151,10 +146,6 @@ impl Folders {
     /// isn't empty counts. If that variable gives the default folder itself
     /// as an absolute path, the folder doesn't move. At the user scope,
     /// refuses a value that isn't an absolute path or isn't valid UTF-8.
-    // sokf-implements: KIT-29_AC-1
-    // sokf-implements: KIT-29_AC-3
-    // sokf-implements: KIT-29_AC-5
-    // sokf-implements: KIT-29_AC-13
     fn resolve(
         variables: &[FolderVariable],
         scope: Scope,
@@ -175,7 +166,6 @@ impl Folders {
             };
             settled.push(v.folder);
             let value = Path::new(&value);
-            // sokf-implements: HAR-18_AC-2
             let given = match value.strip_prefix("~") {
                 Ok(rest) if v.expands_tilde => home.join(rest),
                 _ => value.to_path_buf(),
@@ -184,7 +174,6 @@ impl Folders {
             // the folder that it gives depends on the directory where the
             // harness starts.
             let absolute = given.is_absolute();
-            // sokf-implements: KIT-15_AC-9
             let given = if absolute {
                 fs::resolve_parents(&given)
             } else {
@@ -304,7 +293,6 @@ impl Folders {
     /// folder in use is the default one when only another folder moves, as
     /// Copilot's skills do when `COPILOT_HOME` gives `~/.copilot`. When no
     /// folder moves, the table's name is `id`.
-    // sokf-implements: KIT-29_AC-8
     pub(crate) fn table<'a>(
         &self,
         scope: Scope,
@@ -366,7 +354,6 @@ impl Folders {
     /// The warning for an install of the harness `id` in a moved folder
     /// while `record` lists it in its global folder too, when the harness
     /// might load both.
-    // sokf-implements: KIT-29_AC-11
     pub(super) fn both(&self, root: &Path, id: &str, record: &Record) -> Option<String> {
         let main = self.moved.iter().find(|m| m.folder == self.main)?;
         let (variable, global) = main.global.as_ref()?;
@@ -404,7 +391,6 @@ fn folder_of<'a>(table: &'a str, id: &str) -> Option<&'a str> {
 /// The path of the folder that [`folder_of`] gives for `table`. The function
 /// resolves a `..` in the path, because an earlier version recorded the folder
 /// as the variable gave it.
-// sokf-implements: KIT-29_AC-8
 fn recorded_folder(root: &Path, table: &str, id: &str) -> Option<PathBuf> {
     folder_of(table, id).map(|folder| fs::resolve_parents(&root.join(folder)))
 }
@@ -450,7 +436,6 @@ pub(crate) fn installed_in<'a>(
 
 /// The locations from which `harness` loads `item` at `cx`, in the folders
 /// in use.
-// sokf-implements: KIT-29_AC-1
 pub(super) fn reads(harness: &dyn Harness, item: Item, cx: &Context) -> Result<Reads> {
     let mut reads = harness.reads(item, cx)?;
     // Two default locations can move to the same location, which the harness
@@ -468,7 +453,6 @@ pub(super) fn reads(harness: &dyn Harness, item: Item, cx: &Context) -> Result<R
     Ok(reads)
 }
 
-// sokf:begin user-folder
 /// The folder of `harness` at the user scope, in the home directory `home`:
 /// its default folder ([`Harness::default_user_folder`]), or the folder to
 /// which the user moved it with a variable
@@ -482,8 +466,6 @@ pub(super) fn reads(harness: &dyn Harness, item: Item, cx: &Context) -> Result<R
 ///
 /// [`Error::RelativeFolder`] when the variable's value isn't an absolute
 /// path, and [`Error::Refused`] when the value isn't valid UTF-8.
-// sokf-implements: KIT-15_AC-9
-// sokf-implements: KIT-29_AC-12
 pub fn user_folder(harness: &dyn Harness, home: &Path) -> Result<Option<PathBuf>> {
     let Some(folder) = harness.default_user_folder() else {
         return Ok(None);
@@ -491,7 +473,6 @@ pub fn user_folder(harness: &dyn Harness, home: &Path) -> Result<Option<PathBuf>
     let home = fs::resolve_parents(home);
     Ok(Folders::of(harness, Scope::User, Some(&home))?.path(&home, folder))
 }
-// sokf:end user-folder
 
 #[cfg(test)]
 mod tests;

@@ -59,7 +59,7 @@ The adapter changes only its own content:
 
 - In an instructions file such as `CLAUDE.md`, a _region_ between markers,
   `<!-- agents:harness -->` … `<!-- /agents:harness -->`. Your text around
-  the region stays.
+  the region stays, and so does an example of these markers in fenced code.
 - In a settings file such as `.claude/settings.json`, its own entries. Your
   settings and hooks stay, and so do your comments. The adapter deletes a
   comment only when it replaces or removes one of its own entries, and the
@@ -205,8 +205,9 @@ by its text. When `install` updates a part, it writes the part in the
 adapter's own layout, and in a settings file it writes only its own entries,
 so your formatter has to format the part again once.
 
-You list the parts that you turn off in `.agents/config.toml`. No command
-writes this file.
+The file `.agents/config.toml` lists the parts that you turn off. The commands
+`disable` and `enable` change the list, and you can also
+[edit it by hand](/agent-harness-adapter/write-once/scopes/#turn-a-part-off-and-on).
 
 ## Hooks
 

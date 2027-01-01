@@ -22,6 +22,9 @@ serde_json.workspace = true
 toml_edit.workspace = true
 schemars = { workspace = true, optional = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix.workspace = true
+
 [features]
 # Derives `JsonSchema` for the serialised result types, for tools that publish a
 # schema of their JSON output.

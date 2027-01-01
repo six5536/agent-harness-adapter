@@ -32,7 +32,6 @@ const ID: &str = "devin";
 
 /// Devin's name for `event`, which is Claude Code's name for it, or `None`
 /// for the pre compact event, because Devin has no event before compaction.
-// sokf-implements: HAR-11_AC-3
 fn event_name(event: Event) -> Option<&'static str> {
     Some(match event {
         Event::SessionStart => "SessionStart",
@@ -109,9 +108,8 @@ fn location(item: Item, cx: &Context) -> Option<&'static str> {
     })
 }
 
-/// Claude Code's name for a Devin tool (`HAR-15_AC-2`), or `None` for a tool
-/// with no Claude Code name.
-// sokf-implements: HAR-15_AC-2
+/// Claude Code's name for a Devin tool, or `None` for a tool with no Claude
+/// Code name.
 fn claude_name(name: &str) -> Option<&'static str> {
     match name {
         "exec" => Some("Bash"),
@@ -132,7 +130,6 @@ impl Harness for Devin {
 
     /// Every event except the pre compact event, because Devin has no event
     /// before compaction.
-    // sokf-implements: HAR-11_AC-3
     fn hook_events(&self) -> &[Event] {
         &[
             Event::SessionStart,
@@ -144,7 +141,6 @@ impl Harness for Devin {
         ]
     }
 
-    // sokf-implements: HAR-15_AC-1
     fn program(&self) -> Option<&str> {
         Some("devin")
     }
@@ -153,7 +149,6 @@ impl Harness for Devin {
         claude_names::named(call, claude_name(&call.name))
     }
 
-    // sokf-implements: HAR-11_AC-1
     fn scopes(&self) -> &[Scope] {
         &[Scope::Project, Scope::User]
     }
@@ -162,20 +157,14 @@ impl Harness for Devin {
         true
     }
 
-    // sokf-implements: HAR-18_AC-5
     fn default_user_folder(&self) -> Option<&str> {
         Some(".config/devin")
     }
 
-    // sokf-implements: HAR-16_AC-2
     fn used(&self, cx: &Context) -> bool {
         crate::common::used::used(cx, &[".devin"], &[".config/devin"])
     }
 
-    // sokf-implements: HAR-11_AC-2
-    // sokf-implements: HAR-11_AC-6
-    // sokf-implements: HAR-11_AC-7
-    // sokf-implements: HAR-11_AC-8
     fn render(&self, integration: &Integration, cx: &Context) -> Result<Vec<Part>> {
         let mut out = Vec::new();
         for item in integration.items() {
@@ -249,7 +238,6 @@ impl Harness for Devin {
         })
     }
 
-    // sokf-implements: HAR-11_AC-4
     fn parse_hook(&self, event: Event, text: &str) -> serde_json::Result<HookInput> {
         let mut input = protocol::parse(ID, event, text, tool_kind, "last_assistant_message")?;
         // Devin sends no working directory, but it sets the environment
@@ -260,7 +248,6 @@ impl Harness for Devin {
         Ok(input)
     }
 
-    // sokf-implements: HAR-11_AC-5
     fn answer(&self, event: Event, answer: &Answer) -> Result<Output> {
         Ok(match (answer, event) {
             (Answer::Allow { stderr }, _) => Output::json(json!({})).stderr(stderr.clone()),
@@ -281,7 +268,6 @@ impl Harness for Devin {
         })
     }
 
-    // sokf-implements: HAR-11_AC-9
     fn notes(&self, cx: &Context, parts: &[PartResult]) -> Vec<String> {
         let mut out = Vec::new();
         if !parts.iter().any(PartResult::changed) {

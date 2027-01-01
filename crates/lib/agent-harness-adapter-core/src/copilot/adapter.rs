@@ -19,6 +19,7 @@ use crate::{
     harness::{Context, FolderVariable, Harness, MergeOp, Part, PartResult, Reads, Scope, finds},
     hook::{Answer, Event, HookInput, Output, ToolCall, ToolKind, claude_names},
     integration::{Hook, Integration, Item, McpServer},
+    jsonc,
 };
 
 /// GitHub Copilot (`copilot`).
@@ -29,7 +30,6 @@ const ID: &str = "copilot";
 const LOCAL: &str = ".github/copilot/settings.local.json";
 
 /// Copilot's name for `event`.
-// sokf-implements: HAR-5_AC-3
 fn event_name(event: Event) -> Option<&'static str> {
     Some(match event {
         Event::SessionStart => "sessionStart",
@@ -140,7 +140,6 @@ fn location(item: Item, cx: &Context) -> Option<&'static str> {
 /// The agents as `<name>.agent.md` files under `dir`. Copilot loads
 /// `<name>.md` too, and takes the agent's id from the file's name, so an agent
 /// that Copilot finds in the source through a link gets no second file.
-// sokf-implements: HAR-5_AC-6
 fn agents(dir: &str, integration: &Integration, cx: &Context) -> Part {
     let mut files = Vec::new();
     for agent in integration.agents() {
@@ -154,9 +153,8 @@ fn agents(dir: &str, integration: &Integration, cx: &Context) -> Part {
     Part::files(Item::Agents.as_str(), dir, files)
 }
 
-/// Claude Code's name for a Copilot tool (`HAR-15_AC-2`), or `None` for a
-/// tool with no Claude Code name.
-// sokf-implements: HAR-15_AC-2
+/// Claude Code's name for a Copilot tool, or `None` for a tool with no Claude
+/// Code name.
 fn claude_name(name: &str) -> Option<&'static str> {
     match name {
         "bash" | "powershell" | "shell" => Some("Bash"),
@@ -174,7 +172,6 @@ impl Harness for Copilot {
         ID
     }
 
-    // sokf-implements: HAR-15_AC-1
     fn program(&self) -> Option<&str> {
         Some("copilot")
     }
@@ -183,19 +180,16 @@ impl Harness for Copilot {
         claude_names::named(call, claude_name(&call.name))
     }
 
-    // sokf-implements: HAR-5_AC-1
     fn scopes(&self) -> &[Scope] {
         &[Scope::Project, Scope::User, Scope::Local]
     }
 
-    // sokf-implements: HAR-18_AC-5
     fn default_user_folder(&self) -> Option<&str> {
         Some(".copilot")
     }
 
     /// With `COPILOT_HOME` set, Copilot loads the user's skills from
     /// `skills` in that folder, and no longer from `~/.agents/skills`.
-    // sokf-implements: HAR-18_AC-1
     fn folder_variables(&self) -> &[FolderVariable] {
         const {
             &[
@@ -205,7 +199,6 @@ impl Harness for Copilot {
         }
     }
 
-    // sokf-implements: HAR-16_AC-2
     fn used(&self, cx: &Context) -> bool {
         crate::common::used::used(
             cx,
@@ -214,10 +207,6 @@ impl Harness for Copilot {
         )
     }
 
-    // sokf-implements: HAR-5_AC-2
-    // sokf-implements: HAR-5_AC-6
-    // sokf-implements: HAR-5_AC-7
-    // sokf-implements: HAR-5_AC-8
     fn render(&self, integration: &Integration, cx: &Context) -> Result<Vec<Part>> {
         let mut out = Vec::new();
         for item in integration.items() {
@@ -245,7 +234,6 @@ impl Harness for Copilot {
         Ok(out)
     }
 
-    // sokf-implements: HAR-5_AC-9
     fn reads(&self, item: Item, cx: &Context) -> Result<Reads> {
         let own = Reads::always(location(item, cx));
         Ok(match (item, cx.scope) {
@@ -258,13 +246,14 @@ impl Harness for Copilot {
             (Item::Skills, Scope::User) => {
                 Reads::always([".agents/skills", ".copilot/skills"]).maybe([".claude/skills"])
             }
+            // Copilot in VS Code might run Claude Code's hooks, through its
+            // setting `chat.useClaudeHooks`.
             (Item::Hooks, Scope::Project) => own.maybe([".claude/settings.json"]),
             (Item::Agents, Scope::Project) => own.maybe([".claude/agents"]),
             _ => own,
         })
     }
 
-    // sokf-implements: HAR-5_AC-4
     fn parse_hook(&self, event: Event, text: &str) -> serde_json::Result<HookInput> {
         // VS Code sends the fields with Claude Code's names. The CLI and the
         // cloud agent send fields in camelCase.
@@ -276,9 +265,17 @@ impl Harness for Copilot {
         }
         if let Some(name) = text("toolName") {
             let args = match raw.get("toolArgs") {
-                Some(Value::String(s)) => {
-                    serde_json::from_str(s).unwrap_or_else(|_| Value::String(s.clone()))
-                }
+                Some(Value::String(s)) => protocol::json(s).unwrap_or_else(|e| {
+                    // A tool of another kind, such as `apply_patch`, can get
+                    // plain text. A hook can't check any other arguments that
+                    // don't parse.
+                    if tool_kind(&name) != ToolKind::Other
+                        || jsonc::without_mark(s).trim_start().starts_with('{')
+                    {
+                        input.parse_error = Some(format!("`toolArgs`: {e}"));
+                    }
+                    Value::String(s.clone())
+                }),
                 Some(v) => v.clone(),
                 None => Value::Null,
             };
@@ -290,8 +287,6 @@ impl Harness for Copilot {
         Ok(input)
     }
 
-    // sokf-implements: HAR-5_AC-5
-    // sokf-implements: HAR-5_AC-10
     fn notes(&self, cx: &Context, parts: &[PartResult]) -> Vec<String> {
         let hooks = parts.iter().any(|p| p.part == "hooks" && p.wrote());
         if hooks && cx.scope != Scope::User {
@@ -352,13 +347,7 @@ mod tests {
             .collect()
     }
 
-    // sokf-tests: HAR-5_AC-1
-    // sokf-tests: HAR-5_AC-2
-    // sokf-tests: HAR-5_AC-3
-    // sokf-tests: HAR-5_AC-6
-    // sokf-tests: HAR-5_AC-7
-    // sokf-tests: HAR-5_AC-8
-    // sokf-tests: HAR-5_AC-9
+    // sokf-tests: stories-tool-authors#st-15
     #[test]
     fn renders_every_item_per_scope() {
         assert_eq!(
@@ -429,7 +418,6 @@ mod tests {
         assert_eq!(Copilot.scopes().len(), 3);
     }
 
-    // sokf-tests: HAR-5_AC-4
     #[test]
     fn input_in_either_casing() {
         let i = Copilot
@@ -459,6 +447,7 @@ mod tests {
             )
             .unwrap();
         assert_eq!(i.tool.unwrap().input, json!("not json"));
+        assert!(i.parse_error.is_some());
         let i = Copilot
             .parse_hook(
                 Event::Stop,
@@ -471,8 +460,6 @@ mod tests {
         assert_eq!(tool_kind("mcp_x"), ToolKind::Mcp);
     }
 
-    // sokf-tests: HAR-5_AC-5
-    // sokf-tests: HAR-5_AC-10
     #[test]
     fn notes_say_hooks_need_a_trusted_folder() {
         let part = |action| PartResult {

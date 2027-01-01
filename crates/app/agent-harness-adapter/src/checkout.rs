@@ -1,5 +1,7 @@
 //! The git checkout that contains a folder, read from git's own files, because
-//! a dispatch reads it at every hook and must also work without git.
+//! a dispatch reads it at every hook and must also work without git. Nothing
+//! here checks who owns a `.git`, because the result only compares the session's
+//! folder with that of a plugin that the agent has already run.
 
 use std::path::{Path, PathBuf};
 
@@ -51,7 +53,6 @@ pub(crate) fn differ(a: &Path, b: &Path) -> bool {
 mod tests {
     use super::*;
 
-    // sokf-tests: AHA-10_AC-13
     #[test]
     fn only_a_linked_worktree_is_another_checkout_of_the_repository() {
         let base = std::env::temp_dir().join(format!("aha-checkout-{}", std::process::id()));

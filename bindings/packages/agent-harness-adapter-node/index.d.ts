@@ -186,6 +186,11 @@ export interface HookInput {
   agent_id?: string;
   /** At `subagent-start` and `subagent-stop`, the sub-agent's type, such as "Explore". */
   agent_type?: string;
+  /**
+   * Why the harness's input, or the part of it with the tool call's arguments,
+   * doesn't parse, when it doesn't. The other fields then lack what didn't parse.
+   */
+  parse_error?: string;
   [key: string]: unknown;
 }
 
@@ -251,7 +256,9 @@ export function edits(manifest: Manifest, harnesses?: string[], options?: Option
  * Write `text` as the project's own: plain text right after the tool's block,
  * one time in each file of an installed harness's instructions. When no file
  * contains the block, write the text in `AGENTS.md` at project scope, and throw
- * at any other scope. A file that already has the text there isn't written.
+ * at any other scope. A file that already has the text there isn't written. A
+ * `text` that isn't valid Unicode, such as one with half of a surrogate pair,
+ * throws an error, and no file changes.
  */
 export function keepInstructions(manifest: Manifest, text: string, options?: Options): Kept;
 /**
@@ -266,7 +273,9 @@ export function follow(tool: string, options?: FollowOptions | null): Outcome;
 /**
  * The hook contract's input (Claude Code's) for the text `harness` sent at
  * `event`. A `text` that doesn't parse gives an input with only
- * `hook_event_name` and `harness`.
+ * `hook_event_name`, `harness`, and the cause as `parse_error`. A hook that
+ * denies anything must then deny too, as {@link runHook} does, because it can't
+ * check the tool call.
  */
 export function parseHook(
   harness: string,
@@ -291,7 +300,8 @@ export interface HookIo {
 /**
  * Be a hook command: read the harness's input on stdin, call `decide` with
  * Claude Code's input, write its answer (`null` allows) in the harness's form,
- * and resolve to the exit code. `io` gives the streams (default: `process`).
+ * and resolve to the exit code. At an event that a hook can deny, an input that
+ * doesn't parse is denied without a call of `decide`. `io` gives the streams (default: `process`).
  */
 export function runHook(
   harness: string,

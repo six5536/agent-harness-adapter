@@ -111,6 +111,9 @@ pub(super) fn pieces(
             } else {
                 look(run, copy, &path, &doc, &mut piece)
             };
+            if piece.fate == Fate::Unread && !m.declines(name) {
+                piece.fate = Fate::Changed;
+            }
             if piece.fate == Fate::Changed && is_vouched_for(run, &piece, has_places, &resolved) {
                 piece.fate = Fate::Clean;
             }
@@ -118,7 +121,6 @@ pub(super) fn pieces(
             // file already had the text that the version would write. So an
             // unforced run removes such a file only when the source still has
             // an agent with the same text.
-            // sokf-implements: KIT-30_AC-20
             if piece.fate == Fate::Clean
                 && now.unread_agents.contains(&resolved)
                 && !run.repeats_an_agent(&piece.found)
@@ -133,7 +135,6 @@ pub(super) fn pieces(
     if written.is_some_and(|w| w.forgotten.as_ref() == Some(copy)) {
         out.retain(|p| matches!(p.fate, Fate::Clean | Fate::Old | Fate::Outside(_)));
     }
-    // sokf-implements: KIT-22_AC-10
     let changed: Vec<What> = out
         .iter()
         .filter(|p| p.fate == Fate::Changed)
@@ -176,7 +177,7 @@ fn limit_of(
     piece: (&PartCopy, &What),
     (path, place): (&Path, &PathBuf),
 ) -> Option<Limit> {
-    if !is_inside(run, m, now, piece, place) {
+    if !is_inside(run, m, now, piece, place) && !is_declined_place(run, m, name, place) {
         return Some(Limit::Folders);
     }
     let limit = run.limit_at(path, place);
@@ -190,9 +191,6 @@ impl Run {
     /// scope, where the record is the user's own, and in each file of the
     /// project's repository except, at the project scope, one for the user's own
     /// local settings ([`is_local`]).
-    // sokf-implements: KIT-30_AC-34
-    // sokf-implements: KIT-30_AC-38
-    // sokf-implements: KIT-30_AC-39
     pub(in crate::harness) fn limit_at(&self, path: &Path, place: &Path) -> Option<Limit> {
         let is_inside = place.starts_with(real(&self.cx.root))
             || self.limit().is_none_or(|b| b.contains(place));
@@ -208,7 +206,6 @@ impl Run {
     /// Why the file `rel` of the file part `name` at `location` can be the user's
     /// own, whatever the record lists ([`Run::limit_at`]). The name of a file in
     /// the folder of an item is no such reason ([`is_in_folder`]).
-    // sokf-implements: KIT-30_AC-39
     pub(in crate::harness) fn limit_of_file(
         &self,
         name: &str,
@@ -236,7 +233,6 @@ fn is_in_folder(run: &Run, location: &str, rel: &str, place: &Path) -> bool {
 /// as `settings.local.json`, even when only `path`, or a link to which `path`
 /// leads, has such a name. A record can give the local file of any agent in any
 /// directory, so a list of locations would leave some out.
-// sokf-implements: KIT-30_AC-35
 fn is_local(path: &Path, place: &Path) -> bool {
     let has_name = |path: &Path| {
         // Some file systems ignore the case of a name.
@@ -253,7 +249,6 @@ fn is_local(path: &Path, place: &Path) -> bool {
 /// agent has no settings there, so the name of the file says nothing. `false`
 /// when a symbolic link below the root is on the way to the file, because the
 /// link can lead out of the folder.
-// sokf-implements: KIT-30_AC-35
 fn is_in_the_items_folder(
     run: &Run,
     m: &Member,
@@ -268,6 +263,15 @@ fn is_in_the_items_folder(
         && usual_part(run, m, item).is_some_and(|p| p.location() == copy.location)
 }
 
+/// Whether `place` is where the harness of `m` would have its part `name`, which
+/// the user declined. The harness then gives the place, and not only the record,
+/// but the limit of a project's config still applies.
+fn is_declined_place(run: &Run, m: &Member, name: &str, place: &Path) -> bool {
+    let part = m.profile.part(name).filter(|_| m.declines(name));
+    part.is_some_and(|p| place.starts_with(real(&run.cx.path(&p.location()))))
+        && run.limit().is_none_or(|b| b.contains(place))
+}
+
 /// Whether the library can remove `what`, a leftover of `copy` in the harness of
 /// `m`, at `path`, whose symbolic links are resolved. At the project and the
 /// local scope, the record and the links can come from someone else, so a place
@@ -275,7 +279,6 @@ fn is_in_the_items_folder(
 /// a part there now. At the user scope, the record and the links are the user's
 /// own, so a path without a `..` below the home directory, or below a folder
 /// that a variable gives, can lead anywhere.
-// sokf-implements: KIT-30_AC-34
 fn is_inside(
     run: &Run,
     m: &Member,
@@ -305,7 +308,6 @@ fn is_inside(
 /// harness's reference to a source of the instructions, either the present
 /// source or a former one ([`is_reference`]). `false` when the library can't
 /// read the file or finds no block in it.
-// sokf-implements: KIT-30_AC-23
 fn has_own_text(run: &Run, path: &Path) -> bool {
     let text = read_text(path).ok().flatten();
     let Some(block) = text.and_then(|t| run.markers.find(&t)) else {
@@ -348,9 +350,8 @@ fn is_reference(run: &Run, m: &Member, path: &Path, text: &str) -> bool {
 }
 
 /// The fate of `piece`, a piece of `copy`, from what the file at `path`
-/// contains: gone, clean, or changed. Puts the text and the value found in
-/// `piece`. A piece whose file can't be read or parsed counts as changed.
-/// `doc` is the parsed file of a merge part, which is read only when the
+/// contains: gone, clean, changed, or unread. Puts the text and the value found
+/// in `piece`. `doc` is the parsed file of a merge part, which is read only when the
 /// piece is an entry.
 fn look(
     run: &Run,
@@ -374,7 +375,7 @@ fn look(
                 fate
             }
             Ok(None) => Fate::Gone,
-            Err(_) => Fate::Changed,
+            Err(_) => Fate::Unread,
         },
         (What::Block, Recorded::One(value)) => match read_text(path) {
             Ok(text) => match text.and_then(|t| run.markers.find(&t)) {
@@ -385,11 +386,11 @@ fn look(
                 }
                 None => Fate::Gone,
             },
-            Err(_) => Fate::Changed,
+            Err(_) => Fate::Unread,
         },
         (What::Entry(entry), _) => {
             let Some(doc) = &**doc else {
-                return Fate::Changed;
+                return Fate::Unread;
             };
             let Some(value) = entry.find(doc) else {
                 return Fate::Gone;
@@ -417,7 +418,6 @@ fn file_of(what: &What) -> &str {
 
 /// Whether the path of `what`, a file or an MCP server of `copy`, leads through
 /// a link to `place`, and no table of the record lists `what` there.
-// sokf-implements: KIT-30_AC-21
 fn is_behind(run: &Run, copy: &PartCopy, what: &What, place: &Path) -> bool {
     let is_elsewhere = run.linked(&copy.location, file_of(what)).is_some()
         && !run.is_listed(copy, file_of(what), place);
@@ -430,7 +430,7 @@ fn is_behind(run: &Run, copy: &PartCopy, what: &What, place: &Path) -> bool {
                     && entries.any(|e| e.same_place(entry))
                     && run.is_listed(c, WHOLE, place)
             }),
-            What::Block => true,
+            What::Block | What::External => true,
         }
 }
 
@@ -459,7 +459,6 @@ pub(super) fn any_copy(run: &Run, test: impl Fn(&PartCopy) -> bool) -> bool {
 /// that harness's table then has the value of the present content.
 /// `has_places` says whether the record gives the places of the files of the
 /// piece's part ([`has_places`]).
-// sokf-implements: KIT-30_AC-1
 fn is_vouched_for(run: &Run, piece: &Piece, has_places: bool, path: &Path) -> bool {
     let holds =
         |recorded: &str, print: &Fingerprint| meaning::vouch(recorded, print, None) == Vouch::Holds;
